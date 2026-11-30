@@ -4,6 +4,7 @@ import { ArrowUpRight, Building2, ChevronLeft, ChevronRight, LayoutGrid, List, P
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Button } from '@/components/ui/button'
 import type { OrgChartMember } from '@/lib/supabase/profiles'
+import { departmentGroups, type OrganizationDepartment } from '@/lib/company/department-organization'
 import { personInitials } from '@/lib/company/person-name'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { formatNumber } from '@/lib/utils'
@@ -12,10 +13,8 @@ import { useDepartmentApprovers } from '@/features/operations-support/use-depart
 import type { DepartmentApprover } from '@/lib/supabase/department-approvers'
 import './org-directory.css'
 
-type DirectoryTeam = { id: string; name: string; members: OrgChartMember[] }
+type DirectoryTeam = OrganizationDepartment & { id: string; members: OrgChartMember[]; sourceName?: string }
 type DirectoryGroup = DirectoryTeam & { parts?: DirectoryTeam[] }
-const PLANNING_NAME = '기획팀'
-const PLANNING_GROUP_ID = 'directory-planning'
 const PEOPLE_PAGE_SIZE = 30
 function departmentPriority(team: DirectoryTeam) {
   if (team.name.trim() === '운영진') return 0
@@ -24,21 +23,12 @@ function departmentPriority(team: DirectoryTeam) {
 const displayName = (member: OrgChartMember) => member.displayName?.trim() || '이름 없음'
 
 function groupDirectoryTeams(sourceTeams: DirectoryTeam[]): DirectoryGroup[] {
-  const teams: DirectoryGroup[] = []
-  const parts: DirectoryTeam[] = []
-  const common: DirectoryTeam[] = []
-  for (const team of sourceTeams) {
-    const name = team.name.trim()
-    const partName = /^기획팀_\[([^\]]+)\]$/.exec(name)?.[1]?.trim()
-    if (partName) parts.push({ ...team, name: partName })
-    else if (name === PLANNING_NAME) common.push(team)
-    else teams.push(team)
-  }
-  if (parts.length) {
-    parts.sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }))
-    parts.push(...common.filter(team => team.members.length).map(team => ({ ...team, name: '공통' })))
-    teams.push({ id: PLANNING_GROUP_ID, name: PLANNING_NAME, parts, members: parts.flatMap(part => part.members) })
-  } else teams.push(...common)
+  const teams = departmentGroups(sourceTeams).flatMap<DirectoryGroup>(group => {
+    if (!group.parts.length) return group.root ? [group.root] : []
+    const parts: DirectoryTeam[] = group.parts.map(({ record, name }) => ({ ...record, name, sourceName: record.name }))
+    if (group.root?.members.length) parts.push({ ...group.root, name: '공통' })
+    return [{ id: `group:${group.key}`, name: group.name, parts, members: parts.flatMap(part => part.members) }]
+  })
   return teams.sort((a, b) => departmentPriority(a) - departmentPriority(b) || a.name.localeCompare(b.name, 'ko'))
 }
 
@@ -117,8 +107,7 @@ export function OrgDirectory({ teams: sourceTeams, loading, failed, titlesFailed
   const approvals = useDepartmentApprovers()
   const currentUserId = session?.user.id
   const currentDepartmentId = profile?.departmentId
-  const planningTeam = teams.find(team => team.id === PLANNING_GROUP_ID)
-  const currentTeamId = planningTeam?.parts?.some(part => part.id === currentDepartmentId) ? PLANNING_GROUP_ID : currentDepartmentId
+  const currentTeamId = teams.find(team => team.parts?.some(part => part.id === currentDepartmentId))?.id ?? currentDepartmentId
   const memberNames = useMemo(() => new Map(teams.flatMap(team => team.members.map(member => [member.id, displayName(member)] as const))), [teams])
   const approvalIndex = useMemo(() => {
     const index = new Map<string, DepartmentApprover[]>()
@@ -130,9 +119,11 @@ export function OrgDirectory({ teams: sourceTeams, loading, failed, titlesFailed
     return index
   }, [approvals.settings])
   const approvalProps = { names: memberNames, loading: approvals.loading, failed: Boolean(approvals.error) }
-  const planningParts = planningTeam?.parts ?? []
-  const sharedPlanningApproval = new Set(planningParts.map(part => approvalSignature(approvalIndex.get(part.id)))).size === 1
-  const planningApprovalId = sharedPlanningApproval ? planningParts[0]?.id : undefined
+  const sharedApprovalIds = useMemo(() => new Map(teams.flatMap(team => {
+    if (!team.parts) return []
+    const approvalKeys = new Set(team.parts.map(part => approvalSignature(approvalIndex.get(part.id))))
+    return approvalKeys.size === 1 ? [[team.id, team.parts[0].id] as const] : []
+  })), [teams, approvalIndex])
   const [search, setSearch] = useState('')
   const [departmentSearch, setDepartmentSearch] = useState('')
   const [departmentId, setDepartmentId] = useState('all')
@@ -152,7 +143,7 @@ export function OrgDirectory({ teams: sourceTeams, loading, failed, titlesFailed
   const departmentNeedle = departmentSearch.trim().toLocaleLowerCase('ko')
   const navigationTeams = useMemo(() => teams.filter(team =>
     matchesSearch(team.name, departmentNeedle) || team.parts?.some(part =>
-      matchesSearch(`${part.name} ${team.name}_[${part.name}]`, departmentNeedle),
+      matchesSearch(`${part.name} ${part.sourceName ?? ''}`, departmentNeedle),
     ),
   ), [teams, departmentNeedle])
   const filteredTeams = useMemo(() => teams.flatMap<DirectoryGroup>(team => {
@@ -162,7 +153,7 @@ export function OrgDirectory({ teams: sourceTeams, loading, failed, titlesFailed
       return match ? [match] : []
     }
     const parts = team.parts.flatMap(part => {
-      const match = (selected || part.id === departmentId) && filterTeam(part, needle, `${team.name} ${part.name} ${team.name}_[${part.name}]`)
+      const match = (selected || part.id === departmentId) && filterTeam(part, needle, `${team.name} ${part.name} ${part.sourceName ?? ''}`)
       return match ? [match] : []
     })
     return parts.length ? [{ ...team, parts, members: parts.flatMap(part => part.members) }] : []
@@ -179,11 +170,11 @@ export function OrgDirectory({ teams: sourceTeams, loading, failed, titlesFailed
   const pageCount = Math.max(1, Math.ceil(itemCount / pageSize))
   const currentPage = Math.min(page, pageCount)
   const offset = (currentPage - 1) * pageSize
-  const selectedTeam = teams.find(team => team.id === departmentId)
-  const selectedPart = planningParts.find(part => part.id === departmentId)
-  const selectedTeamId = selectedPart ? PLANNING_GROUP_ID : departmentId
-  const selectedName = selectedPart ? `${PLANNING_NAME} · ${selectedPart.name}` : selectedTeam?.name
-  const selectedApprovalId = departmentId === PLANNING_GROUP_ID ? planningApprovalId : departmentId
+  const selectedTeam = teams.find(team => team.id === departmentId || team.parts?.some(part => part.id === departmentId))
+  const selectedPart = selectedTeam?.parts?.find(part => part.id === departmentId)
+  const selectedTeamId = selectedTeam?.id ?? departmentId
+  const selectedName = selectedPart ? `${selectedTeam?.name} · ${selectedPart.name}` : selectedTeam?.name
+  const selectedApprovalId = selectedTeam?.parts && !selectedPart ? sharedApprovalIds.get(selectedTeam.id) : departmentId
   const selectedIsMyTeam = selectedPart ? selectedPart.id === currentDepartmentId : departmentId === currentTeamId
   const departmentCount = filteredTeams.filter(team => team.id !== 'unassigned').length
   const filtered = Boolean(needle) || departmentId !== 'all'
@@ -279,7 +270,7 @@ export function OrgDirectory({ teams: sourceTeams, loading, failed, titlesFailed
 
         {loading ? <div className="org-directory-empty" role="status"><Users size={30} /><h3>조직 정보를 불러오고 있습니다.</h3></div> : failed ? <div className="org-directory-empty"><Building2 size={30} /><p>다시 불러오면 부서와 직원이 표시됩니다.</p></div> : itemCount === 0 ? <div className="org-directory-empty"><Users size={30} /><h3>{needle ? '검색 결과가 없습니다.' : departmentId !== 'all' ? '배치된 직원이 없습니다.' : '아직 등록된 직원이 없습니다.'}</h3><p>{needle ? '다른 이름이나 부서명으로 검색해 보세요.' : '직원이 등록되면 이곳에 표시됩니다.'}</p>{filtered && <button type="button" onClick={reset}>전체 조직 보기</button>}</div> : view === 'teams' ? <div className="org-team-grid">
           {filteredTeams.map(team => {
-            const approvalId = team.parts ? planningApprovalId : team.id
+            const approvalId = team.parts ? sharedApprovalIds.get(team.id) : team.id
             return <article key={team.id} aria-label={`${team.name} 부서`} className={`org-team-card${team.parts ? ' has-parts' : ''}${team.id === currentTeamId ? ' is-my-team' : ''}`}>
               <header>
                 <span className="org-team-symbol" aria-hidden="true">{team.id === 'unassigned' ? '—' : team.name.slice(0, 1)}</span>
@@ -294,7 +285,7 @@ export function OrgDirectory({ teams: sourceTeams, loading, failed, titlesFailed
                 {team.parts.map(part => <section key={part.id} className="org-team-part" aria-label={`${part.name} 업무 파트`}>
                   <div className="org-team-part-heading">
                     <h4>{part.name}</h4>
-                    {!sharedPlanningApproval && <ApprovalLabels settings={approvalIndex.get(part.id)} {...approvalProps} />}
+                    {!approvalId && <ApprovalLabels settings={approvalIndex.get(part.id)} {...approvalProps} />}
                   </div>
                   <TeamRoster team={part} label={`${team.name} ${part.name}`} currentUserId={currentUserId} onSelect={selectDepartment} />
                 </section>)}

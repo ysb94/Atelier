@@ -22,15 +22,17 @@ export function getSupabase() {
       for (const name of ['select','eq','in','gte','lte','gt','lt','order','limit','is','neq','range','or']) chain[name] = () => chain
       for(const name of ['single','maybeSingle'])chain[name]=()=>{single=true;return chain}
       if(table==='departments'&&memberFixture){
-        let inserted:Record<string,unknown>|null=null,patch:Record<string,unknown>|null=null,targetId:unknown
+        let inserted:Record<string,unknown>|null=null,patch:Record<string,unknown>|null=null,targetId:unknown,activeOnly=false
         chain.insert=(value:Record<string,unknown>)=>{inserted=value;return chain}
         chain.update=(value:Record<string,unknown>)=>{patch=value;return chain}
-        chain.eq=(column:string,value:unknown)=>{if(column==='id')targetId=value;return chain}
+        chain.eq=(column:string,value:unknown)=>{if(column==='id')targetId=value;if(column==='is_active')activeOnly=value===true;return chain}
         chain.then=(resolve:(value:unknown)=>unknown)=>{
           if((inserted||patch)&&local.__fixtureDepartmentFailure)return Promise.resolve({data:null,error:{message:'synthetic department failure'}}).then(resolve)
           let rows=local.__fixtureDepartments
           if(inserted){const row={id:'synthetic-'+rows.length,personnel_scope:null,...inserted};rows.push(row);local.__fixtureDepartmentCalls.push({kind:'insert',value:inserted});rows=[row]}
           if(patch){const row=rows.find(row=>row.id===targetId);if(!row)throw new Error('Unknown synthetic department');Object.assign(row,patch);local.__fixtureDepartmentCalls.push({kind:'update',id:targetId,value:patch});rows=[row]}
+          if(inserted||patch)sessionStorage.setItem('fixture-departments',JSON.stringify(local.__fixtureDepartments))
+          if(!inserted&&!patch&&activeOnly)rows=rows.filter(row=>row.is_active)
           return Promise.resolve({data:single?rows[0]??null:[...rows],count:rows.length,error:null}).then(resolve)
         }
         return chain
@@ -39,6 +41,26 @@ export function getSupabase() {
       return chain
     },
     rpc(name: string,args?:Record<string,unknown>) {
+      if(name==='save_department_work_part'&&location.pathname==='/__fixture/members'&&args) {
+        const fixture=window as unknown as {__fixtureDepartments:Record<string,unknown>[];__fixtureDepartmentCalls:unknown[];__fixtureDepartmentFailure:boolean}
+        if(fixture.__fixtureDepartmentFailure)return Promise.resolve({data:null,error:{message:'테스트 저장 실패'}})
+        const rows=fixture.__fixtureDepartments
+        const reference=rows.find(row=>row.id===args.p_reference_id)
+        if(!reference)throw new Error('Unknown synthetic department')
+        const legacy=/^(.+)_\[([^\]]+)\]$/.exec(String(reference.name))
+        const group=(reference.organization_group??legacy?.[1]??reference.name) as string
+        const fields={organization_group:group,organization_part:args.p_part_name,is_active:args.p_is_active}
+        let id=reference.id
+        if(args.p_previous_name!==null)Object.assign(reference,fields)
+        else {
+          if(!reference.organization_group&&!legacy)reference.organization_group=group
+          id='part-'+rows.length
+          rows.push({...reference,...fields,id,name:'업무 파트 '+id})
+        }
+        fixture.__fixtureDepartmentCalls.push({kind:'part',id,args})
+        sessionStorage.setItem('fixture-departments',JSON.stringify(rows))
+        return Promise.resolve({data:id,error:null})
+      }
       if(name==='is_my_attendance_exempt')return Promise.resolve({data:!new URLSearchParams(location.search).has('identity'),error:null})
       if(name==='list_company_attendance_exempt')return Promise.resolve({data:[],error:null})
       const fixture=window as unknown as {__fixtureDirectoryMode?:string;__fixtureRpcCalls?:unknown[];__fixtureChartMembers?:Record<string,unknown>[]}

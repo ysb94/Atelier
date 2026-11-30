@@ -2,6 +2,7 @@ import { hasPermission } from '../../lib/company/permissions.ts'
 import { showAccessIpMenu } from '../../lib/company/access-ip.ts'
 import { releaseAccess, releaseHref, type ReleaseProfile } from '../../lib/company/release-access.ts'
 import { MATERIAL_REQUESTS_PATH } from '../../lib/workspace/material-request-navigation.ts'
+import { departmentGroups, departmentOrganizationName, type OrganizationDepartment } from '../../lib/company/department-organization.ts'
 import type { LucideIcon } from 'lucide-react'
 import {
   canAccessBrandManagement,
@@ -191,6 +192,7 @@ const mamamInboxGroup: CompanyNavGroup = {
 export function companyNavGroupsForProfile(
   profile: (NonNullable<Parameters<typeof canAccessOperationsSupport>[0]> & ReleaseProfile) | null,
   materialNudgeViewer = false,
+  organizationName?: string,
 ) {
   const scope = releaseAccess(profile)
   const showBrandManagement = canAccessBrandManagement(profile)
@@ -211,12 +213,15 @@ export function companyNavGroupsForProfile(
     })
     return items.length > 0 ? [{ ...group, items }] : []
   })
-  const departmentItems = scope.departmentTitle
-    ? departmentMenuItems(scope.departmentTitle).filter(item => releaseHref(profile, item.to) !== null)
+  const departmentTitle = scope.departmentTitle && (scope.departmentSite?.title ?? departmentSidebarLabel(
+    organizationName ?? departmentOrganizationName({ name: profile?.departmentName ?? scope.departmentTitle }),
+  ))
+  const departmentItems = departmentTitle
+    ? departmentMenuItems(departmentTitle).filter(item => releaseHref(profile, item.to) !== null)
     : []
-  const departmentGroups = !scope.unrestricted && scope.departmentTitle
-    && !visibleGroups.some(group => group.title === scope.departmentTitle)
-    ? [...visibleGroups, { title: scope.departmentTitle, items: departmentItems }]
+  const departmentGroups = !scope.unrestricted && departmentTitle
+    && !visibleGroups.some(group => group.title === departmentTitle)
+    ? [...visibleGroups, { title: departmentTitle, items: departmentItems }]
     : visibleGroups
   return canAccessMamamIdeaInbox(profile) && scope.unrestricted
     ? [...departmentGroups, mamamInboxGroup]
@@ -246,13 +251,13 @@ const HIDDEN_DEPARTMENT_LABELS = new Set(['운영진'])
 
 /** 이미 같은 이름 메뉴가 있는 부서는 빼고, 화면만 있는 빈 메뉴를 만든다. */
 export function missingDepartmentNavGroups(
-  departments: { name: string }[],
+  departments: OrganizationDepartment[],
   groups: CompanyNavGroup[],
 ): CompanyNavGroup[] {
   const taken = new Set(groups.map((group) => departmentSidebarLabel(group.title).toLocaleLowerCase('ko')))
   const seen = new Set<string>()
   const missing: CompanyNavGroup[] = []
-  for (const department of departments) {
+  for (const department of departmentGroups(departments)) {
     const title = departmentSidebarLabel(department.name)
     const key = title.toLocaleLowerCase('ko')
     if (!title || HIDDEN_DEPARTMENT_LABELS.has(title) || taken.has(key) || seen.has(key)) continue
@@ -264,7 +269,7 @@ export function missingDepartmentNavGroups(
 
 export function insertMissingDepartmentGroups(
   groups: CompanyNavGroup[],
-  departments: { name: string }[],
+  departments: OrganizationDepartment[],
 ) {
   const missing = missingDepartmentNavGroups(departments, groups)
   if (missing.length === 0) return groups

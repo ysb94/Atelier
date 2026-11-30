@@ -22,7 +22,9 @@ if(params.has('extra-parts')) {
   departments.push(['fixture-planning','기획팀'],['fixture-shoes','기획팀_[SHOES]'])
   employees.push(['fixture-planning-member','기획 공통 직원','fixture-planning','대리'])
 }
-fixture.__fixtureDepartments=departments.map(([id,name],sort_order)=>({id,company_id:'fixture-company',name,sort_order,is_active:true,personnel_scope:null}))
+const initialDepartments=departments.map(([id,name],sort_order)=>({id,company_id:'fixture-company',name,sort_order,is_active:true,personnel_scope:null}))
+const savedDepartments=params.has('persist-departments')?sessionStorage.getItem('fixture-departments'):null
+fixture.__fixtureDepartments=savedDepartments?JSON.parse(savedDepartments):initialDepartments
 fixture.__fixtureChartMembers=employees.map(([id,display_name,department_id,position])=>({id,display_name,department_id,position,job_grade:null,hire_date:'2020-01-01'}))
 fixture.__fixtureChartApprovers=['fixture-apparel','fixture-bag'].flatMap(department_id=>['leave','overtime'].map(request_type=>({department_id,request_type,
   approver_id:params.has('split-approvers')&&department_id==='fixture-bag'?'fixture-user':'fixture-approver',substitute_id:null,updated_at:'2020-01-01'})))

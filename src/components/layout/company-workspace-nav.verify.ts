@@ -24,3 +24,9 @@ assert.equal(titles.includes('운영진'), false)
 assert.ok(titles.indexOf('Contents') < titles.indexOf('데이터'))
 assert.equal(titles.filter(title => title === 'Visual').length, 1)
 assert.equal(titles.includes('중국'), false)
+
+const grouped = missingDepartmentNavGroups([
+  { name: '기획팀_[BAG]' }, { name: '기획팀_[APPAREL]' },
+  { name: '온라인팀_[국내]' }, { name: '업무 파트 식별자', organizationGroup: '온라인팀', organizationPart: '해외' },
+], companyNavGroups)
+assert.deepEqual(grouped.map(group => group.title), ['온라인'])

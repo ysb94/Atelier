@@ -16,6 +16,7 @@ import { useNavigationPreviewProfile } from '@/lib/company/developer-preview-con
 import { cn, emptyList } from '@/lib/utils'
 import { RELEASE_HOME } from '@/lib/company/release-access'
 import { listDepartments, type Department } from '@/lib/supabase/profiles'
+import { departmentGroups } from '@/lib/company/department-organization'
 import { ReleaseAccessProvider, useReleaseAccess } from './release-access-context'
 import { ReleasePageGate } from './ReleasePageGate'
 import { ImpersonationViewRestore } from './ImpersonationViewRestore'
@@ -98,14 +99,16 @@ function CompanySidebar() {
   const departmentsQuery = useQuery({
     queryKey: ['departments', 'active'],
     queryFn: () => listDepartments(true),
-    enabled: scope.unrestricted,
+    enabled: scope.unrestricted || (navigationProfile?.status === 'active' && Boolean(navigationProfile.departmentId)),
   })
   useEffect(() => {
     if (departmentsQuery.error) console.warn('[sidebar] 부서 목록 조회 실패', departmentsQuery.error)
   }, [departmentsQuery.error])
   const departments = departmentsQuery.data ?? emptyList<Department>()
   const navGroups = useMemo(() => {
-    const groups = companyNavGroupsForProfile(navigationProfile, materialNudgeViewer)
+    const departmentId = navigationProfile?.departmentId
+    const organization = departmentGroups(departments).find(group => group.root?.id === departmentId || group.parts.some(part => part.record.id === departmentId))
+    const groups = companyNavGroupsForProfile(navigationProfile, materialNudgeViewer, organization?.name)
     if (!scope.unrestricted) return groups
     return insertMissingDepartmentGroups(groups, departments)
   }, [navigationProfile, scope.unrestricted, departments, materialNudgeViewer])

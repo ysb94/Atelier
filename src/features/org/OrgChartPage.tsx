@@ -72,6 +72,7 @@ import {
 import { cn, emptyList, formatNumber } from '@/lib/utils'
 import { RosterHeaderDialog } from './RosterHeaderDialog'
 import { OrgDirectory } from './OrgDirectory'
+import { departmentGroups, departmentLabels, type OrganizationDepartment } from '@/lib/company/department-organization'
 import { HireDateScrollField } from './HireDateScrollField'
 
 const TEAM_TONES = [
@@ -84,7 +85,7 @@ const TEAM_TONES = [
 ] as const
 const UNASSIGNED_TONE = 'bg-muted text-muted-foreground'
 type OrgView = 'chart' | 'members' | 'new' | 'titles' | 'workforce'
-type TeamGroup = {
+type TeamGroup = OrganizationDepartment & {
   id: string
   name: string
   tone: string
@@ -240,9 +241,11 @@ export function OrgChartPage({
   }, [titlesQuery.error])
 
   const departmentNames = useMemo(
-    () => new Map(departments.map((dept) => [dept.id, dept.name])),
+    () => departmentLabels(departments),
     [departments],
   )
+  const organizationGroups = useMemo(() => departmentGroups(departments), [departments])
+  const displayDepartments = useMemo(() => departments.map(department => ({ ...department, name: departmentNames.get(department.id) ?? department.name })), [departments, departmentNames])
   const departmentName = (id: string | null) =>
     (id && departmentNames.get(id)) || '소속 없음'
   const duties = useMemo(
@@ -283,6 +286,8 @@ export function OrgChartPage({
     const teams: TeamGroup[] = departments.map((dept, index) => ({
       id: dept.id,
       name: dept.name,
+      organizationGroup: dept.organizationGroup,
+      organizationPart: dept.organizationPart,
       tone: TEAM_TONES[index % TEAM_TONES.length] ?? UNASSIGNED_TONE,
       members: (byDepartment.get(dept.id) ?? []).sort((a, b) =>
         compareMembers(a, b, dutyOrder, gradeOrder),
@@ -310,6 +315,8 @@ export function OrgChartPage({
 
   const needle = search.trim().toLocaleLowerCase('ko')
   const { visibleMembers } = useMemo(() => {
+    const selectedGroup = organizationGroups.find(group => `group:${group.key}` === departmentFilter)
+    const selectedParts = new Set(selectedGroup?.parts.map(part => part.record.id))
     const matches = (member: OrgChartMember, teamName: string) =>
       [memberName(member), member.position, member.jobGrade, teamName]
         .filter(Boolean)
@@ -318,11 +325,11 @@ export function OrgChartPage({
         .includes(needle)
     const filteredTeams = staffed
       .filter(
-        (team) => departmentFilter === 'all' || departmentFilter === team.id,
+        (team) => departmentFilter === 'all' || departmentFilter === team.id || team.id === selectedGroup?.root?.id || selectedParts.has(team.id),
       )
       .map((team) => ({
         ...team,
-        members: team.members.filter((member) => matches(member, team.name)),
+        members: team.members.filter((member) => matches(member, `${departmentNames.get(team.id) ?? ''} ${team.name}`)),
       }))
       .filter((team) => {
         if (team.members.length > 0) return true
@@ -340,7 +347,7 @@ export function OrgChartPage({
         .flatMap((team) => team.members)
         .sort((a, b) => compareMembers(a, b, dutyOrder, gradeOrder)),
     }
-  }, [staffed, departmentFilter, needle, dutyOrder, gradeOrder, mode])
+  }, [staffed, departmentFilter, departmentNames, organizationGroups, needle, dutyOrder, gradeOrder, mode])
   const editingMember =
     members.find((member) => member.id === editingId) ?? null
   const activeView = mode === 'chart' ? 'chart' : view
@@ -564,11 +571,11 @@ export function OrgChartPage({
             className="h-10 rounded-lg sm:w-48"
           >
             <option value="all">전체 부서</option>
-            {departments.map((dept) => (
-              <option key={dept.id} value={dept.id}>
-                {dept.name}
-              </option>
-            ))}
+            {organizationGroups.map(group => group.parts.length ? <optgroup key={group.key} label={group.name}>
+              <option value={`group:${group.key}`}>{group.name} 전체</option>
+              {group.root && <option value={group.root.id}>공통</option>}
+              {group.parts.map(part => <option key={part.record.id} value={part.record.id}>{part.name}</option>)}
+            </optgroup> : group.root && <option key={group.root.id} value={group.root.id}>{group.name}</option>)}
             {staffed.some((team) => team.id === 'unassigned') ? (
               <option value="unassigned">소속 없음</option>
             ) : null}
@@ -620,10 +627,10 @@ export function OrgChartPage({
           />
         </div>
       ) : activeView === 'workforce' ? (
-        <WorkforceManagementPanel members={sourceMembers} departments={departments} canEdit={canEdit && membersQuery.isSuccess && departmentsQuery.isSuccess} />
+        <WorkforceManagementPanel members={sourceMembers} departments={displayDepartments} canEdit={canEdit && membersQuery.isSuccess && departmentsQuery.isSuccess} />
       ) : activeView === 'new' ? (
         <NewEmployeesPanel
-          departments={departments}
+          departments={displayDepartments}
           duties={duties.map(title => title.name)}
           grades={grades.map(title => title.name)}
         />
@@ -766,7 +773,7 @@ function departmentChoices(
 ) {
   const options = departments.map((dept) => ({
     value: dept.id,
-    label: dept.name,
+    label: departmentName(dept.id),
   }))
   if (
     member.departmentId &&
@@ -1441,6 +1448,7 @@ function AssignmentEditor({
     }
   }, [])
   const [departmentId, setDepartmentId] = useState(member.departmentId ?? '')
+  const departmentNames = departmentLabels(departments)
   const [position, setPosition] = useState(member.position ?? '')
   const [jobGrade, setJobGrade] = useState(member.jobGrade ?? '')
   const [hireDate, setHireDate] = useState(member.hireDate ?? '')
@@ -1519,7 +1527,7 @@ function AssignmentEditor({
               <option value="">소속 없음</option>
               {departments.map((dept) => (
                 <option key={dept.id} value={dept.id}>
-                  {dept.name}
+                  {departmentNames.get(dept.id) ?? dept.name}
                 </option>
               ))}
             </Select>
