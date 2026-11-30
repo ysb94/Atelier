@@ -9,4 +9,10 @@ export function isLiveProductCode(value: string) {
 export type LiveProductError = 'invalid_code' | 'not_configured' | 'authentication' | 'permission'
   | 'not_found' | 'product_failed' | 'code_mismatch' | 'response_format' | 'lookup' | 'unavailable' | 'busy'
 export type LiveProduct = { [key: string]: JsonValue }
-export type LiveProductResult = { product: LiveProduct } | { error: LiveProductError }
+export type LiveOrderChannels = {
+  status: 'complete' | 'partial' | 'unavailable'
+  startDate: string
+  endDate: string
+  rows: { shopName: string; mallProductCode: string }[]
+}
+export type LiveProductResult = { product: LiveProduct; orderChannels?: LiveOrderChannels } | { error: LiveProductError }

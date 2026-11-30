@@ -3,6 +3,21 @@ import { fetchAllPages } from './paged-select'
 import type { SabangnetMallUrl } from '@/lib/codes/sabangnet-url-import'
 
 type Row = { id: string; brand_id: string; product_id: string; target_id: string; url: string; mall_product_code: string; mall_product_name: string; source_mall: string; source_file: string; source_row: number }
+
+type ProductMallUrl = Pick<Row, 'id' | 'source_mall' | 'mall_product_code' | 'url'>
+
+export async function listSabangnetProductMallUrls(brandId: string, productCode: string, signal: AbortSignal) {
+  const rows = await fetchAllPages<ProductMallUrl>({ fetchPage: async (from, to, withCount) => {
+    // The product join uses the existing (brand_id, product_id) foreign key.
+    const { data, error, count } = await getSupabase().from('sabangnet_mall_urls')
+      .select('id,source_mall,mall_product_code,url,sabangnet_products!inner(code)', withCount ? { count: 'exact' } : undefined)
+      .eq('brand_id', brandId).eq('sabangnet_products.code', productCode).order('id').range(from, to).abortSignal(signal)
+    if (error) throw new Error('Atelier 저장 URL을 불러오지 못했습니다.', { cause: error })
+    return { rows: (data as ProductMallUrl[] | null) ?? [], count }
+  } })
+  return rows.map(row => ({ id: row.id, shopName: row.source_mall, mallProductCode: row.mall_product_code, url: row.url }))
+}
+
 export async function listSabangnetMallUrls(brandId: string, options: { activeTargetsOnly?: boolean } = {}): Promise<SabangnetMallUrl[]> {
   const rows = await fetchAllPages<Row>({ fetchPage: async (from, to, withCount) => {
     // The composite foreign key keeps the joined target within the URL's brand.

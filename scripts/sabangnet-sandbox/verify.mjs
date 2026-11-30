@@ -105,11 +105,13 @@ test('live calls use production authentication and a single GET, preserving lead
     const upstream = mockUpstream([
       Response.json({ access_token: token }),
       Response.json(wrapped ? { data: response } : response),
+      Response.json({ results: [] }),
     ])
-    assert.deepEqual(await readLiveProduct(liveProduct.productCode, liveCredentials, upstream.fetcher, () => timestamp), {
-      product: { ...liveProduct, authorization: '[가림]', adminMemo: `memo ${liveCredentials.serviceAccountId}` },
-    })
-    assert.equal(upstream.requests.length, 2)
+    const output = await readLiveProduct(liveProduct.productCode, liveCredentials, upstream.fetcher, () => timestamp)
+    assert.deepEqual(output.product, { ...liveProduct, authorization: '[가림]', adminMemo: `memo ${liveCredentials.serviceAccountId}` })
+    assert.equal(output.orderChannels.status, 'complete')
+    assert.deepEqual(output.orderChannels.rows, [])
+    assert.equal(upstream.requests.length, 3)
     const [auth, get] = upstream.requests
     assert.equal(auth.input, 'https://api.sabangnet.co.kr/oauth2/token')
     assert.equal(auth.init.method, 'POST')
@@ -152,6 +154,7 @@ test('live lookup distinguishes settings, authentication, permission, empty, fai
   ]) {
     const upstream = mockUpstream([Response.json({ access_token: token }), response])
     assert.deepEqual(await readLiveProduct(liveProduct.productCode, liveCredentials, upstream.fetcher), { error })
+    assert.equal(upstream.requests.length, 2)
   }
 })
 
@@ -166,13 +169,97 @@ test('reads the deployed live data object with boolean status and masks its serv
   const upstream = mockUpstream([
     Response.json({ access_token: token }),
     Response.json({ code: 'OK', message: '정상', data: product }),
+    Response.json({ data: [] }),
   ])
-  assert.deepEqual(await readLiveProduct(product.productCode, liveCredentials, upstream.fetcher), {
-    product: {
-      ...product, svcAcntId: '[가림]', clientId: '[가림]',
-      productDetailDescription: `<p>${liveCredentials.clientCd} ${liveCredentials.serviceAccountId} [가림] [가림]</p>`,
+  const output = await readLiveProduct(product.productCode, liveCredentials, upstream.fetcher)
+  assert.deepEqual(output.product, {
+    ...product, svcAcntId: '[가림]', clientId: '[가림]',
+    productDetailDescription: `<p>${liveCredentials.clientCd} ${liveCredentials.serviceAccountId} [가림] [가림]</p>`,
+  })
+  assert.equal(output.orderChannels.status, 'complete')
+})
+
+test('projects only exact SKU channel codes across order pages and keeps the product on partial failure', async () => {
+  const code = liveProduct.productCode
+  const first = { SB_PRD_CD: code, SHOP_NM: '모의 판매처', SHOP_PRD_CD: '0007', RECEIVER_NM: 'never forward' }
+  const second = { sbPrdCd: code, shopNm: '다른 판매처', shopPrdCd: '0008', private: 'never forward' }
+  const upstream = mockUpstream([
+    Response.json({ access_token: token }),
+    Response.json({ results: [liveProduct] }),
+    Response.json({ results: [
+      first,
+      { ...first, SB_PRD_CD: 123456, SHOP_PRD_CD: 'wrong' },
+      { ...first, SB_PRD_CD: '00123457', SHOP_PRD_CD: 'other-product' },
+    ], totalCount: 201 }),
+    Response.json({ data: { results: [{ ...first, SHOP_NM: ' 모의 판매처 ' }, second] } }),
+    Response.json({ message: 'never forward' }, { status: 503 }),
+  ])
+  const checkedAt = Date.UTC(2026, 10, 30, 15, 1)
+  const result = await readLiveProduct(code, liveCredentials, upstream.fetcher, () => checkedAt)
+  assert.deepEqual(result, {
+    product: liveProduct,
+    orderChannels: {
+      status: 'partial', startDate: '20261102', endDate: '20261201',
+      rows: [{ shopName: '모의 판매처', mallProductCode: '0007' }, { shopName: '다른 판매처', mallProductCode: '0008' }],
     },
   })
+  assert.equal(upstream.requests.length, 5)
+  const orderSignal = upstream.requests[2].init.signal
+  assert.ok(orderSignal instanceof AbortSignal)
+  assert.notEqual(orderSignal, upstream.requests[1].init.signal)
+  upstream.requests.slice(2).forEach(({ input, init }, index) => {
+    assert.equal(init.signal, orderSignal)
+    assert.equal(input, 'https://api.sabangnet.co.kr/v3/sb/order')
+    assert.equal(init.redirect, 'error')
+    assert.equal(init.method, 'POST')
+    assert.deepEqual(init.headers, {
+      Authorization: `Bearer ${token}`, 'X-Svc-Acnt-Id': liveCredentials.serviceAccountId, 'Content-Type': 'application/json',
+    })
+    assert.deepEqual(JSON.parse(init.body), {
+      startDate: '20261102', endDate: '20261201', dateSearchCondition: 2, page: index + 1, perPage: 100,
+      cmPrdNm: liveProduct.productName, updateOrderStsYn: 'N', responseItems: ['SB_PRD_CD', 'SHOP_NM', 'SHOP_PRD_CD'],
+    })
+  })
+})
+
+test('prefers order pagination flags and totals over the number of rows on each page', async () => {
+  const fullPage = Array.from({ length: 100 }, () => ({}))
+  for (const pages of [
+    [{ data: { results: [], hasNext: true, totalPage: 1 } }, { results: fullPage, hasNext: false, totalPage: 3 }],
+    [{ results: [], totalPage: 2 }, { results: fullPage }],
+    [{ data: { results: [], totalItemCnt: 200, totalCount: 100 } }, { results: fullPage }],
+  ]) {
+    const upstream = mockUpstream([
+      Response.json({ access_token: token }),
+      Response.json({ results: [liveProduct] }),
+      ...pages.map(page => Response.json(page)),
+    ])
+    const result = await readLiveProduct(liveProduct.productCode, liveCredentials, upstream.fetcher)
+    assert.equal(result.orderChannels.status, 'complete')
+    assert.equal(upstream.requests.length, 4)
+  }
+})
+
+test('distinguishes a complete order search, first-page unavailability, and the five-page cap', async () => {
+  const emptyOrderPage = { page: 1, totalPage: 0, curItemCnt: 0, totalItemCnt: 0, hasNext: false, results: [] }
+  for (const [pages, status] of [
+    [[Response.json({ results: [], totalCount: 0 })], 'complete'],
+    [[Response.json(emptyOrderPage, { status: 404 })], 'complete'],
+    [[Response.json({ data: emptyOrderPage }, { status: 404 })], 'complete'],
+    [[Response.json({ message: 'not found' }, { status: 404 })], 'unavailable'],
+    [[Response.json({ results: [] }, { status: 404 })], 'unavailable'],
+    [[Response.json({ ...emptyOrderPage, totalItemCnt: 1 }, { status: 404 })], 'unavailable'],
+    [[Response.json({ message: 'missing scope' }, { status: 403 })], 'unavailable'],
+    [[Response.json({ data: { success: false, results: [] } })], 'unavailable'],
+    [Array.from({ length: 5 }, () => Response.json({ data: { results: [], totalCount: 501 } })), 'partial'],
+  ]) {
+    const upstream = mockUpstream([Response.json({ access_token: token }), Response.json({ results: [liveProduct] }), ...pages])
+    const result = await readLiveProduct(liveProduct.productCode, liveCredentials, upstream.fetcher)
+    assert.deepEqual(result.product, liveProduct)
+    assert.equal(result.orderChannels.status, status)
+    assert.deepEqual(result.orderChannels.rows, [])
+    assert.equal(upstream.requests.length, pages.length + 2)
+  }
 })
 
 test('live result renders HTML and image paths as text and keeps numeric zero and empty values distinct', async () => {
@@ -368,6 +455,7 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
     Response.json({ data: product, token, secret }),
     Response.json({ access_token: token }),
     Response.json({ results: [liveProduct] }),
+    Response.json({ results: [] }),
   ])
   let credentialsRead = 0
   let liveCredentialsRead = 0
@@ -432,10 +520,12 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
   const live = await request({ url: liveUrl })
   assert.equal(live.status, 200)
   assert.equal(live.responseHeaders['Cache-Control'], 'no-store')
-  assert.deepEqual(JSON.parse(live.body), { product: liveProduct })
+  const liveResult = JSON.parse(live.body)
+  assert.deepEqual(liveResult.product, liveProduct)
+  assert.equal(liveResult.orderChannels.status, 'complete')
   assert.equal(liveCredentialsRead, 1)
   assert.equal(credentialsRead, 1)
-  assert.equal(upstream.requests.length, 4)
+  assert.equal(upstream.requests.length, 5)
 })
 
 test('the Vite plugin is registered as a dev-server-only middleware', () => {

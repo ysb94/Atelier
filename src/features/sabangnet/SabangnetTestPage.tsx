@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { SabangnetCrudTable, SabangnetExampleResults } from './SabangnetExamples'
 import { SabangnetLiveProduct } from './SabangnetLiveProduct'
+import { SabangnetSalesChannels } from './SabangnetSalesChannels'
 import { isLiveProductCode, liveProductPath, type LiveProductError, type LiveProductResult } from './live-product-contract'
 import {
   exampleProductCode,
@@ -116,7 +117,10 @@ export function SabangnetTestPage() {
             {liveResult && 'error' in liveResult && <p role="alert" className="text-danger">{liveErrors[liveResult.error]}</p>}
           </CardContent>
         </Card>
-        {liveResult && 'product' in liveResult && <SabangnetLiveProduct product={liveResult.product} />}
+        {liveResult && 'product' in liveResult && <>
+          <SabangnetLiveProduct product={liveResult.product} />
+          <SabangnetSalesChannels product={liveResult.product} orders={liveResult.orderChannels} />
+        </>}
         <Card>
           <CardContent className="space-y-4 p-5 text-sm" aria-busy={Boolean(loading)}>
             <p className="text-muted-foreground">사방넷 샌드박스 예제입니다. 전체 조회는 공개 조회 10종을 12개 요청으로 실행합니다. 상품 단건 요청 번호는 {exampleProductCode}입니다.</p>

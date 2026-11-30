@@ -19,6 +19,7 @@ import {
 import {
   isLiveProductCode,
   liveProductPath,
+  type LiveOrderChannels,
   type LiveProduct,
   type LiveProductResult,
 } from '../../src/features/sabangnet/live-product-contract.ts'
@@ -186,6 +187,86 @@ function responseProductCode(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : undefined
 }
 
+const seoulDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' })
+const orderPageSize = 100
+const orderPageLimit = 5
+
+function paginationCount(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+async function readLiveOrderChannels(
+  productCode: string,
+  productName: string,
+  date: number,
+  headers: Record<string, string>,
+  fetcher: typeof fetch,
+  redactText: (value: string) => string,
+): Promise<LiveOrderChannels> {
+  const startDate = seoulDate.format(date - 29 * 86_400_000).replaceAll('-', '')
+  const endDate = seoulDate.format(date).replaceAll('-', '')
+  const rows: LiveOrderChannels['rows'] = []
+  const seen = new Set<string>()
+  const signal = AbortSignal.timeout(outputTimeoutMs)
+  let totalPages: number | undefined
+  let totalItems: number | undefined
+  let legacyTotal: number | undefined
+  for (let page = 1; page <= orderPageLimit; page++) {
+    try {
+      signal.throwIfAborted()
+      const response = await fetcher(`${liveOrigin}/v3/sb/order`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startDate, endDate, dateSearchCondition: 2, page, perPage: orderPageSize, cmPrdNm: productName,
+          updateOrderStsYn: 'N', responseItems: ['SB_PRD_CD', 'SHOP_NM', 'SHOP_PRD_CD'],
+        }),
+        redirect: 'error',
+        signal,
+      })
+      if (!response.ok && response.status !== 404) throw new Error('Order lookup failed')
+      const envelope = record(await response.json())
+      const data = envelope && 'data' in envelope ? envelope.data : envelope
+      const body = record(data)
+      const orders = Array.isArray(data) ? data : body?.results
+      if (response.status === 404) {
+        const emptyOrderPage = page === 1 && body?.page === page
+          && body.totalPage === 0 && body.curItemCnt === 0 && body.totalItemCnt === 0
+          && body.hasNext === false && Array.isArray(orders) && orders.length === 0
+        if (emptyOrderPage) return { status: 'complete', startDate, endDate, rows }
+        throw new Error('Order lookup not found')
+      }
+      if (envelope?.success === false || body?.success === false || body?.status === false || !Array.isArray(orders)) {
+        throw new Error('Invalid order lookup response')
+      }
+      for (const value of orders) {
+        const order = record(value)
+        if (!order || responseProductCode(order.SB_PRD_CD ?? order.sbPrdCd) !== productCode) continue
+        const name = order.SHOP_NM ?? order.shopNm
+        const code = responseProductCode(order.SHOP_PRD_CD ?? order.shopPrdCd)?.trim()
+        if (typeof name !== 'string' || !name.trim() || !code) continue
+        const key = JSON.stringify([name.trim(), code])
+        if (seen.has(key)) continue
+        seen.add(key)
+        rows.push({ shopName: redactText(name.trim()), mallProductCode: redactText(code) })
+      }
+      const hasNext = body?.hasNext ?? envelope?.hasNext
+      totalPages = paginationCount(body?.totalPage ?? envelope?.totalPage) ?? totalPages
+      totalItems = paginationCount(body?.totalItemCnt ?? envelope?.totalItemCnt) ?? totalItems
+      legacyTotal = paginationCount(body?.totalCount ?? envelope?.totalCount) ?? legacyTotal
+      const total = totalItems ?? legacyTotal
+      const hasMore = typeof hasNext === 'boolean' ? hasNext
+        : totalPages !== undefined ? page < totalPages
+          : total !== undefined ? page * orderPageSize < total
+            : orders.length >= orderPageSize
+      if (!hasMore) return { status: 'complete', startDate, endDate, rows }
+    } catch {
+      return { status: page === 1 ? 'unavailable' : 'partial', startDate, endDate, rows }
+    }
+  }
+  return { status: 'partial', startDate, endDate, rows }
+}
+
 export async function readLiveProduct(
   productCode: string,
   credentials: Credentials | undefined,
@@ -194,14 +275,16 @@ export async function readLiveProduct(
 ): Promise<LiveProductResult> {
   if (!isLiveProductCode(productCode)) return { error: 'invalid_code' }
   if (!credentials) return { error: 'not_configured' }
-  const session = await getAccessToken(credentials, 'live', fetcher, now)
+  const date = now()
+  const session = await getAccessToken(credentials, 'live', fetcher, () => date)
   if (!session) return { error: 'authentication' }
 
   try {
     const search = new URLSearchParams({ productCode })
+    const headers = { Authorization: `Bearer ${session.accessToken}`, 'X-Svc-Acnt-Id': credentials.serviceAccountId }
     const response = await fetcher(`${liveOrigin}/v3/sb/product?${search}`, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${session.accessToken}`, 'X-Svc-Acnt-Id': credentials.serviceAccountId },
+      headers,
       redirect: 'error',
       signal: AbortSignal.timeout(outputTimeoutMs),
     })
@@ -229,7 +312,10 @@ export async function readLiveProduct(
     if (successful.length !== 1 || typeof product?.productName !== 'string' || !product.productName.trim()) {
       return { error: 'response_format' }
     }
-    return { product: sanitizeJson(product as LiveProduct, createRedactor(credentials, session, false)) as LiveProduct }
+    const redactText = createRedactor(credentials, session, false)
+    const selected = sanitizeJson(product as LiveProduct, redactText) as LiveProduct
+    const orderChannels = await readLiveOrderChannels(productCode, product.productName, date, headers, fetcher, redactText)
+    return { product: selected, orderChannels }
   } catch (error) {
     return { error: error instanceof SyntaxError ? 'response_format' : 'lookup' }
   }
