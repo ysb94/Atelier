@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { SabangnetCrudTable, SabangnetExampleResults } from './SabangnetExamples'
+import { SabangnetLiveProduct } from './SabangnetLiveProduct'
+import { isLiveProductCode, liveProductPath, type LiveProductError, type LiveProductResult } from './live-product-contract'
 import {
   exampleProductCode,
   sandboxExamplesPath,
@@ -21,11 +24,49 @@ const errorMessages: Record<SandboxProductError, string> = {
   busy: '이미 사방넷 샌드박스 조회가 진행 중입니다.',
 }
 
+const liveErrors: Record<LiveProductError, string> = {
+  invalid_code: '상품번호를 숫자로만 입력해 주세요.',
+  not_configured: '운영 조회 설정이 없습니다. %LOCALAPPDATA%/Atelier/sabangnet-live.env의 세 항목을 확인해 주세요.',
+  authentication: '사방넷 운영 인증에 실패했습니다. 운영 키와 등록한 공인 IP를 확인해 주세요.',
+  permission: '이 서비스 계정에는 운영 상품 조회 권한이 없습니다.',
+  not_found: '입력한 상품번호의 조회 결과가 없습니다.',
+  product_failed: '사방넷이 이 상품 조회를 실패로 반환했습니다.',
+  code_mismatch: '사방넷 응답의 상품번호가 입력한 번호와 일치하지 않습니다.',
+  response_format: '사방넷 상품 응답 형식을 확인할 수 없습니다.',
+  lookup: '사방넷 운영 상품을 조회하지 못했습니다.',
+  unavailable: errorMessages.unavailable,
+  busy: '이미 사방넷 운영 상품 조회가 진행 중입니다.',
+}
+
 export function SabangnetTestPage() {
-  const [loading, setLoading] = useState<'product' | 'examples' | null>(null)
+  const [loading, setLoading] = useState<'live' | 'product' | 'examples' | null>(null)
   const [result, setResult] = useState<SandboxProductResult | null>(null)
   const [examples, setExamples] = useState<SandboxExamplesResult | null>(null)
+  const [liveCode, setLiveCode] = useState('')
+  const [liveResult, setLiveResult] = useState<LiveProductResult | null>(null)
   const localDev = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+
+  async function lookupLive(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!localDev || loading) return
+    if (!isLiveProductCode(liveCode)) {
+      setLiveResult({ error: 'invalid_code' })
+      return
+    }
+    setLiveResult(null)
+    setLoading('live')
+    try {
+      const query = new URLSearchParams({ productCode: liveCode })
+      const response = await fetch(`${liveProductPath}?${query}`, { method: 'POST', redirect: 'error' })
+      setLiveResult(response.headers.get('Content-Type')?.startsWith('application/json')
+        ? await response.json() as LiveProductResult
+        : { error: 'unavailable' })
+    } catch {
+      setLiveResult({ error: 'lookup' })
+    } finally {
+      setLoading(null)
+    }
+  }
 
   async function lookup(kind: 'product' | 'examples') {
     if (!localDev || loading) return
@@ -57,6 +98,25 @@ export function SabangnetTestPage() {
     <>
       <PageHeader title="사방넷TEST" eyebrow={false} />
       <div className="space-y-4">
+        <Card aria-busy={loading === 'live'}>
+          <CardHeader><CardTitle>운영 상품 단건 조회</CardTitle></CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <form onSubmit={event => void lookupLive(event)} className="flex flex-wrap items-end gap-2">
+              <label className="grid gap-1.5">
+                사방넷 상품번호
+                <Input value={liveCode} onChange={event => { setLiveCode(event.target.value); setLiveResult(null) }}
+                  name="productCode" inputMode="numeric" autoComplete="off" disabled={!localDev || loading === 'live'} />
+              </label>
+              <Button type="submit" disabled={!localDev || Boolean(loading)}>
+                {loading === 'live' ? '운영 상품 조회 중…' : '운영 상품 조회'}
+              </Button>
+            </form>
+            {loading === 'live' && <p role="status" className="text-muted-foreground">사방넷에서 운영 상품 한 건을 읽는 중입니다.</p>}
+            {!localDev && <p className="text-muted-foreground">{liveErrors.unavailable}</p>}
+            {liveResult && 'error' in liveResult && <p role="alert" className="text-danger">{liveErrors[liveResult.error]}</p>}
+          </CardContent>
+        </Card>
+        {liveResult && 'product' in liveResult && <SabangnetLiveProduct product={liveResult.product} />}
         <Card>
           <CardContent className="space-y-4 p-5 text-sm" aria-busy={Boolean(loading)}>
             <p className="text-muted-foreground">사방넷 샌드박스 예제입니다. 전체 조회는 공개 조회 10종을 12개 요청으로 실행합니다. 상품 단건 요청 번호는 {exampleProductCode}입니다.</p>

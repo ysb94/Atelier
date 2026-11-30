@@ -16,21 +16,32 @@ import {
   type SandboxProductError,
   type SandboxProductResult,
 } from '../../src/features/sabangnet/sandbox-product-contract.ts'
+import {
+  isLiveProductCode,
+  liveProductPath,
+  type LiveProduct,
+  type LiveProductResult,
+} from '../../src/features/sabangnet/live-product-contract.ts'
 
 const sandboxOrigin = 'https://sandbox.sabangnet.co.kr'
+const liveOrigin = 'https://api.sabangnet.co.kr'
 const allowedAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const outputTimeoutMs = 10_000
 const envFile = '.env.sabangnet-sandbox.local'
 
 type Credentials = { clientCd: string; secret: string; serviceAccountId: string }
 
-export function parseSandboxCredentials(source: string): Credentials | undefined {
+function parseCredentials(source: string, prefix: 'SABANGNET_SANDBOX' | 'SABANGNET_LIVE'): Credentials | undefined {
   const env = parseEnv(source)
-  const clientCd = env.SABANGNET_SANDBOX_CLIENT_CD
-  const secret = env.SABANGNET_SANDBOX_SECRET
-  const serviceAccountId = env.SABANGNET_SANDBOX_SERVICE_ACCOUNT_ID
+  const clientCd = env[`${prefix}_CLIENT_CD`]
+  const secret = env[`${prefix}_SECRET`]
+  const serviceAccountId = env[`${prefix}_SERVICE_ACCOUNT_ID`]
   if (!clientCd || !secret || !serviceAccountId) return undefined
   return { clientCd, secret, serviceAccountId }
+}
+
+export function parseSandboxCredentials(source: string) {
+  return parseCredentials(source, 'SABANGNET_SANDBOX')
 }
 
 export function readSandboxCredentials(
@@ -57,18 +68,32 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
+export function readLiveCredentials(
+  localAppData = process.platform === 'win32' ? process.env.LOCALAPPDATA : undefined,
+): Credentials | undefined {
+  if (!localAppData || !isAbsolute(localAppData)) return undefined
+  try {
+    const source = readFileSync(resolve(localAppData, 'Atelier', 'sabangnet-live.env'), 'utf8')
+    return parseCredentials(source, 'SABANGNET_LIVE')
+  } catch {
+    return undefined
+  }
+}
+
 function errorResult(error: SandboxProductError): SandboxProductResult {
   return { error }
 }
 
-async function getSandboxAccessToken({ clientCd, secret }: Credentials, fetcher: typeof fetch, now: () => number) {
+async function getAccessToken({ clientCd, secret }: Credentials, mode: 'sandbox' | 'live', fetcher: typeof fetch, now: () => number) {
   try {
     const timestamp = String(now())
     const secretSign = Buffer.from(await hash(`${clientCd}_${timestamp}`, secret), 'utf8').toString('base64')
-    const tokenResponse = await fetcher(`${sandboxOrigin}/oauth2/token`, {
+    const form = new URLSearchParams({ grant_type: 'client_credentials', clientType: 'SB_APP', clientCd, timestamp, secretSign })
+    if (mode === 'sandbox') form.set('authMode', 'SANDBOX')
+    const tokenResponse = await fetcher(`${mode === 'sandbox' ? sandboxOrigin : liveOrigin}/oauth2/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'client_credentials', clientType: 'SB_APP', clientCd, timestamp, secretSign, authMode: 'SANDBOX' }),
+      body: form,
       redirect: 'error',
       signal: AbortSignal.timeout(outputTimeoutMs),
     })
@@ -86,7 +111,7 @@ export async function readSandboxProduct(
   now: () => number = Date.now,
 ): Promise<SandboxProductResult> {
   if (!credentials) return errorResult('not_configured')
-  const session = await getSandboxAccessToken(credentials, fetcher, now)
+  const session = await getAccessToken(credentials, 'sandbox', fetcher, now)
   if (!session) return errorResult('authentication')
   try {
     const productResponse = await fetcher(`${sandboxOrigin}/v3/sb/product?productCode=${exampleProductCode}`, {
@@ -135,15 +160,79 @@ function exampleSearchBodies(date: number) {
 const secretFields = /(?:authorization|bearer|token|credential|password|apikey|clientid|clientcd|secret|svcacnt|serviceaccount|servicecode)/i
 const masked = '[가림]'
 
-function sanitizeSandboxJson(value: JsonValue, redactText: (value: string) => string): JsonValue {
+function sanitizeJson(value: JsonValue, redactText: (value: string) => string): JsonValue {
   if (typeof value === 'string') return redactText(value)
   if (typeof value === 'number' && redactText(String(value)) !== String(value)) return masked
-  if (Array.isArray(value)) return value.map(item => sanitizeSandboxJson(item, redactText))
+  if (Array.isArray(value)) return value.map(item => sanitizeJson(item, redactText))
   if (value === null || typeof value !== 'object') return value
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [
     redactText(key),
-    secretFields.test(key.replace(/[^a-z0-9]/gi, '')) ? masked : sanitizeSandboxJson(item, redactText),
+    secretFields.test(key.replace(/[^a-z0-9]/gi, '')) ? masked : sanitizeJson(item, redactText),
   ]))
+}
+
+function createRedactor(credentials: Credentials, session: { accessToken: string; secretSign: string }, maskIdentifiers = true) {
+  const secrets = [credentials.secret, session.accessToken, session.secretSign]
+  if (maskIdentifiers) secrets.push(credentials.clientCd, credentials.serviceAccountId)
+  secrets.sort((left, right) => right.length - left.length)
+  return (value: string) => secrets.reduce(
+    (text, secret) => text.replaceAll(secret, () => masked),
+    value.replace(/\bBearer\s+[^\s"'<>]+/gi, masked),
+  )
+}
+
+function responseProductCode(value: unknown) {
+  if (typeof value === 'string') return value
+  return typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : undefined
+}
+
+export async function readLiveProduct(
+  productCode: string,
+  credentials: Credentials | undefined,
+  fetcher: typeof fetch = globalThis.fetch,
+  now: () => number = Date.now,
+): Promise<LiveProductResult> {
+  if (!isLiveProductCode(productCode)) return { error: 'invalid_code' }
+  if (!credentials) return { error: 'not_configured' }
+  const session = await getAccessToken(credentials, 'live', fetcher, now)
+  if (!session) return { error: 'authentication' }
+
+  try {
+    const search = new URLSearchParams({ productCode })
+    const response = await fetcher(`${liveOrigin}/v3/sb/product?${search}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${session.accessToken}`, 'X-Svc-Acnt-Id': credentials.serviceAccountId },
+      redirect: 'error',
+      signal: AbortSignal.timeout(outputTimeoutMs),
+    })
+    if (response.status === 401) return { error: 'authentication' }
+    if (response.status === 403) return { error: 'permission' }
+    if (response.status === 404) return { error: 'not_found' }
+    if (!response.ok) return { error: 'lookup' }
+    const outer = record(await response.json())
+    if (outer?.data === null) return { error: 'not_found' }
+    const payload = outer && 'data' in outer ? record(outer.data) : outer
+    if (!payload) return { error: 'response_format' }
+    const rows = Array.isArray(payload.results) ? payload.results
+      : Object.hasOwn(payload, 'productCode') ? [payload] : undefined
+    if (!rows) return { error: 'response_format' }
+    const hasFailures = typeof payload.failCount === 'number' && payload.failCount > 0
+    if (rows.length === 0) return { error: hasFailures ? 'product_failed' : 'not_found' }
+    const identified = rows.map(record).filter(item => responseProductCode(item?.productCode) !== undefined)
+    if (identified.length === 0) return { error: hasFailures ? 'product_failed' : 'response_format' }
+    const matching = identified.filter(item => responseProductCode(item?.productCode) === productCode)
+    if (matching.length === 0) return { error: 'code_mismatch' }
+    const successful = matching.filter(item => item?.status === true
+      || (typeof item?.status === 'string' && item.status.toUpperCase() === 'SUCCESS'))
+    if (successful.length === 0) return { error: 'product_failed' }
+    const product = successful[0]
+    if (successful.length !== 1 || typeof product?.productName !== 'string' || !product.productName.trim()) {
+      return { error: 'response_format' }
+    }
+    return { product: sanitizeJson(product as LiveProduct, createRedactor(credentials, session, false)) as LiveProduct }
+  } catch (error) {
+    return { error: error instanceof SyntaxError ? 'response_format' : 'lookup' }
+  }
 }
 
 export async function readSandboxExamples(
@@ -154,15 +243,10 @@ export async function readSandboxExamples(
 ): Promise<SandboxExamplesResult> {
   if (!credentials) return { error: 'not_configured' }
   const date = now()
-  const session = await getSandboxAccessToken(credentials, fetcher, () => date)
+  const session = await getAccessToken(credentials, 'sandbox', fetcher, () => date)
   if (!session) return { error: 'authentication' }
   const bodies = exampleSearchBodies(date)
-  const secrets = [credentials.clientCd, credentials.secret, credentials.serviceAccountId, session.accessToken, session.secretSign]
-    .sort((left, right) => right.length - left.length)
-  const redactText = (value: string) => secrets.reduce(
-    (text, secret) => text.replaceAll(secret, () => masked),
-    value.replace(/\bBearer\s+[^\s"'<>]+/gi, masked),
-  )
+  const redactText = createRedactor(credentials, session)
   const headers = { Authorization: `Bearer ${session.accessToken}`, 'X-Svc-Acnt-Id': credentials.serviceAccountId }
   let rateLimitRetryAvailable = true
 
@@ -188,7 +272,7 @@ export async function readSandboxExamples(
       return { id, status: null, error: 'lookup' }
     }
     try {
-      const data = sanitizeSandboxJson(await upstream.json() as JsonValue, redactText)
+      const data = sanitizeJson(await upstream.json() as JsonValue, redactText)
       return {
         id, status: upstream.status, data,
         ...(!upstream.ok || record(data)?.success === false ? { error: 'lookup' } : {}),
@@ -206,7 +290,7 @@ export async function readSandboxExamples(
   return { results }
 }
 
-function writeResult(res: ServerResponse, status: number, result: SandboxProductResult | SandboxExamplesResult) {
+function writeResult(res: ServerResponse, status: number, result: SandboxProductResult | SandboxExamplesResult | LiveProductResult) {
   if (res.destroyed) return
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -216,23 +300,40 @@ function writeResult(res: ServerResponse, status: number, result: SandboxProduct
   res.end(JSON.stringify(result))
 }
 
-export function sandboxProductMiddleware(load: () => Credentials | undefined, protocol: 'http' | 'https', fetcher?: typeof fetch) {
+export function sandboxProductMiddleware(
+  load: () => Credentials | undefined,
+  protocol: 'http' | 'https',
+  fetcher?: typeof fetch,
+  loadLive: () => Credentials | undefined = () => undefined,
+) {
   let pending = false
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const path = req.url?.split('?', 1)[0]
-    if (path !== sandboxProductPath && path !== sandboxExamplesPath) return next()
+    if (path !== sandboxProductPath && path !== sandboxExamplesPath && path !== liveProductPath) return next()
     const { host, origin, 'sec-fetch-site': fetchSite, 'content-length': length, 'transfer-encoding': encoding } = req.headers
     if (!allowedAddresses.has(req.socket.remoteAddress ?? '')
       || !host || !/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
       || origin !== `${protocol}://${host}` || fetchSite !== 'same-origin') {
       return writeResult(res, 403, errorResult('unavailable'))
     }
-    if (req.method !== 'POST' || req.url !== path || encoding || (length && length !== '0')) {
+    if (req.method !== 'POST' || (path !== liveProductPath && req.url !== path) || encoding || (length && length !== '0')) {
       return writeResult(res, 405, errorResult('unavailable'))
+    }
+    let productCode = ''
+    if (path === liveProductPath) {
+      const params = new URLSearchParams(req.url?.slice(path.length + 1))
+      productCode = params.get('productCode') ?? ''
+      if (params.size !== 1 || !isLiveProductCode(productCode)) return writeResult(res, 400, { error: 'invalid_code' })
     }
     if (pending) return writeResult(res, 409, errorResult('busy'))
     pending = true
     try {
+      if (path === liveProductPath) {
+        const result = await readLiveProduct(productCode, loadLive(), fetcher)
+        const error = 'error' in result ? result.error : undefined
+        const status = error === 'not_configured' ? 503 : error === 'not_found' ? 404 : error === 'permission' ? 403 : error ? 502 : 200
+        return writeResult(res, status, result)
+      }
       const credentials = load()
       const result = path === sandboxExamplesPath
         ? await readSandboxExamples(credentials, fetcher)
@@ -250,7 +351,7 @@ export function sabangnetSandboxPlugin(): Plugin {
     apply: 'serve',
     configureServer(server) {
       const protocol = server.config.server.https ? 'https' : 'http'
-      const middleware = sandboxProductMiddleware(() => readSandboxCredentials(server.config.root), protocol)
+      const middleware = sandboxProductMiddleware(() => readSandboxCredentials(server.config.root), protocol, undefined, () => readLiveCredentials())
       server.middlewares.use((req, res, next) => {
         void middleware(req, res, next)
       })

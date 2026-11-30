@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { compare, genSaltSync } from 'bcryptjs'
 import {
   parseSandboxCredentials,
+  readLiveCredentials,
+  readLiveProduct,
   readSandboxCredentials,
   readSandboxExamples,
   readSandboxProduct,
   sabangnetSandboxPlugin,
   sandboxProductMiddleware,
 } from './vite-plugin.ts'
+import { liveProductPath } from '../../src/features/sabangnet/live-product-contract.ts'
 import { exampleProductCode, sandboxExamplesPath, sandboxProductPath } from '../../src/features/sabangnet/sandbox-product-contract.ts'
 
 const secret = genSaltSync(4)
@@ -23,12 +27,21 @@ const credentials = parseSandboxCredentials([
 const timestamp = 1_800_000_000_000
 const token = 'mock-token-never-in-browser'
 const product = { productCode: '00023456', productName: '예제 상품' }
+const liveCredentials = { clientCd: 'live-client-mock', secret, serviceAccountId: 'live-service-mock' }
+const liveProduct = {
+  productCode: '00123456', productName: '모의 운영 상품', status: 'SUCCESS', brandName: '', consumerPrice: 0,
+  productDetailDescription: '<script>mock()</script>',
+  additionalDetailDescription1: '', additionalDetailDescription2: null,
+  imageInfo: [{ imageSrno: '0', imagePath: 'https://example.invalid/sample.png' }],
+  optionInfo: { options: [{ optionName: '색', additionalAmount: 0, stockQuantity: 0 }] },
+}
 
 test('prefers the per-user Windows file and falls back only if it is absent', () => {
   const root = mkdtempSync(join(tmpdir(), 'atelier-sabangnet-'))
   const appData = join(root, 'app-data')
   const atelierDir = join(appData, 'Atelier')
   const localFile = join(atelierDir, 'sabangnet-sandbox.env')
+  const liveFile = join(atelierDir, 'sabangnet-live.env')
   const legacyFile = join(root, '.env.sabangnet-sandbox.local')
   const config = client => [
     `SABANGNET_SANDBOX_CLIENT_CD=${client}`,
@@ -39,9 +52,17 @@ test('prefers the per-user Windows file and falls back only if it is absent', ()
     mkdirSync(atelierDir, { recursive: true })
     assert.equal(readSandboxCredentials(root, appData), undefined)
     writeFileSync(legacyFile, config('legacy-client'))
+    assert.equal(readLiveCredentials(appData), undefined)
     assert.equal(readSandboxCredentials(root, appData).clientCd, 'legacy-client')
     assert.equal(readSandboxCredentials(root, '').clientCd, 'legacy-client')
     writeFileSync(localFile, config('pc-client'))
+    assert.equal(readLiveCredentials(appData), undefined)
+    writeFileSync(liveFile, [
+      `SABANGNET_LIVE_CLIENT_CD=${liveCredentials.clientCd}`,
+      `SABANGNET_LIVE_SECRET=${secret}`,
+      `SABANGNET_LIVE_SERVICE_ACCOUNT_ID=${liveCredentials.serviceAccountId}`,
+    ].join('\n'))
+    assert.deepEqual(readLiveCredentials(appData), liveCredentials)
     assert.deepEqual(readSandboxCredentials(root, appData), { ...credentials, clientCd: 'pc-client' })
     writeFileSync(localFile, 'SABANGNET_SANDBOX_CLIENT_CD=partial')
     assert.equal(readSandboxCredentials(root, appData), undefined)
@@ -50,7 +71,7 @@ test('prefers the per-user Windows file and falls back only if it is absent', ()
     assert.equal(readSandboxCredentials(root, appData), undefined)
     rmdirSync(localFile)
   } finally {
-    for (const file of [localFile, legacyFile]) {
+    for (const file of [localFile, liveFile, legacyFile]) {
       try { unlinkSync(file) } catch (error) { if (error.code !== 'ENOENT' && error.code !== 'EISDIR' && error.code !== 'EPERM') throw error }
     }
     for (const dir of [localFile, atelierDir, appData, root]) {
@@ -71,6 +92,141 @@ function mockUpstream(responses) {
     },
   }
 }
+
+test('live calls use production authentication and a single GET, preserving leading zeros and sanitizing the selected successful row', async () => {
+  for (const wrapped of [false, true]) {
+    const response = {
+      results: [
+        { productCode: 123456, productName: '번호 불일치', status: 'SUCCESS' },
+        { productCode: liveProduct.productCode, productName: '실패 행', status: 'FAIL' },
+        { ...liveProduct, authorization: `Bearer ${token}`, adminMemo: `memo ${liveCredentials.serviceAccountId}` },
+      ], successCount: 2, failCount: 1, totalCount: 3, rawEnvelopeValue: 'do not forward',
+    }
+    const upstream = mockUpstream([
+      Response.json({ access_token: token }),
+      Response.json(wrapped ? { data: response } : response),
+    ])
+    assert.deepEqual(await readLiveProduct(liveProduct.productCode, liveCredentials, upstream.fetcher, () => timestamp), {
+      product: { ...liveProduct, authorization: '[가림]', adminMemo: `memo ${liveCredentials.serviceAccountId}` },
+    })
+    assert.equal(upstream.requests.length, 2)
+    const [auth, get] = upstream.requests
+    assert.equal(auth.input, 'https://api.sabangnet.co.kr/oauth2/token')
+    assert.equal(auth.init.method, 'POST')
+    assert.equal(auth.init.redirect, 'error')
+    assert.equal(auth.init.body.has('authMode'), false)
+    assert.equal(auth.init.body.get('clientCd'), liveCredentials.clientCd)
+    assert.equal(await compare(`${liveCredentials.clientCd}_${timestamp}`, Buffer.from(auth.init.body.get('secretSign'), 'base64').toString()), true)
+    assert.equal(get.input, 'https://api.sabangnet.co.kr/v3/sb/product?productCode=00123456')
+    assert.equal(get.init.method, 'GET')
+    assert.equal(get.init.redirect, 'error')
+    assert.equal(get.init.body, undefined)
+    assert.deepEqual(get.init.headers, { Authorization: `Bearer ${token}`, 'X-Svc-Acnt-Id': liveCredentials.serviceAccountId })
+  }
+})
+
+test('live lookup distinguishes settings, authentication, permission, empty, failed, mismatched and malformed results', async () => {
+  const missing = mockUpstream([])
+  assert.deepEqual(await readLiveProduct('5,6', liveCredentials, missing.fetcher), { error: 'invalid_code' })
+  assert.deepEqual(await readLiveProduct('5\n', liveCredentials, missing.fetcher), { error: 'invalid_code' })
+  assert.deepEqual(await readLiveProduct('5', undefined, missing.fetcher), { error: 'not_configured' })
+  assert.equal(missing.requests.length, 0)
+  const authFailure = mockUpstream([Response.json({}, { status: 401 })])
+  assert.deepEqual(await readLiveProduct('5', liveCredentials, authFailure.fetcher), { error: 'authentication' })
+  assert.equal(authFailure.requests.length, 1)
+  for (const [response, error] of [
+    [Response.json({}, { status: 401 }), 'authentication'],
+    [Response.json({}, { status: 403 }), 'permission'],
+    [Response.json({}, { status: 404 }), 'not_found'],
+    [Response.json({ results: [], failCount: 0 }), 'not_found'],
+    [Response.json({ results: [], failCount: 1 }), 'product_failed'],
+    [Response.json({ results: [{ status: 'FAIL' }], failCount: 1 }), 'product_failed'],
+    [Response.json({ results: [{}] }), 'response_format'],
+    [Response.json({ results: [{ ...liveProduct, status: 'FAIL' }] }), 'product_failed'],
+    [Response.json({ results: [{ ...liveProduct, productCode: 123456 }] }), 'code_mismatch'],
+    [Response.json({ results: [liveProduct, liveProduct] }), 'response_format'],
+    [Response.json({ data: { ...liveProduct, status: false } }), 'product_failed'],
+    [Response.json({ data: null }), 'not_found'],
+    [Response.json({ data: { productName: '잘못된 응답' } }), 'response_format'],
+    [new Response('broken JSON'), 'response_format'],
+  ]) {
+    const upstream = mockUpstream([Response.json({ access_token: token }), response])
+    assert.deepEqual(await readLiveProduct(liveProduct.productCode, liveCredentials, upstream.fetcher), { error })
+  }
+})
+
+test('reads the deployed live data object with boolean status and masks its service account identifier', async () => {
+  const imagePath = `https://example.invalid/${liveCredentials.serviceAccountId}/image.png`
+  const product = {
+    ...liveProduct, status: true, svcAcntId: liveCredentials.serviceAccountId, clientId: liveCredentials.clientCd,
+    attributeInfo: { sample: 0 },
+    imageInfo: [{ imageSrno: '0', imagePath }],
+    productDetailDescription: `<p>${liveCredentials.clientCd} ${liveCredentials.serviceAccountId} ${token} ${secret}</p>`,
+  }
+  const upstream = mockUpstream([
+    Response.json({ access_token: token }),
+    Response.json({ code: 'OK', message: '정상', data: product }),
+  ])
+  assert.deepEqual(await readLiveProduct(product.productCode, liveCredentials, upstream.fetcher), {
+    product: {
+      ...product, svcAcntId: '[가림]', clientId: '[가림]',
+      productDetailDescription: `<p>${liveCredentials.clientCd} ${liveCredentials.serviceAccountId} [가림] [가림]</p>`,
+    },
+  })
+})
+
+test('live result renders HTML and image paths as text and keeps numeric zero and empty values distinct', async () => {
+  const { build } = await import('esbuild')
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const bundle = await build({
+    entryPoints: ['src/features/sabangnet/SabangnetLiveProduct.tsx'],
+    alias: { '@': resolve('src') },
+    bundle: true, format: 'cjs', platform: 'node', packages: 'external', jsx: 'automatic', write: false,
+  })
+  const localModule = { exports: {} }
+  new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(
+    createRequire(resolve('package.json')), localModule, localModule.exports,
+  )
+  const options = Array.from({ length: 40 }, (_, index) => ({
+    optionName: `옵션 ${index + 1}`, skuCode: `SKU-${index + 1}`, additionalAmount: 0, safetyStockQuantity: 0,
+  }))
+  const html = renderToStaticMarkup(createElement(localModule.exports.SabangnetLiveProduct, {
+    product: {
+      ...liveProduct, optionInfo: { options }, managementCostPrice: 0, modelName: '예제 모델', modelNo: '007',
+      manufacturerName: '예제 제조사', originName: '예제 원산지',
+      addProductGroupId: 'MOCK-GROUP',
+      attributeInfo: [{ attributeClassificationCode: 'WEAR', attributeSrno: 1, attributeText: '고시 예제' }],
+      productCertifications: [{
+        certificationNo: 'MOCK-1', organizationName: '모의 인증기관',
+        validityStartDate: '2026-01-01', validityEndDate: '2027-01-01',
+        issueDate: '2025-12-31', certificationDate: '2025-12-30', certificationField: '모의 인증분야',
+      }],
+    },
+  }))
+  assert.match(html, /상품번호<\/dt><dd[^>]*>00123456<\/dd>/)
+  assert.match(html, /소비자가<\/dt><dd[^>]*>0<\/dd>/)
+  assert.match(html, /브랜드<\/dt><dd[^>]*>빈 문자열<\/dd>/)
+  assert.match(html, /추가 상세 HTML 2<\/summary><pre[^>]*>null<\/pre>/)
+  assert.match(html, /추가 상세 HTML 3<\/summary><pre[^>]*>미반환<\/pre>/)
+  assert.ok(html.includes('&lt;script&gt;mock()&lt;/script&gt;'))
+  assert.ok(html.includes('https://example.invalid/sample.png'))
+  assert.ok(html.includes('40건'))
+  assert.ok(html.includes('옵션 40'))
+  assert.ok(html.includes('SKU-40'))
+  assert.ok(html.includes('안전재고'))
+  assert.match(html, /관리원가<\/dt><dd[^>]*>0<\/dd>/)
+  for (const value of ['예제 모델', '007', '예제 제조사', '예제 원산지', 'MOCK-GROUP', 'WEAR', '고시 예제',
+    'MOCK-1', '모의 인증기관', '2027-01-01', '2025-12-31', '2025-12-30', '모의 인증분야']) {
+    assert.ok(html.includes(value), value)
+  }
+  assert.doesNotMatch(html, /<script|<img|href="https:\/\/example\.invalid/)
+  const empty = renderToStaticMarkup(createElement(localModule.exports.SabangnetLiveProduct, {
+    product: { ...liveProduct, attributeInfo: [], productCertifications: [] },
+  }))
+  assert.match(empty, /상품정보제공고시<\/h3><p[^>]*>0건/)
+  assert.match(empty, /상품 인증<\/h3><p[^>]*>0건/)
+})
 
 test('preserves bcrypt salt and sends only the fixed signed sandbox requests', async () => {
   assert.equal(credentials.secret, secret)
@@ -210,12 +366,18 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
   const upstream = mockUpstream([
     Response.json({ access_token: token }),
     Response.json({ data: product, token, secret }),
+    Response.json({ access_token: token }),
+    Response.json({ results: [liveProduct] }),
   ])
   let credentialsRead = 0
+  let liveCredentialsRead = 0
   const handler = sandboxProductMiddleware(() => {
     credentialsRead++
     return credentials
-  }, 'http', upstream.fetcher)
+  }, 'http', upstream.fetcher, () => {
+    liveCredentialsRead++
+    return liveCredentials
+  })
 
   const headers = { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'sec-fetch-site': 'same-origin' }
   async function request(overrides = {}) {
@@ -233,6 +395,13 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
   assert.deepEqual(await request({ url: '/test/sabangnet' }), { next: true })
   assert.equal((await request({ url: sandboxExamplesPath + '?path=/order-status' })).status, 405)
   assert.equal((await request({ url: sandboxExamplesPath, method: 'GET' })).status, 405)
+  const liveUrl = liveProductPath + '?productCode=' + liveProduct.productCode
+  for (const url of [liveProductPath, liveUrl + '&productCode=1', liveUrl + '&x=1', liveProductPath + '?productCode=1%2C2']) {
+    assert.equal((await request({ url })).status, 400)
+  }
+  assert.equal((await request({ url: liveUrl, method: 'GET' })).status, 405)
+  assert.equal((await request({ url: liveUrl, headers: { ...headers, 'content-length': '2' } })).status, 405)
+  assert.equal((await request({ url: liveUrl, headers: { ...headers, origin: 'https://other.example' } })).status, 403)
   for (const [overrides, status] of [
     [{ socket: { remoteAddress: '192.168.1.9' } }, 403],
     [{ headers: { ...headers, host: 'other.example' } }, 403],
@@ -248,9 +417,10 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
     assert.deepEqual(JSON.parse(result.body), { error: 'unavailable' })
   }
   assert.equal(credentialsRead, 0)
+  assert.equal(liveCredentialsRead, 0)
   assert.equal(upstream.requests.length, 0)
   const activeRequest = request()
-  const overlap = await request()
+  const overlap = await request({ url: liveUrl })
   assert.equal(overlap.status, 409)
   assert.deepEqual(JSON.parse(overlap.body), { error: 'busy' })
   const result = await activeRequest
@@ -259,6 +429,13 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
   assert.deepEqual(JSON.parse(result.body), { product })
   assert.equal(credentialsRead, 1)
   assert.equal(upstream.requests.length, 2)
+  const live = await request({ url: liveUrl })
+  assert.equal(live.status, 200)
+  assert.equal(live.responseHeaders['Cache-Control'], 'no-store')
+  assert.deepEqual(JSON.parse(live.body), { product: liveProduct })
+  assert.equal(liveCredentialsRead, 1)
+  assert.equal(credentialsRead, 1)
+  assert.equal(upstream.requests.length, 4)
 })
 
 test('the Vite plugin is registered as a dev-server-only middleware', () => {
