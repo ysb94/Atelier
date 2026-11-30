@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useOptionalCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { Button } from '@/components/ui/button'
@@ -7,9 +8,11 @@ import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { useAuth } from '@/lib/supabase/auth'
 import { listSabangnetProductMallUrls } from '@/lib/supabase/sabangnet-mall-urls'
 import { isLiveProductCode, type LiveOrderChannels, type LiveProduct } from './live-product-contract'
+import { SabangnetSendHistoryImport } from './SabangnetSendHistoryImport'
+import { readSabangnetSendHistory, type SabangnetSendHistory, type SabangnetSendHistoryRow } from './send-history'
 
 type SavedChannel = Awaited<ReturnType<typeof listSabangnetProductMallUrls>>[number]
-type ChannelRow = { shopName: string; code: string; urls: Set<string>; ordered: boolean; saved: boolean }
+type ChannelRow = { shopName: string; code: string; urls: Set<string>; ordered: boolean; saved: boolean; sent: boolean }
 
 function nameKey(name: string) {
   return name.trim().normalize('NFC').toLowerCase()
@@ -20,21 +23,22 @@ function storeUrl(value: string) {
   return /^https?:\/\//i.test(url) && !/[\\\s]/.test(url) && validMallUrl(url) ? new URL(url).href : null
 }
 
-function mergeChannels(orderRows: LiveOrderChannels['rows'], savedRows: readonly SavedChannel[]) {
+function mergeChannels(orderRows: LiveOrderChannels['rows'], savedRows: readonly SavedChannel[], sentRows: readonly SabangnetSendHistoryRow[]) {
   const channels = new Map<string, ChannelRow>()
   for (const source of [
-    ...orderRows.map(row => ({ ...row, saved: false as const })),
-    ...savedRows.map(row => ({ ...row, saved: true as const })),
+    ...orderRows.map(row => ({ ...row, kind: 'ordered' as const })),
+    ...savedRows.map(row => ({ ...row, kind: 'saved' as const })),
+    ...sentRows.map(row => ({ ...row, kind: 'sent' as const })),
   ]) {
     const shopName = source.shopName.trim()
     const code = source.mallProductCode.trim()
-    const key = source.saved && (!shopName || !code) ? JSON.stringify(['saved', source.id]) : JSON.stringify([nameKey(shopName), code])
-    const row = channels.get(key) ?? { shopName, code, urls: new Set<string>(), ordered: false, saved: false }
-    if (source.saved) {
-      row.saved = true
+    const key = source.kind === 'saved' && (!shopName || !code) ? JSON.stringify(['saved', source.id]) : JSON.stringify([nameKey(shopName), code])
+    const row = channels.get(key) ?? { shopName, code, urls: new Set<string>(), ordered: false, saved: false, sent: false }
+    row[source.kind] = true
+    if (source.kind === 'saved') {
       const url = storeUrl(source.url)
       if (url) row.urls.add(url)
-    } else row.ordered = true
+    }
     channels.set(key, row)
   }
   return [...channels.entries()]
@@ -45,16 +49,34 @@ function orderDate(value: string) {
 }
 
 export function SabangnetSalesChannels({ product, orders }: { product: LiveProduct; orders?: LiveOrderChannels }) {
-  const brands = useOptionalCompanyBrandScope()
   const { profile, session } = useAuth()
   const actor = session?.user.id
   const authenticated = Boolean(actor && profile?.id === actor && profile.status === 'active')
+  const code = typeof product.productCode === 'string' ? product.productCode
+    : typeof product.productCode === 'number' && Number.isSafeInteger(product.productCode) ? String(product.productCode) : ''
+  return <SalesChannelResults key={JSON.stringify([actor, authenticated, code])}
+    product={product} orders={orders} code={code} actor={authenticated ? actor : undefined} />
+}
+
+function SalesChannelResults({ product, orders, code, actor }: { product: LiveProduct; orders?: LiveOrderChannels; code: string; actor?: string }) {
+  const brands = useOptionalCompanyBrandScope()
+  const sendHistoryActor = import.meta.env.DEV && typeof window !== 'undefined'
+    && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) && isLiveProductCode(code) ? actor : undefined
+  const [historyState, setHistoryState] = useState<{ snapshot: SabangnetSendHistory | null; error: boolean }>(() => {
+    try {
+      return { snapshot: sendHistoryActor ? readSabangnetSendHistory(window.localStorage, sendHistoryActor, code) : null, error: false }
+    } catch {
+      return { snapshot: null, error: true }
+    }
+  })
+  const history = historyState.snapshot
+  const importedDate = history ? new Date(history.importedAt) : null
+  const importedLabel = importedDate && Number.isFinite(importedDate.valueOf())
+    ? new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium' }).format(importedDate) : null
   const brandName = typeof product.brandName === 'string' ? nameKey(product.brandName) : ''
   const matchingBrands = brandName ? brands?.brands.filter(brand => [brand.name, brand.nameKo].some(name => nameKey(name) === brandName)) ?? [] : []
   const brandId = matchingBrands.length === 1 ? matchingBrands[0].id : undefined
-  const code = typeof product.productCode === 'string' ? product.productCode
-    : typeof product.productCode === 'number' && Number.isSafeInteger(product.productCode) ? String(product.productCode) : ''
-  const canRead = authenticated && Boolean(brandId && isLiveProductCode(code) && !brands?.loading && !brands?.error)
+  const canRead = Boolean(actor && brandId && isLiveProductCode(code) && !brands?.loading && !brands?.error)
   const saved = useQuery({
     ...sharedReadPolicy,
     queryKey: ['sabangnet-product-mall-urls', actor, brandId, code],
@@ -62,7 +84,7 @@ export function SabangnetSalesChannels({ product, orders }: { product: LiveProdu
     queryFn: ({ signal }) => listSabangnetProductMallUrls(brandId!, code, signal),
   })
   const savedReady = canRead && saved.isSuccess
-  const rows = mergeChannels(orders?.rows ?? [], savedReady ? saved.data : [])
+  const rows = mergeChannels(orders?.rows ?? [], savedReady ? saved.data : [], history?.rows ?? [])
   const start = orders && orderDate(orders.startDate)
   const end = orders && orderDate(orders.endDate)
 
@@ -74,6 +96,9 @@ export function SabangnetSalesChannels({ product, orders }: { product: LiveProdu
       {orders?.status === 'unavailable' && <p role="status" className="text-warning">최근 주문을 조회하지 못했습니다.</p>}
       {!orders && <p className="text-muted-foreground">최근 주문 조회 결과가 반환되지 않았습니다.</p>}
       {orders?.status === 'complete' && orders.rows.length === 0 && <p className="text-muted-foreground">해당 기간 주문에서 확인된 판매채널이 없습니다.</p>}
+      {sendHistoryActor && <SabangnetSendHistoryImport code={code} actor={sendHistoryActor} history={history}
+        onSave={snapshot => setHistoryState({ snapshot, error: false })} />}
+      {historyState.error && <p role="alert" className="text-danger">이 브라우저에 저장된 송신내역을 읽지 못했습니다.</p>}
       {brands?.loading ? <p role="status" className="text-muted-foreground">Atelier 브랜드를 확인하는 중입니다.</p>
         : brands?.error ? <p role="alert" className="text-danger">Atelier 브랜드를 불러오지 못해 저장 URL을 확인할 수 없습니다.</p>
         : !canRead ? <p className="text-muted-foreground">{matchingBrands.length > 1
@@ -98,7 +123,10 @@ export function SabangnetSalesChannels({ product, orders }: { product: LiveProdu
               <td className="space-y-1 px-3 py-2">{row.urls.size ? [...row.urls].map(url => (
                 <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block break-all text-primary underline underline-offset-2">{url}</a>
               )) : <span className="text-muted-foreground">{row.saved ? '유효한 URL 없음' : savedReady ? '저장 URL 없음' : '미확인'}</span>}</td>
-              <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{[row.ordered && '사방넷 주문', row.saved && 'Atelier 저장'].filter(Boolean).join(' · ')}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
+                {[row.ordered && '사방넷 주문', row.saved && 'Atelier 저장', row.sent && '사방넷 송신내역'].filter(Boolean).join(' · ')}
+                {row.sent && importedLabel && <time className="block text-xs" dateTime={history?.importedAt}>{importedLabel} 가져옴</time>}
+              </td>
             </tr>)}
           </tbody>
         </table>

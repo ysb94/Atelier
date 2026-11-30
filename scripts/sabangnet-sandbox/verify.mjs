@@ -16,6 +16,10 @@ import {
   sandboxProductMiddleware,
 } from './vite-plugin.ts'
 import { liveProductPath } from '../../src/features/sabangnet/live-product-contract.ts'
+import {
+  getSabangnetSendHistoryUrl, parseSabangnetSendHistoryPaste,
+  readSabangnetSendHistory, saveSabangnetSendHistory,
+} from '../../src/features/sabangnet/send-history.ts'
 import { exampleProductCode, sandboxExamplesPath, sandboxProductPath } from '../../src/features/sabangnet/sandbox-product-contract.ts'
 
 const secret = genSaltSync(4)
@@ -27,6 +31,124 @@ const credentials = parseSandboxCredentials([
 const timestamp = 1_800_000_000_000
 const token = 'mock-token-never-in-browser'
 const product = { productCode: '00023456', productName: '예제 상품' }
+
+test('builds the fixed send-history view and accepts only explicit text pairs or a standalone code', () => {
+  const code = '00009001'
+  assert.equal(getSabangnetSendHistoryUrl(code), 'https://sbadmin01.sabangnet.co.kr/#/popup/views/pages/product/component/product-inquiry/product-send-shma-popup.vue?menuNo=533&prdNo=00009001')
+  for (const invalid of ['', '9001&menuNo=4', '9001\n', '9001/123', '９００１']) {
+    assert.equal(getSabangnetSendHistoryUrl(invalid), null)
+  }
+  assert.deepEqual(parseSabangnetSendHistoryPaste([
+    '합성 판매처\t00007000', '합성 판매처\t00007000', 'MOCK-002', 'fixture@example.invalid\t00007003',
+    '1\t송신-번호\t00007009', 'fixture@example.invalid', 'https://example.invalid/mock', '<html>fixture</html>',
+  ].join('\n')), [
+    { shopName: '합성 판매처', mallProductCode: '00007000' },
+    { shopName: '', mallProductCode: 'MOCK-002' },
+    { shopName: '', mallProductCode: '00007003' },
+  ])
+  assert.deepEqual(parseSabangnetSendHistoryPaste('No.\t송신No\t쇼핑몰 상품코드\n00001234'), [])
+})
+
+test('isolates local send history by account and exact product code without retaining unrelated fields', () => {
+  const slots = new Map()
+  const storage = {
+    getItem: key => slots.get(key) ?? null,
+    setItem: (key, value) => slots.set(key, value),
+  }
+  const actor = 'fixture-actor-a'
+  const code = '00009001'
+  const input = { shopName: ' 합성 판매처 ', mallProductCode: '00007000', email: 'fixture@example.invalid', html: '<table />' }
+  const saved = saveSabangnetSendHistory(storage, actor, code, [input, input, { shopName: '', mallProductCode: 'MOCK-01' }])
+  assert.deepEqual(saved.rows, [
+    { shopName: '합성 판매처', mallProductCode: '00007000' },
+    { shopName: '', mallProductCode: 'MOCK-01' },
+  ])
+  assert.deepEqual(readSabangnetSendHistory(storage, actor, code), saved)
+  assert.equal(readSabangnetSendHistory(storage, actor, '9001'), null)
+  assert.equal(readSabangnetSendHistory(storage, 'fixture-actor-b', code), null)
+  assert.throws(() => saveSabangnetSendHistory(storage, '', code, []), TypeError)
+  assert.throws(() => saveSabangnetSendHistory(storage, actor, '9001\n', []), TypeError)
+  assert.throws(() => saveSabangnetSendHistory(storage, 'fixture@example.invalid', code, []), TypeError)
+  const [[key, raw]] = slots
+  assert.equal(raw.includes('fixture@example.invalid') || raw.includes('<table'), false)
+  for (const forged of [
+    '{broken',
+    JSON.stringify({ importedAt: 'invalid-date', rows: saved.rows }),
+    JSON.stringify({ ...saved, rows: [input] }),
+    JSON.stringify({ ...saved, rows: [...saved.rows, saved.rows[0]] }),
+  ]) {
+    slots.set(key, forged)
+    assert.equal(readSabangnetSendHistory(storage, actor, code), null)
+  }
+})
+
+test('parses separate send-history tables in an inert synthetic document', {
+  skip: !process.env.ATELIER_SEND_HISTORY_CHROMIUM,
+}, async () => {
+  const { build } = await import('esbuild')
+  const { chromium } = await import('playwright-core')
+  const bundle = await build({
+    entryPoints: ['src/features/sabangnet/send-history.ts'],
+    bundle: true, format: 'iife', globalName: 'sendHistory', write: false,
+  })
+  const browser = await chromium.launch({ executablePath: process.env.ATELIER_SEND_HISTORY_CHROMIUM, headless: true })
+  try {
+    const page = await browser.newPage()
+    const requests = []
+    await page.route('**/*', route => {
+      requests.push(route.request().url())
+      return route.abort()
+    })
+    await page.addScriptTag({ content: bundle.outputFiles[0].text })
+    const rows = await page.evaluate(() => window.sendHistory.parseSabangnetSendHistoryPaste('00111111', `
+      <table><thead><tr><th>No.</th><th>송신구분<br>송신No</th><th>쇼핑몰<br>판매ID</th>
+        <th>쇼핑몰상품코드<br>상품명</th><th>첫송신일시<br>재송신일시<br>수정송신일시</th></tr></thead></table>
+      <table><tbody>
+        <tr><td>1</td><td><a href="https://example.invalid/sent">SEQUENCE-11</a></td>
+          <td><img src="https://example.invalid/shop0444.png">fixture@example.invalid</td>
+          <td><a href="https://example.invalid/product">00007000</a><br>예제 상품</td><td>날짜</td></tr>
+        <tr><td>2</td><td><a>SEQUENCE-22</a></td>
+          <td><img src="https://example.invalid/shop04440.png">합성판매계정</td>
+          <td><a>MOCK-02</a></td><td>날짜</td></tr>
+        <tr><td>3</td><td><a>SEQUENCE-33</a></td>
+          <td><span>합성 판매처</span><br>unknown-login</td>
+          <td><a>MOCK-03</a></td><td>날짜</td></tr>
+        <tr><td>4</td><td><a>SEQUENCE-44</a></td><td></td><td>예제 상품 이름만</td><td>날짜</td></tr>
+      </tbody></table>
+      <script>window.sendHistoryScriptRan = true</script>
+    `))
+    assert.deepEqual(rows, [
+      { shopName: '카카오스타일 (지그재그, 포스티)', mallProductCode: '00007000' },
+      { shopName: '', mallProductCode: 'MOCK-02' },
+      { shopName: '합성 판매처', mallProductCode: 'MOCK-03' },
+    ])
+    const headerless = await page.evaluate(() => {
+      const parse = window.sendHistory.parseSabangnetSendHistoryPaste
+      const html = `
+        <table><tr><td></td><td></td><td></td><td></td><td></td></tr></table>
+        <table><tr><td>1</td><td>연동생성<br><a>MOCK-SEND-001</a></td>
+          <td><img src="https://example.invalid/shop0444.gif">fixture@example.invalid</td>
+          <td><a>00009000</a><br>합성 상품명</td><td>날짜</td></tr></table>`
+      return {
+        plainMarker: parse('송신내역\nMOCK-SEND-001', html),
+        htmlMarker: parse('', '<span>송신내역</span>' + html),
+        changedPage: parse('다른 화면\n합성 판매처\t00005000', html),
+        changedLogo: parse('송신내역\n합성 판매처\t00005000', html.replace('.gif', '.png')),
+        missingAnchor: parse('송신내역\nMOCK-SEND-001', html.replace('<a>00009000</a>', '00009000')),
+      }
+    })
+    const sendHistoryRow = [{ shopName: '카카오스타일 (지그재그, 포스티)', mallProductCode: '00009000' }]
+    const tsvRow = [{ shopName: '합성 판매처', mallProductCode: '00005000' }]
+    assert.deepEqual(headerless, {
+      plainMarker: sendHistoryRow, htmlMarker: sendHistoryRow,
+      changedPage: tsvRow, changedLogo: tsvRow, missingAnchor: [],
+    })
+    assert.equal(await page.evaluate(() => Boolean(window.sendHistoryScriptRan)), false)
+    assert.deepEqual(requests, [])
+  } finally {
+    await browser.close()
+  }
+})
 const liveCredentials = { clientCd: 'live-client-mock', secret, serviceAccountId: 'live-service-mock' }
 const liveProduct = {
   productCode: '00123456', productName: '모의 운영 상품', status: 'SUCCESS', brandName: '', consumerPrice: 0,
