@@ -98,18 +98,19 @@
   },
   {
     "id": "sabangnet-sandbox-product",
-    "label": "사방넷TEST 샌드박스 예제 상품 단건 조회",
-    "origin": "로컬 Vite 개발 서버가 사방넷 샌드박스에서 인증 토큰을 발급받고 예제 상품번호 12345678로 상품을 조회한다. 샌드박스의 상품번호와 상품명은 요청 번호와 독립적인 고정 응답에서 읽는다.",
-    "write": "샌드박스 상품은 GET으로만 조회한다. 사방넷 앱 설정, 운영 상품, Atelier DB에 대한 쓰기 경로는 없다.",
-    "propagation": "로컬 사방넷TEST의 예제 상품 조회 버튼을 누르면 같은 출처의 개발 서버로 POST한다. 개발 서버는 응답의 상품번호와 상품명 또는 정해진 오류 코드만 화면에 반환한다.",
-    "copies": "Windows에서는 OneDrive 작업 폴더 밖의 PC 사용자별 %LOCALAPPDATA%/Atelier/sabangnet-sandbox.env에서 샌드박스 자격증명을 우선 읽는다. 이 파일이 없으면 Git에서 제외된 기존 프로젝트의 .env.sabangnet-sandbox.local을 읽는다. 발급된 토큰은 조회 동안 서버 메모리에만 있고, 반환한 두 필드는 화면 상태에만 둔다.",
-    "reason": "공식 예제 상품 응답을 운영 연동과 분리된 로컬 화면에서 확인하기 위해서다.",
+    "label": "사방넷TEST 주문관리 v3 샌드박스 예제 조회",
+    "origin": "로컬 Vite 개발 서버가 사방넷 샌드박스에서 인증 토큰을 발급받고 공식 주문관리 v3 조회 예제를 호출한다. 단건 조회의 상품번호는 12345678로 고정하고 표시값은 샌드박스 응답에서 읽는다. 전체 예제는 공개 조회 10종을 분류별로 나눠 12개 요청으로 실행한다.",
+    "write": "상품 등은 GET으로 조회한다. 주문·문의·클레임은 서버가 만든 예제 본문으로 조회 POST만 보내고 주문 상태 변경 여부는 N으로 고정한다. 사방넷 앱 설정, 운영 데이터, Atelier DB에 쓰는 경로는 없다.",
+    "propagation": "사방넷TEST 버튼을 누르면 같은 출처의 로컬 개발 서버로 POST한다. 서버는 한 토큰으로 순차 조회하고, 결과를 요청별 상태와 민감 항목을 가린 JSON으로 반환한다. 단건 화면은 기존처럼 상품번호와 상품명만 표시한다. CRUD 표는 공식 예제 문서의 지원 범위를 표시한다.",
+    "copies": "Windows에서는 OneDrive 작업 폴더 밖의 PC 사용자별 %LOCALAPPDATA%/Atelier/sabangnet-sandbox.env에서 샌드박스 자격증명을 우선 읽는다. 이 파일이 없으면 Git에서 제외된 기존 프로젝트의 .env.sabangnet-sandbox.local을 읽는다. 발급된 토큰은 조회 동안 서버 메모리에만 있고 가린 응답은 브라우저 화면 상태에만 둔다.",
+    "reason": "공식 샌드박스 예제의 구조를 운영 연동과 분리된 로컬 화면에서 요청별로 확인하기 위해서다.",
     "resources": ["external:sandbox.sabangnet.co.kr"],
     "evidence": [
       "vite.config.ts",
       "scripts/sabangnet-sandbox/vite-plugin.ts",
       "src/features/sabangnet/sandbox-product-contract.ts",
-      "src/features/sabangnet/SabangnetTestPage.tsx"
+      "src/features/sabangnet/SabangnetTestPage.tsx",
+      "src/features/sabangnet/SabangnetExamples.tsx"
     ]
   },
   {

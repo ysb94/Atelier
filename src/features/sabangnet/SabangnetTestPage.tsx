@@ -2,9 +2,12 @@ import { useState } from 'react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { SabangnetCrudTable, SabangnetExampleResults } from './SabangnetExamples'
 import {
   exampleProductCode,
+  sandboxExamplesPath,
   sandboxProductPath,
+  type SandboxExamplesResult,
   type SandboxProductError,
   type SandboxProductResult,
 } from './sandbox-product-contract'
@@ -15,51 +18,80 @@ const errorMessages: Record<SandboxProductError, string> = {
   lookup: '사방넷 샌드박스 상품을 조회하지 못했습니다.',
   response_format: '사방넷 상품 응답에서 상품번호와 상품명을 확인할 수 없습니다.',
   unavailable: '로컬 개발 서버에서만 조회할 수 있습니다.',
-  busy: '이미 샌드박스 상품을 조회하고 있습니다.',
+  busy: '이미 사방넷 샌드박스 조회가 진행 중입니다.',
 }
 
 export function SabangnetTestPage() {
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState<'product' | 'examples' | null>(null)
   const [result, setResult] = useState<SandboxProductResult | null>(null)
+  const [examples, setExamples] = useState<SandboxExamplesResult | null>(null)
   const localDev = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
 
-  async function lookup() {
+  async function lookup(kind: 'product' | 'examples') {
     if (!localDev || loading) return
-    setLoading(true)
-    setResult(null)
+    setLoading(kind)
+    const path = kind === 'product' ? sandboxProductPath : sandboxExamplesPath
+    if (kind === 'product') setResult(null)
+    else setExamples(null)
+    const reportError = (error: SandboxProductError) => {
+      if (kind === 'product') setResult({ error })
+      else setExamples({ error })
+    }
     try {
-      const response = await fetch(sandboxProductPath, { method: 'POST', redirect: 'error' })
-      setResult(response.headers.get('Content-Type')?.startsWith('application/json')
-        ? await response.json() as SandboxProductResult
-        : { error: 'unavailable' })
+      const response = await fetch(path, { method: 'POST', redirect: 'error' })
+      if (!response.headers.get('Content-Type')?.startsWith('application/json')) {
+        reportError('unavailable')
+        return
+      }
+      const payload: unknown = await response.json()
+      if (kind === 'product') setResult(payload as SandboxProductResult)
+      else setExamples(payload as SandboxExamplesResult)
     } catch {
-      setResult({ error: 'lookup' })
+      reportError('lookup')
     } finally {
-      setLoading(false)
+      setLoading(null)
     }
   }
 
   return (
     <>
       <PageHeader title="사방넷TEST" eyebrow={false} />
-      <Card>
-        <CardContent className="space-y-4 p-5 text-sm" aria-busy={loading}>
-          <p className="text-muted-foreground">사방넷 테스트 환경에서 예제 상품번호 {exampleProductCode}로 조회합니다.</p>
-          <Button type="button" disabled={!localDev || loading} onClick={() => void lookup()}>
-            {loading ? '조회 중…' : '예제 상품 조회'}
-          </Button>
-          {!localDev && <p className="text-muted-foreground">{errorMessages.unavailable}</p>}
-          {result && 'error' in result && (
-            <p role="alert" className="text-danger">{errorMessages[result.error]}</p>
-          )}
-          {result && 'product' in result && (
-            <dl aria-live="polite" className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-lg border border-border bg-muted/25 p-3">
-              <dt className="text-muted-foreground">상품번호</dt><dd>{result.product.productCode}</dd>
-              <dt className="text-muted-foreground">상품명</dt><dd className="break-words">{result.product.productName}</dd>
-            </dl>
-          )}
-        </CardContent>
-      </Card>
+      <div className="space-y-4">
+        <Card>
+          <CardContent className="space-y-4 p-5 text-sm" aria-busy={Boolean(loading)}>
+            <p className="text-muted-foreground">사방넷 샌드박스 예제입니다. 전체 조회는 공개 조회 10종을 12개 요청으로 실행합니다. 상품 단건 요청 번호는 {exampleProductCode}입니다.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" disabled={!localDev || Boolean(loading)} onClick={() => void lookup('examples')}>
+                {loading === 'examples' ? '전체 예제 조회 중…' : '전체 예제 조회'}
+              </Button>
+              <Button type="button" variant="outline" disabled={!localDev || Boolean(loading)} onClick={() => void lookup('product')}>
+                {loading === 'product' ? '상품 조회 중…' : '예제 상품 조회'}
+              </Button>
+            </div>
+            {!localDev && <p className="text-muted-foreground">{errorMessages.unavailable}</p>}
+            {loading === 'examples' && <p role="status" className="text-muted-foreground">조회가 끝나면 요청별 결과를 표시합니다.</p>}
+            {examples && 'error' in examples && <p role="alert" className="text-danger">
+              {examples.error === 'lookup' ? '전체 예제 조회를 완료하지 못했습니다.' : errorMessages[examples.error]}
+            </p>}
+            {result && 'error' in result && (
+              <p role="alert" className="text-danger">{errorMessages[result.error]}</p>
+            )}
+            {result && 'product' in result && (
+              <dl aria-live="polite" className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-lg border border-border bg-muted/25 p-3">
+                <dt className="text-muted-foreground">상품번호</dt><dd>{result.product.productCode}</dd>
+                <dt className="text-muted-foreground">상품명</dt><dd className="break-words">{result.product.productName}</dd>
+              </dl>
+            )}
+          </CardContent>
+        </Card>
+        {(loading === 'examples' || (examples && 'results' in examples)) && (
+          <SabangnetExampleResults
+            results={examples && 'results' in examples ? examples.results : []}
+            loading={loading === 'examples'}
+          />
+        )}
+        <SabangnetCrudTable />
+      </div>
     </>
   )
 }

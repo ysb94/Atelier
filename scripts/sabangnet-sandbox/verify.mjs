@@ -7,11 +7,12 @@ import { compare, genSaltSync } from 'bcryptjs'
 import {
   parseSandboxCredentials,
   readSandboxCredentials,
+  readSandboxExamples,
   readSandboxProduct,
   sabangnetSandboxPlugin,
   sandboxProductMiddleware,
 } from './vite-plugin.ts'
-import { exampleProductCode, sandboxProductPath } from '../../src/features/sabangnet/sandbox-product-contract.ts'
+import { exampleProductCode, sandboxExamplesPath, sandboxProductPath } from '../../src/features/sabangnet/sandbox-product-contract.ts'
 
 const secret = genSaltSync(4)
 const credentials = parseSandboxCredentials([
@@ -128,6 +129,83 @@ test('projects a direct product object and normalizes a numeric product code for
   })
 })
 
+test('queries only the fixed examples, preserving explicit read-only POST bodies and isolating failures', async () => {
+  const paths = [
+    '/product?productCode=12345678', '/product-info-notice/WEAR', '/mall/CHOP', '/mall/SHOP', '/mall/GLOBAL',
+    '/category', '/category/01', '/standard-category?largeCategory=FASHION_CLOTHES&page=1&perPage=100',
+    '/standard-category/S001172', '/order', '/cs', '/claim',
+  ]
+  const calls = []
+  const waits = []
+  const fetcher = async (url, options) => {
+    calls.push({ url, options })
+    assert.equal(options.redirect, 'error')
+    const path = url.replace('https://sandbox.sabangnet.co.kr', '')
+    if (path === '/oauth2/token') return Response.json({ access_token: token })
+    if (path === '/v3/sb/mall/CHOP') return Response.json({ malls: [], authorization: 'Bearer extra-token' }, { status: 502 })
+    if (path === '/v3/sb/mall/SHOP') throw new Error(token)
+    if (path === '/v3/sb/mall/GLOBAL') return new Response('<html>unexpected</html>')
+    if (path === '/v3/sb/category') return Response.json(null)
+    if (path === '/v3/sb/category/01') return Response.json(0)
+    return Response.json({
+      data: { ...product, html: '<b>예제</b>', imageUrl: 'https://example.invalid/item.jpg' },
+      account: { svc_acnt_id: 'other-account', message: `Account mock-service and token ${token}` },
+      client_secret: 'another-secret',
+      extra: [null, 0, [], 'Bearer extra-token'],
+    })
+  }
+  const result = await readSandboxExamples(credentials, fetcher, () => Date.UTC(2026, 10, 30, 15, 10), async ms => { waits.push(ms) })
+  assert.equal(calls[0].url, 'https://sandbox.sabangnet.co.kr/oauth2/token')
+  assert.deepEqual(calls.slice(1).map(({ url }) => url), paths.map(path => 'https://sandbox.sabangnet.co.kr/v3/sb' + path))
+  assert.deepEqual(calls.slice(1).map(({ options }) => options.method), [...Array(9).fill('GET'), 'POST', 'POST', 'POST'])
+  assert.deepEqual(waits, Array(12).fill(250))
+  assert.equal(calls.slice(1).every(({ options }) => options.headers.Authorization === `Bearer ${token}` &&
+    options.headers['X-Svc-Acnt-Id'] === 'mock-service'), true)
+  assert.deepEqual(calls.slice(10).map(({ options }) => JSON.parse(options.body)), [
+    { page: 1, perPage: 100, startDate: '20261130', endDate: '20261130', dateSearchCondition: 1,
+      updateOrderStsYn: 'N', orderStatusList: ['001', '002'],
+      responseItems: ['SB_ORD_NO', 'SHOP_ORD_NO', 'ORDER_STATUS', 'CM_PRD_NM', 'CM_SKU_NM', 'ORD_CNT', 'CT_DELIVERY_COST'] },
+    { page: 1, perPage: 100, startDate: '20261130000000', endDate: '20261130235959', csStatus: 'NEW_RECEIPT' },
+    { page: 1, perPage: 100, startDate: '20261130', endDate: '20261130',
+      responseItems: ['SB_ORD_NO', 'SHOP_ORD_NO', 'CLAIM_TEXT', 'CLAIM_STS_DIV_CD'] },
+  ])
+  assert.equal(result.results.length, 12)
+  assert.deepEqual(result.results.slice(2, 7), [
+    { id: 'mall-chop', status: 502, error: 'lookup', data: { malls: [], authorization: '[가림]' } },
+    { id: 'mall-shop', status: null, error: 'lookup' },
+    { id: 'mall-global', status: 200, error: 'response_format' },
+    { id: 'category-list', status: 200, data: null },
+    { id: 'category-one', status: 200, data: 0 },
+  ])
+  assert.deepEqual(result.results[0].data, {
+    data: { ...product, html: '<b>예제</b>', imageUrl: 'https://example.invalid/item.jpg' },
+    account: { svc_acnt_id: '[가림]', message: 'Account [가림] and token [가림]' },
+    client_secret: '[가림]', extra: [null, 0, [], '[가림]'],
+  })
+})
+
+test('backs off and repeats the identical read-only request only once per batch on rate limit', async () => {
+  const orderBodies = []
+  const waits = []
+  const result = await readSandboxExamples(credentials, async (url, options) => {
+    if (url.endsWith('/oauth2/token')) return Response.json({ access_token: token })
+    if (url.endsWith('/order')) {
+      orderBodies.push(options.body)
+      if (orderBodies.length === 1) return Response.json({ code: 'GW_RATE_001' }, { status: 429 })
+    }
+    if (url.endsWith('/claim')) return Response.json({ code: 'GW_RATE_001' }, { status: 429 })
+    return Response.json({ results: [] })
+  }, () => timestamp, async ms => { waits.push(ms) })
+  assert.equal(orderBodies.length, 2)
+  assert.equal(orderBodies[0], orderBodies[1])
+  assert.equal(JSON.parse(orderBodies[1]).updateOrderStsYn, 'N')
+  assert.deepEqual(waits.filter(ms => ms !== 250), [1000])
+  assert.equal(result.results.find(item => item.id === 'orders').status, 200)
+  assert.deepEqual(result.results.at(-1), {
+    id: 'claims', status: 429, error: 'lookup', data: { code: 'GW_RATE_001' },
+  })
+})
+
 test('middleware checks loopback socket, Host, Origin and bodyless browser POST before loading credentials', async () => {
   const upstream = mockUpstream([
     Response.json({ access_token: token }),
@@ -153,6 +231,8 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
   }
 
   assert.deepEqual(await request({ url: '/test/sabangnet' }), { next: true })
+  assert.equal((await request({ url: sandboxExamplesPath + '?path=/order-status' })).status, 405)
+  assert.equal((await request({ url: sandboxExamplesPath, method: 'GET' })).status, 405)
   for (const [overrides, status] of [
     [{ socket: { remoteAddress: '192.168.1.9' } }, 403],
     [{ headers: { ...headers, host: 'other.example' } }, 403],
