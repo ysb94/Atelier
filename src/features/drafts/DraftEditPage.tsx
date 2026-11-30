@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { BrandAvatar } from '@/components/brand/BrandAvatar'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
-import { useCloseWorkspaceTab } from '@/components/layout/workspace-tab-activity'
+import { useCloseWorkspaceTab, useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -455,10 +455,17 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   const latestSavedSample = savedSamples.at(-1)
   const canRegisterNextSample = sampleReadyForNextStage(latestSavedSample)
   const savedColorSamples = resolveColorSampleRounds(form)
+  const workspaceActive = useWorkspaceTabActivity()
+  const editingSampleId = [...savedSamples, ...savedColorSamples].find(order => location.hash === `#sample-history-${encodeURIComponent(order.id)}`)?.id
   useEffect(() => {
     if (location.hash !== '#next-sample' || !canRegisterNextSample) return
     document.getElementById('next-sample')?.scrollIntoView({ block: 'start' })
   }, [location.hash, loaded?.id, canRegisterNextSample])
+  useEffect(() => {
+    if (!workspaceActive || !editingSampleId) return
+    if (editorPart !== 'basic') { setEditorPart('basic'); return }
+    document.getElementById(`sample-history-${editingSampleId}`)?.scrollIntoView({ block: 'start' })
+  }, [workspaceActive, editingSampleId, editorPart])
   async function saveSampleAttachment(nextForm: ProductDraftInput) {
     if (saveMutation.isPending) throw new Error('기획안 저장이 끝난 뒤 다시 등록해 주세요.')
     const saved = await saveMutation.mutateAsync(nextForm)
@@ -947,13 +954,13 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
                     if (!isSampleDestination(form.originCountry)) throw new Error('샘플 진행처를 먼저 선택해 주세요.')
                   }} />
               ) : savedSamples.map((order) => (
-                <RegisteredSampleCard key={order.id} draftId={draftId ?? null} id={order.id} label={sampleOrderLabel(order, savedSamples)}
+                <RegisteredSampleCard key={order.id} draftId={draftId ?? null} id={order.id} label={sampleOrderLabel(order, savedSamples)} initiallyEditing={editingSampleId === order.id}
                   status={order.receivedAt ? '수령' : order.shipped ? '발송' : '진행'}
                   country={order.originCountry || form.originCountry} url={order.url} name={sampleWorkOrderFileName(order)}
                   locked={Boolean(order.shipped || order.receivedAt || order.passed)} readOnly={!editable} saving={saveMutation.isPending}
                   onRegister={file => replaceSavedSampleFile(order.id, file)} onCountry={country => updateSavedSampleCountry(order.id, country)} />
               ))}
-              <RegisteredColorSampleCards draftId={draftId ?? null} rounds={savedColorSamples} originCountry={form.originCountry} readOnly={!editable} saving={saveMutation.isPending}
+              <RegisteredColorSampleCards draftId={draftId ?? null} rounds={savedColorSamples} originCountry={form.originCountry} readOnly={!editable} saving={saveMutation.isPending} editingSampleId={editingSampleId}
                 onRegister={replaceSavedColorSampleFile} onCountry={updateSavedColorSampleCountry} />
               {canRegisterNextSample && (
                 <div id="next-sample">

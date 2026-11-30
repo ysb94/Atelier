@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
 import path from 'node:path'
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -11,24 +10,96 @@ const fixture = {
   name: 'china-shipment-fixture',
   enforce: 'pre',
   resolveId(source, importer) {
+    const normalized = source.replaceAll('\\', '/')
     if (source === 'china-shipment-entry') return '\0china-shipment-entry'
-    if (/\/lib\/supabase\/auth(?:\.tsx?)?$/.test(source.replaceAll('\\', '/'))) return '\0china-shipment-auth'
+    if (/\/lib\/api(?:\/index\.ts)?$/.test(normalized)) return '\0china-shipment-api'
+    if (source === './product-drafts' && importer?.endsWith('china-work-orders.ts')) return '\0china-shipment-api'
+    if (/\/lib\/supabase\/client(?:\.ts)?$/.test(normalized)) return '\0china-shipment-client'
+    if (/\/supabase\/auth(?:\.tsx?)?$/.test(normalized) || (source === './auth' && importer?.replaceAll('\\', '/').includes('/lib/supabase/'))) return '\0china-shipment-auth'
     if (source === './client' && importer?.replaceAll('\\', '/').includes('/lib/supabase/')) return '\0china-shipment-client'
   },
   load(id) {
-    if (id === '\0china-shipment-auth') return `export const useAuth = () => ({ profile: { id: 'worker', status: 'active' } })`
+    if (id === '\0china-shipment-auth') return `
+      const id = new URLSearchParams(location.search).get('scenario') === 'manager' ? 'manager' : 'worker';
+      export const useAuth = () => ({ profile: { id, status: 'active', companyId: 'e0000000-0000-4000-8000-000000000001',
+        departmentId: 'bf926822-910c-422f-9c17-5fd3d8ddb3ba', capabilities: [], roles: [] }, session: { user: { id } } });`
+    if (id === '\0china-shipment-api') return `
+      import '@/lib/supabase/client';
+      export const getBrands = async () => [];
+      export const getCodeUsageTargetFolders = async () => [];
+      export const getCompanyProductDrafts = async () => structuredClone(window.shipment.drafts);
+      export const getProductDraftById = async id => structuredClone(window.shipment.drafts.find(draft => draft.id === id));`
     if (id === '\0china-shipment-client') return `
+      import { emptyDraftInput } from '@/lib/drafts/empty-draft';
+      const scenario = new URLSearchParams(location.search).get('scenario');
+      const key = 'shipment-' + scenario;
+      const packFile = (key, name) => ({ path: key, name, size: 3, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' });
+      const pack = { id: 'pack', revision: 'p1', published: true, files: [packFile('primary','공통.pdf'), packFile('notes','제작 메모.txt')], notes: '시안 색상 확인' };
+      const sample = (id, overrides) => ({id, round: 1, name: '샘플 첨부', url: 'atelier-sample-pack:pack:p1', originCountry: '중국',
+        shippedAt: '2026-10-20T00:00:00Z', shipped: false, passed: false, assigneeId: null, assigneeName: '', fileCheckedAt: null, ...overrides});
+      const draft = (id,draftNo,samples,specs) => {
+        const base = emptyDraftInput();
+        return {...base,id,draftNo, nameKo: draftNo + ' 상품', companyId:'e0000000-0000-4000-8000-000000000001',
+          createdAt:'2026-10-19T00:00:00Z', updatedAt:'2026-10-20T00:00:00Z', owner:'기획', originCountry:'중국', status:'open',
+          sampleWorkOrders:samples, specs:{...base.specs,...specs}};
+      };
+      const first = draft('first-draft','PL-FIRST',[sample('first',{})]);
+      const assigned = draft('assigned-draft','PL-ASSIGNED',[
+        sample('shipped',{returnedAt:'2026-11-02T00:00:00Z', receivedAt:'2026-11-03T00:00:00Z', shipped:true, assigneeId:'a', assigneeName:'이전 담당자'}),
+      ],{chinaWorkAssignment:{assigneeId:'a',assigneeName:'담당 A',assignedAt:'2026-10-20T00:00:00Z'}});
+      const roundKey = (draftId,orderId) => ({draftId,orderId,kind:'sample'});
       const state = window.shipment = {
         order: { draftId: 'draft', orderId: 'sample', draftNo: 'PL-SHIP', kind: 'sample', round: 1,
           nameKo: '발송 검증 상품', owner: '기획 담당', fileName: 'sample.txt', revision: 'initial',
-          shippedAt: '2026-10-20T00:00:00Z', assigneeCheckedAt: null, closed: false, ...JSON.parse(sessionStorage.getItem('shipment') ?? '{}') },
-        calls: [], holdCheck: false, failCheck: false, failShip: false,
+          shippedAt: '2026-10-20T00:00:00Z', assigneeCheckedAt: null, closed: false,
+          ...(scenario === 'pack-worker' || scenario === 'legacy-pack' ? {packId:'pack',managerChecked:false} : {}), ...JSON.parse(sessionStorage.getItem(key) ?? '{}') },
+        calls: [], reads: [], holdCheck: false, failCheck: false, failShip: false, failFile: false, confirmed: false, drafts:[first,assigned],
       }
+      const notice = (id,draftId,orderId,event) => ({ id,draftId,orderId,kind:'sample',event,current:true,readAt:state.reads.includes(id)?'read':null,
+        resolvedAt:null,audience:scenario==='manager'?'manager':'worker',title:'샘플 알림',body:event==='reassigned_away'?'새 담당자에게 업무가 넘어갔습니다.':'파일을 확인해 주세요.' });
+      const response = data => ({data,error:null});
+      export const isSupabaseConfigured = true;
+      const members = ['a','b'].map((id,index)=>({id, displayName:'담당 '+id.toUpperCase(), departmentId:'bf926822-910c-422f-9c17-5fd3d8ddb3ba', status:'active', sort_order:index}));
       export function getSupabase() {
-        return { rpc: async (name, args) => {
+        function rpc(name, args) {
+          const promise = respond(name,args);
+          promise.abortSignal=()=>promise;
+          return promise;
+        }
+        async function respond(name, args) {
           const order = state.order
-          if (name === 'get_my_china_work_orders') return { data: { role: 'worker', orders: [{ ...order }] }, error: null }
-          if (name === 'get_my_china_work_order_file') return { data: 'data:text/plain,work-order', error: null }
+          if (name === 'get_my_china_work_orders') return response(scenario==='manager'?{
+            role:'manager', sampleWorkflowAvailable:true, orders:[], revision:first.updatedAt+assigned.updatedAt,
+            pendingAssignmentDraftIds:first.specs.chinaWorkAssignment?[]:[first.id],
+            managerInitialReceiptRounds:first.sampleWorkOrders[0].fileCheckedAt?[]:[roundKey(first.id,'first')],
+            managerPendingRounds:state.confirmed?[]:[roundKey(assigned.id,'shipped')], workloads:members.map(member=>({profileId:member.id,sampleOpen:0,sampleResting:0,materialOpen:0,materialResting:0})),
+          }:{role:'worker', sampleWorkflowAvailable:scenario!==null && scenario!=='legacy-pack',orders:[{...order}]});
+          if (name === 'list_my_china_sample_notices') return response(scenario==='manager'
+            ?[notice('first-notice',first.id,'first','assignment_required'),notice('pending',assigned.id,'shipped','submitted')]
+            :[notice('new',order.draftId,order.orderId,'assigned'),notice('away',order.draftId,order.orderId,'reassigned_away')]);
+          if (name === 'read_china_sample_notice') { state.reads.push(args.p_id); return response(null); }
+          if (name === 'get_sample_work_order_pack') return response(pack);
+          if (name === 'list_china_sample_work_order_versions') return response([{id:'previous',packId:null,url:'data:text/plain,old',fileName:'이전 단일 파일.txt',publishedAt:'2026-10-21',current:false}]);
+          if (name === 'list_org_chart_members') return response(members.map(member=>({id:member.id,display_name:member.displayName,department_id:member.departmentId,status:'active'})));
+          if (name === 'list_company_attendance_exempt') return response([]);
+          if (name === 'get_my_china_work_order_file') return response(state.failFile ? '/failed.txt' : 'data:text/plain,work-order');
+          if (name === 'receive_sample_work_order_pack') {
+            state.calls.push('receive_pack');
+            if(scenario==='manager'){first.sampleWorkOrders[0].fileCheckedAt='received';first.updatedAt='2026-11-04T00:00:00Z';}
+            else {order.assigneeCheckedAt='2026-11-04T00:00:00Z';order.revision=crypto.randomUUID()}
+            return response(null);
+          }
+          if (scenario==='manager' && name==='apply_china_work_order') {
+            state.calls.push(args.p_action);
+            const draft = state.drafts.find(d=>d.id===args.p_draft);
+            if(args.p_action==='handoff') {
+              draft.specs.chinaWorkAssignment={assigneeId:args.p_assignee,assigneeName:'담당 '+args.p_assignee.toUpperCase(),assignedAt:'2026-11-05T00:00:00Z'};
+              for(const sample of draft.sampleWorkOrders) if(!sample.shipped){sample.assigneeId=args.p_assignee;sample.assigneeName=draft.specs.chinaWorkAssignment.assigneeName;}
+            }
+            if(args.p_action==='confirm') state.confirmed=true;
+            draft.updatedAt=new Date().toISOString();
+            return response(null);
+          }
           if (name !== 'apply_china_work_order') return { data: null, error: null }
           state.calls.push(args.p_action)
           if (args.p_revision !== order.revision) return { data: null, error: { code: '40001', message: '이전 상태로 요청했습니다.' } }
@@ -44,23 +115,27 @@ const fixture = {
             order.closed = true
           }
           order.revision = crypto.randomUUID()
-          sessionStorage.setItem('shipment', JSON.stringify(order))
+          sessionStorage.setItem(key, JSON.stringify(order))
           return { data: null, error: null }
-        } }
+        }
+        return {
+          rpc,
+          from: table=>{
+            const rows=table==='china_work_assignees'?members.map(member=>({profile_id:member.id,sort_order:member.sort_order})):[];
+            const result={select:()=>result,eq:()=>result,order:()=>result,then:resolve=>resolve(response(rows))}; return result;
+          },
+          storage:{from:()=>({createSignedUrl:async path=>response({signedUrl:new URL('/files/'+path,location.origin).href})})},
+        }
       }`
     if (id === '\0china-shipment-entry') return `
       import { createElement as h } from 'react'
       import { createRoot } from 'react-dom/client'
-      import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+      import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
       import { BrowserRouter } from 'react-router-dom'
-      import { ChinaAssignedWorkOrders } from '@/features/china/ChinaAssignedWorkOrders'
-      import { getMyChinaWorkOrders } from '@/lib/supabase/china-assigned-work-orders'
+      import { CompanySampleWorkOrderPage } from '@/features/china/SampleWorkOrderPage'
+      import { CompanyBrandScopeProvider } from '@/components/layout/company-brand-scope'
       import '@/index.css'
-      function Screen() {
-        const { data } = useQuery({ queryKey: ['china-work-screen', 'worker'], queryFn: getMyChinaWorkOrders })
-        return h(ChinaAssignedWorkOrders, { orders: data?.orders ?? [], accountId: 'worker', brandById: new Map() })
-      }
-      createRoot(document.getElementById('root')).render(h(QueryClientProvider, { client: new QueryClient() }, h(BrowserRouter, null, h(Screen))))`
+      createRoot(document.getElementById('root')).render(h(QueryClientProvider, { client: new QueryClient() }, h(BrowserRouter, null, h(CompanyBrandScopeProvider, null, h(CompanySampleWorkOrderPage)))))`
   },
 }
 
@@ -73,26 +148,25 @@ const entry = output.find(asset => asset.type === 'chunk' && asset.isEntry)
 const css = output.find(asset => asset.fileName.endsWith('.css'))
 assert.ok(entry && css)
 const files = new Map(output.map(asset => [`/${asset.fileName}`, asset]))
-const server = createServer((req, res) => {
-  if (req.url === '/') {
-    res.setHeader('Content-Type', 'text/html; charset=utf-8')
-    return res.end(`<!doctype html><link rel="stylesheet" href="/${css.fileName}"><div id="root"></div><script type="module" src="/${entry.fileName}"></script>`)
-  }
-  const asset = files.get(req.url)
-  if (!asset) { res.statusCode = 404; return res.end() }
-  res.setHeader('Content-Type', asset.type === 'chunk' ? 'text/javascript' : 'text/css')
-  res.end(asset.type === 'chunk' ? asset.code : asset.source)
-})
+const origin = 'https://atelier-china-fixture.invalid'
 
 let browser, page
 const errors = []
 try {
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  const origin = `http://127.0.0.1:${server.address().port}`
   browser = await chromium.launch({ executablePath: process.env.ATELIER_CHROMIUM_BIN || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
   page = await browser.newPage({ viewport: { width: 1450, height: 950 } })
+  page.setDefaultTimeout(10000)
   page.on('pageerror', error => errors.push(error.message))
-  await page.route('**/*', route => route.request().url().startsWith(`${origin}/`) ? route.continue() : route.abort())
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url())
+    if (url.origin !== origin) return route.abort()
+    if (route.request().isNavigationRequest()) return route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/${css.fileName}"><div id="root"></div><script type="module" src="/${entry.fileName}"></script>` })
+    if (url.pathname.startsWith('/files/')) return route.fulfill({ body: 'abc' })
+    const asset = files.get(url.pathname)
+    return asset ? route.fulfill({ contentType: asset.type === 'chunk' ? 'text/javascript' : 'text/css', body: asset.type === 'chunk' ? asset.code : asset.source })
+      : route.fulfill({ status: 404 })
+  })
   await page.goto(origin)
   const ship = page.getByRole('button', { name: '발송 하기', exact: true })
   const receive = page.getByRole('button', { name: '받기', exact: true })
@@ -109,6 +183,7 @@ try {
   await page.evaluate(() => window.shipment.releaseCheck())
   await page.getByRole('alert').filter({ hasText: '받기 저장 실패' }).waitFor()
   assert.equal(await ship.isDisabled(), true)
+  await page.getByRole('alertdialog').getByRole('button', { name: '확인', exact: true }).click()
 
   await page.evaluate(() => { window.shipment.holdCheck = false; window.shipment.failCheck = false })
   await receive.click()
@@ -123,18 +198,90 @@ try {
   await ship.click()
   await page.getByRole('alert').filter({ hasText: '다른 직원이 수정했습니다.' }).waitFor()
   assert.equal(await page.evaluate(() => window.shipment.order.closed), false)
+  await page.getByRole('alertdialog').getByRole('button', { name: '확인', exact: true }).click()
   await page.evaluate(() => { window.shipment.failShip = false })
   await ship.click()
   await page.getByText('발송 완료', { exact: true }).waitFor()
   assert.deepEqual(await page.evaluate(() => window.shipment.calls), ['ship', 'ship'])
   await page.reload()
   await page.getByText('발송 완료', { exact: true }).waitFor()
+
+  await page.goto(`${origin}/china/work-orders?scenario=worker&sampleNotice=new`)
+  const detail = page.getByRole('dialog', { name: '샘플 작업지시서 상세' })
+  await detail.getByText('sample.txt', { exact: true }).waitFor()
+  await page.waitForFunction(() => window.shipment.reads.includes('new'))
+  assert.deepEqual(await page.evaluate(() => window.shipment.calls), [], '상세 열람은 읽음만 저장')
+  await page.evaluate(() => { window.shipment.failFile = true })
+  await detail.getByRole('button', { name: '받기', exact: true }).click()
+  await detail.getByRole('alert').filter({ hasText: '작업지시서를 받지 못했습니다' }).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.shipment.calls), [], '실제 파일 실패 뒤 확인 기록 금지')
+  await page.evaluate(() => { window.shipment.failFile = false })
+  await detail.getByRole('button', { name: '받기', exact: true }).click()
+  await detail.getByText('작업 중', { exact: true }).waitFor()
+  await detail.getByRole('button', { name: '발송 하기', exact: true }).click()
+  await detail.getByText(/본사로 이동 중/).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.shipment.calls), ['check','ship'])
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${origin}/china/work-orders?scenario=pack-worker&sampleNotice=new`)
+  await detail.getByText('제작 메모.txt', { exact: true }).waitFor()
+  assert.equal(await detail.getByText('이전 작업지시서', { exact: true }).count(), 0)
+  assert.equal(await detail.evaluate(element => element.scrollWidth > element.clientWidth + 1), false)
+  const [zip] = await Promise.all([page.waitForEvent('download'), detail.getByRole('button', { name: '전체 받기', exact: true }).click()])
+  assert.equal(await zip.failure(), null)
+  assert.match(zip.suggestedFilename(), /\.zip$/)
+  await detail.getByText('작업 중', { exact: true }).waitFor()
+  await detail.getByRole('button', { name: '발송 하기', exact: true }).click()
+  await detail.getByText(/본사로 이동 중/).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.shipment.calls), ['receive_pack','ship'])
+
+  await page.goto(`${origin}/china/work-orders?scenario=legacy-pack`)
+  await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '전체 받기', exact: true }).click()])
+  await page.getByText('총괄 받기 대기', { exact: true }).waitFor()
+  assert.equal(await ship.isDisabled(), true, '구 서버는 기존 총괄 받기 조건 유지')
+
+  await page.goto(`${origin}/china/work-orders?scenario=worker&sampleNotice=away`)
+  const away = page.getByRole('dialog', { name: '작업지시서 인계 안내' })
+  await away.getByText('새 담당자에게 업무가 넘어갔습니다.', { exact: true }).waitFor()
+  await page.waitForFunction(() => window.shipment.reads.includes('away'))
+  assert.equal(await away.getByText(/sample\.txt|이전 작업지시서/).count(), 0)
+
+  await page.goto(`${origin}/china/work-orders?scenario=manager&sampleNotice=first-notice`)
+  await detail.getByText('제작 메모.txt', { exact: true }).waitFor()
+  assert.equal(await detail.getByRole('button', { name: '관리자 확인', exact: true }).count(), 0)
+  await Promise.all([page.waitForEvent('download'),detail.getByRole('button', {name:'배정 전 전체 받기',exact:true}).click()])
+  await detail.getByRole('button', {name:'전체 다운로드',exact:true}).waitFor()
+  await detail.getByRole('button', {name:'닫기',exact:true}).click()
+  const first = page.getByRole('rowgroup', {name:'PL-FIRST 상품 묶음'})
+  await first.getByRole('combobox', {name:'담당자'}).selectOption('a')
+  await first.getByRole('button', {name:'업무 배정',exact:true}).click()
+  await first.waitFor({state:'detached'})
+  assert.deepEqual(await page.evaluate(() => window.shipment.calls), ['receive_pack','handoff'])
+
+  await page.goto(`${origin}/china/work-orders?scenario=manager&sampleNotice=pending`)
+  await detail.getByText('본사 수령 완료', { exact: true }).waitFor()
+  await detail.getByText('관리자 미확인', { exact: true }).waitFor()
+  await detail.getByText('이전 작업지시서', { exact: true }).click()
+  await detail.getByText('이전 단일 파일.txt', { exact: true }).waitFor()
+  await Promise.all([page.waitForEvent('download'),detail.getByRole('button', {name:'전체 다운로드',exact:true}).click()])
+  assert.deepEqual(await page.evaluate(() => window.shipment.calls), [], '관리자 일반 다운로드와 확인은 별개')
+  await detail.getByRole('button', {name:'관리자 확인',exact:true}).click()
+  await detail.getByText('관리자 미확인', { exact: true }).waitFor({state:'detached'})
+  await detail.getByRole('button', {name:'닫기',exact:true}).click()
+  await page.getByRole('button', {name:/담당 A/}).click()
+  const assigned = page.getByRole('rowgroup', {name:'PL-ASSIGNED 상품 묶음'})
+  await assigned.getByText('발송 당시 담당자 · 이전 담당자', {exact:true}).waitFor()
+  await assigned.getByRole('combobox', {name:'담당자'}).selectOption('b')
+  await assigned.getByRole('button', {name:'담당자 변경',exact:true}).click()
+  await assigned.waitFor({state:'detached'})
+  await page.getByRole('button', {name:/담당 B/}).click()
+  await assigned.getByText('발송 당시 담당자 · 이전 담당자', {exact:true}).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.shipment.calls), ['confirm','handoff'])
   assert.deepEqual(errors, [])
-  console.log('China shipment browser: unread and disabled before receipt, pending/failure guard, receipt persistence, and shipping retry passed')
+  console.log('China shipment browser: legacy and new desktop/mobile receipt, notices, verified ZIP, shipping, manager confirmation, history, and handoff passed')
 } catch (error) {
   if (page) console.error({ pageErrors: errors, pageText: await page.locator('body').innerText().catch(() => '') })
   throw error
 } finally {
   await browser?.close()
-  server.close()
 }

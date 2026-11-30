@@ -11,9 +11,9 @@ import { SampleWorkOrderPackDetails } from '@/features/drafts/SampleWorkOrderPac
 import { useRenderWatch } from '@/lib/diagnostics'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
 import { sampleElapsedDays, sampleTripSpanDays } from '@/lib/drafts/sample-work-order'
-import { listChinaWorkAssignees } from '@/lib/supabase/china-work-assignees'
+import { CHINA_DEPARTMENT_ID, listChinaWorkAssignees } from '@/lib/supabase/china-work-assignees'
 import { applyChinaWorkOrder } from '@/lib/supabase/china-work-orders'
-import { receiveSamplePack, samplePackId } from '@/lib/supabase/sample-work-order-packs'
+import { downloadLegacySampleWorkOrder, receiveSamplePack, samplePackId } from '@/lib/supabase/sample-work-order-packs'
 import { useSamplePackDownload } from '@/features/drafts/useSamplePackDownload'
 import { listOrgChartMembers, type OrgChartMember } from '@/lib/supabase/profiles'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
@@ -32,16 +32,6 @@ function openRound(rows: readonly WorkOrderRow[]) {
   return [...rows].reverse().find(row => !roundClosed(row))
 }
 
-function downloadWorkOrder(url: string, name: string) {
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name.trim() || '작업 지시서'
-  link.rel = 'noopener'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-}
-
 function assigneeError(error: unknown) {
   const message = error instanceof Error ? error.message : ''
   if (/권한/.test(message)) return '중국팀 업무 권한이 있어야 담당자를 지정할 수 있습니다.'
@@ -58,7 +48,7 @@ function firstAssignee(rows: readonly WorkOrderRow[]) {
   return row?.assigneeId ? { id: row.assigneeId, name: row.assigneeName.trim() } : null
 }
 
-function AssigneePicker({ rows, draftId, onChoice }: { rows: readonly WorkOrderRow[]; draftId: string; onChoice: (draftId: string, choice: { assigneeId: string; saving: boolean }) => void }) {
+function AssigneePicker({ rows, draftId, sampleWorkflow, canReassign, onChoice }: { rows: readonly WorkOrderRow[]; draftId: string; sampleWorkflow: boolean; canReassign: boolean; onChoice: (draftId: string, choice: { assigneeId: string; saving: boolean }) => void }) {
   const queryClient = useQueryClient()
   const assigneesQuery = useQuery({ queryKey: ['china-work-assignees'], queryFn: listChinaWorkAssignees })
   const membersQuery = useQuery({ queryKey: ['org-chart-members'], queryFn: () => listOrgChartMembers() })
@@ -68,11 +58,14 @@ function AssigneePicker({ rows, draftId, onChoice }: { rows: readonly WorkOrderR
   const target = assignTarget(rows)
   const members = membersQuery.data ?? emptyList<OrgChartMember>()
   const names = new Map(members.map(member => [member.id, member.displayName?.trim() || '담당자']))
-  const people = (assigneesQuery.data ?? emptyList<{ profileId: string; sortOrder: number }>()).map(row => ({ id: row.profileId, name: names.get(row.profileId) || '담당자' }))
+  const eligible = new Set(members.filter(member => member.departmentId === CHINA_DEPARTMENT_ID).map(member => member.id))
+  const people = (assigneesQuery.data ?? emptyList<{ profileId: string; sortOrder: number }>())
+    .filter(row => !sampleWorkflow || eligible.has(row.profileId)).map(row => ({ id: row.profileId, name: names.get(row.profileId) || '담당자' }))
   const fixed = firstAssignee(rows)
   const stillEmployed = Boolean(fixed && members.some(member => member.id === fixed.id) && people.some(person => person.id === fixed.id))
-  const locked = Boolean(fixed && (membersQuery.isPending || assigneesQuery.isPending || stillEmployed))
-  const saved = locked && fixed ? fixed.id : (people.some(person => person.id === target?.assigneeId) ? target?.assigneeId ?? '' : '')
+  const locked = sampleWorkflow ? !canReassign && !openRound(rows) : Boolean(fixed && (membersQuery.isPending || assigneesQuery.isPending || stillEmployed))
+  const currentAssignee = sampleWorkflow ? fixed?.id ?? target?.assigneeId : target?.assigneeId
+  const saved = locked && fixed ? fixed.id : (people.some(person => person.id === currentAssignee) ? currentAssignee ?? '' : '')
   const value = pending ?? saved
   const loading = assigneesQuery.isPending || membersQuery.isPending
   useEffect(() => { if (pending !== null && pending === saved) setPending(null) }, [pending, saved])
@@ -81,12 +74,13 @@ function AssigneePicker({ rows, draftId, onChoice }: { rows: readonly WorkOrderR
   async function choose(next: string) {
     if (locked || !target || next === saved) { setPending(null); return }
     setPending(next)
+    if (sampleWorkflow) return
     setSaving(true)
     setError('')
     const trace = startWorkflow('app', 'china_work_assign')
     try {
       trace.step('validate_input')
-      await trace.run('save', () => applyChinaWorkOrder(target.draft, target.rowId, target.kind, 'assign', next || null))
+      await trace.run('save', context => applyChinaWorkOrder(target.draft, target.rowId, target.kind, 'assign', next || null, context))
       trace.step('refresh')
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['product-drafts'] }),
@@ -104,7 +98,7 @@ function AssigneePicker({ rows, draftId, onChoice }: { rows: readonly WorkOrderR
   }
 
   return <div className="space-y-2">
-    <Select aria-label="담당자" className="w-full" value={value} title={locked ? '처음 정한 담당자는 그 직원이 그만두기 전에는 바꾸지 않습니다.' : fixed && !stillEmployed ? '그만둔 담당자 대신 새 담당자를 선택할 수 있습니다.' : undefined} disabled={locked || saving || !target || loading || people.length === 0} onChange={event => void choose(event.target.value)}>
+    <Select aria-label="담당자" className="w-full" value={value} title={locked ? sampleWorkflow ? '진행 중인 회차가 없습니다.' : '처음 정한 담당자는 그 직원이 그만두기 전에는 바꾸지 않습니다.' : fixed && !stillEmployed ? '그만둔 담당자 대신 새 담당자를 선택할 수 있습니다.' : undefined} disabled={locked || saving || !target || loading || people.length === 0} onChange={event => void choose(event.target.value)}>
       <option value="">{loading ? '불러오는 중' : people.length === 0 ? '담당자 없음' : '담당자'}</option>
       {saved && !people.some(person => person.id === saved) ? <option value={saved}>{fixed?.name || names.get(saved) || '기존 담당자'}</option> : null}
       {people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
@@ -119,7 +113,7 @@ function fileTime(value: string | null) {
   return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
 }
 
-export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoading, listError, listAttempt, retryList }: {
+export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoading, listError, listAttempt, retryList, sampleWorkflow, assignedTab, onOpenDetail }: {
   groups: readonly WorkOrderGroup[]
   brandById: ReadonlyMap<string, { name: string }>
   emptyMessage: string
@@ -127,6 +121,9 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
   listError: boolean
   listAttempt: number
   retryList: () => void
+  sampleWorkflow: boolean
+  assignedTab: boolean
+  onOpenDetail: (row: WorkOrderRow) => void
 }) {
   useRenderWatch('ChinaWorkOrderBoard')
   const queryClient = useQueryClient()
@@ -146,7 +143,7 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
   }, [])
 
   async function receive(row: WorkOrderRow) {
-    if (!row.url || roundClosed(row)) return
+    if (!row.url || (!sampleWorkflow && roundClosed(row))) return
     const pack = samplePackId(row.url)
     setReceivingId(row.rowId)
     setReceiveError('')
@@ -156,14 +153,17 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
       if (pack) {
         const saved = await trace.run('get_file', () => bulk.download(pack, `${row.draft.draftNo} ${row.stageLabel}`))
         if (!saved) { trace.done({ writeOutcome: 'none' }); return }
-      } else downloadWorkOrder(row.url, row.fileName)
-      if (row.fileCheckedAt) { trace.done({ writeOutcome: 'none' }); return }
-      await trace.run('save', async () => {
-        if (pack) await receiveSamplePack(pack, row.draft.updatedAt)
-        else await applyChinaWorkOrder(row.draft, row.rowId, row.kind, 'check')
+      } else await trace.run('get_file', () => downloadLegacySampleWorkOrder(row.url!, row.fileName, sampleWorkflow))
+      if ((sampleWorkflow && !row.initialReceipt) || row.fileCheckedAt) { trace.done({ writeOutcome: 'none' }); return }
+      await trace.run('save', async context => {
+        if (pack) await receiveSamplePack(pack, row.draft.updatedAt, context)
+        else await applyChinaWorkOrder(row.draft, row.rowId, row.kind, 'check', null, context)
       })
       trace.step('refresh')
-      await queryClient.invalidateQueries({ queryKey: ['product-drafts'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['product-drafts'] }),
+        ...(sampleWorkflow ? [queryClient.invalidateQueries({ queryKey: ['china-work-screen'] })] : []),
+      ])
       trace.done({ writeOutcome: 'committed' })
     } catch (cause) {
       trace.fail(cause)
@@ -181,17 +181,19 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
     const trace = startWorkflow('app', 'china_work_handoff')
     try {
       trace.step('validate_input')
-      await trace.run('save', () => applyChinaWorkOrder(draft, '', 'sample', 'handoff', assigneeId))
+      await trace.run('save', context => applyChinaWorkOrder(draft, '', 'sample', 'handoff', assigneeId, context))
       trace.step('refresh')
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['product-drafts'] }),
         queryClient.invalidateQueries({ queryKey: ['china-work-screen'] }),
+        queryClient.invalidateQueries({ queryKey: ['china-sample-notices'] }),
       ])
       trace.done({ writeOutcome: 'committed' })
     } catch (cause) {
       trace.fail(cause)
       console.warn('[china-work] 업무 배정 실패', { code: 'handoff' })
-      const message = assigneeError(cause)
+      const message = cause instanceof Error && cause.message.includes('최초 배정 전')
+        ? '최초 배정 전에 작업지시서를 받아 주세요.' : assigneeError(cause)
       setHandoffError({ draftId: draft.id, message: message === '담당자를 저장하지 못했습니다.' ? '업무를 배정하지 못했습니다.' : message })
     } finally {
       setHandingOffId(null)
@@ -219,11 +221,13 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
           const brand = draft.brandId ? brandById.get(draft.brandId)?.name ?? '브랜드 미정' : '브랜드 미정'
           const current = openRound(rows)
           const choice = choices[draft.id]
-          const assigneeId = choice?.assigneeId ?? assignTarget(rows)?.assigneeId ?? ''
+          const existingAssignment = draft.specs.chinaWorkAssignment?.assigneeId
+          const canReassign = sampleWorkflow && assignedTab && Boolean(existingAssignment) && draft.status !== 'confirmed'
+          const assigneeId = choice?.assigneeId ?? (sampleWorkflow ? existingAssignment : assignTarget(rows)?.assigneeId) ?? ''
           return <tbody key={draft.id} className="border-b border-primary/35 last:border-b-0" aria-label={`${draft.draftNo} 상품 묶음`}>
             {rows.map((row, index) => {
               const done = roundClosed(row)
-              const canReceive = !done && Boolean(row.url)
+              const canReceive = (sampleWorkflow ? row.china : !done) && Boolean(row.url)
               const receivedFile = Boolean(row.fileCheckedAt)
               const pack = samplePackId(row.url)
               const days = done ? sampleTripSpanDays(row.shippedAt, row.returnedAt || row.receivedAt) : sampleElapsedDays(row.shippedAt)
@@ -248,7 +252,7 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
                     </div>
                   </td>
                   <td rowSpan={rows.length} className="border-r border-border px-3 py-3 text-center align-middle">
-                    <AssigneePicker rows={rows} draftId={draft.id} onChoice={rememberChoice} />
+                    <AssigneePicker key={`${draft.id}:${assignedTab}`} rows={rows} draftId={draft.id} sampleWorkflow={sampleWorkflow} canReassign={canReassign} onChoice={rememberChoice} />
                   </td>
                 </>}
                 <td className="border-r border-border px-3 py-3 align-middle">
@@ -256,32 +260,39 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
                     <div className="min-w-0"><strong className="block font-medium">{row.stageLabel}</strong></div>
                     <span className={cn('shrink-0 whitespace-nowrap text-base font-semibold tabular-nums', done ? 'text-foreground' : 'text-primary')}>{days == null ? '기간 미등록' : `${done ? '' : '+ '}${formatNumber(days)} days`}</span>
                   </div>
+                  {sampleWorkflow && done && row.assigneeName.trim() && <p className="mt-1 text-xs text-muted-foreground">발송 당시 담당자 · {row.assigneeName.trim()}</p>}
                 </td>
                 <td className="border-r border-border px-3 py-3 align-middle">
                   <div className={cn('flex min-w-0 flex-wrap items-center gap-3', done && 'text-muted-foreground')}>
                     <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <div className="min-w-0 flex-1 basis-40"><p className="break-words" title={row.fileName}>{row.url ? row.fileName : '작업 지시서 미등록'}</p><p className="mt-1 text-xs text-muted-foreground">{received ? `${received} 본사 수령 완료` : sent || row.shipped ? [sent, row.passed ? '샘플 발송' : '발송 · 본사로 이동 중'].filter(Boolean).join(' ') : registered ? `${registered} 지시서 발송` : '발송일 미등록'}</p></div>
+                    <div className="min-w-0 flex-1 basis-40"><p className="break-words" title={row.fileName}>{row.url ? row.fileName : '작업 지시서 미등록'}</p><p className="mt-1 text-xs text-muted-foreground">{received ? `${received} 본사 수령 완료` : sent || row.shipped ? [sent, row.passed ? '샘플 발송' : '발송 · 본사로 이동 중'].filter(Boolean).join(' ') : sampleWorkflow && assignedTab ? row.assigneeCheckedAt ? '작업 중' : '파일 받기 대기' : registered ? `${registered} 지시서 발송` : '발송일 미등록'}</p>
+                      {row.managerPending && <p className="mt-1 text-xs font-medium text-warning">관리자 미확인</p>}
+                    </div>
                     <div className="flex shrink-0 gap-2">
-                      <Button type="button" variant={receivedFile ? 'secondary' : 'outline'} size="sm" disabled={!canReceive || Boolean(receivingId)} onClick={() => void receive(row)} className={cn('disabled:opacity-100', receivedFile || done ? 'text-muted-foreground' : 'text-primary')}><Download className="size-3.5" aria-hidden="true" />{receivingId === row.rowId ? '받는 중…' : pack ? '전체 받기' : '받기'}</Button>
+                      <Button type="button" variant={receivedFile && !sampleWorkflow ? 'secondary' : 'outline'} size="sm" disabled={!canReceive || Boolean(receivingId)} onClick={() => void receive(row)} className={cn('disabled:opacity-100', receivedFile || done ? 'text-muted-foreground' : 'text-primary')}><Download className="size-3.5" aria-hidden="true" />{receivingId === row.rowId ? '받는 중…' : row.initialReceipt ? '배정 전 받기' : sampleWorkflow ? pack ? '전체 다운로드' : '다운로드' : pack ? '전체 받기' : '받기'}</Button>
+                      {sampleWorkflow && row.china && row.url && <Button type="button" variant="outline" size="sm" onClick={() => onOpenDetail(row)}>{row.managerPending ? '상세 확인' : '상세'}</Button>}
                       {!pack && <ChinaWorkOrderPreviewButton url={row.url} name={row.fileName} />}
                     </div>
                   </div>
-                  {pack && <SampleWorkOrderPackDetails id={pack} label={row.fileName} showBulk={done} />}
+                  {pack && <SampleWorkOrderPackDetails id={pack} label={row.fileName} showBulk={done && !sampleWorkflow} />}
                   {receiveError && row.rowId === current?.rowId ? <p className="mt-3 text-xs text-danger">{receiveError}</p> : null}
                   {note && <p className="mt-3 whitespace-pre-wrap rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">진행 메모: {note}</p>}
                 </td>
                 {index === 0 && <td rowSpan={rows.length} className="px-3 py-3 text-center align-middle">
-                  <Button type="button" variant="outline" disabled={choice?.saving || handingOffId === draft.id}
+                  <Button type="button" variant="outline" disabled={choice?.saving || handingOffId === draft.id || (sampleWorkflow && (assignedTab ? !canReassign || !assigneeId || assigneeId === existingAssignment : !current))}
                     onClick={() => {
                       const missing = []
                       if (!assigneeId) missing.push('담당자를 지정해 주세요.')
-                      if (!current?.fileCheckedAt || rows.some(item => !roundClosed(item) && samplePackId(item.url) && !item.fileCheckedAt)) missing.push('진행 중인 작업지시서에서 전체 받기를 완료해 주세요.')
+                      if (sampleWorkflow ? !assignedTab && rows.some(item => item.initialReceipt)
+                        : !current?.fileCheckedAt || rows.some(item => !roundClosed(item) && samplePackId(item.url) && !item.fileCheckedAt)) {
+                        missing.push(sampleWorkflow ? '최초 배정 전에 작업지시서를 받아 주세요.' : '진행 중인 작업지시서에서 전체 받기를 완료해 주세요.')
+                      }
                       if (missing.length) {
                         setAssignmentWarning(missing)
                         return
                       }
                       void handoff(draft, assigneeId)
-                    }} className="disabled:opacity-100">업무 배정</Button>
+                    }} className="disabled:opacity-100">{sampleWorkflow && assignedTab ? '담당자 변경' : '업무 배정'}</Button>
                   {handoffError?.draftId === draft.id ? <p className="mt-2 text-xs text-danger">{handoffError.message}</p> : null}
                 </td>}
               </tr>

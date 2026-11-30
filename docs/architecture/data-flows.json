@@ -499,19 +499,33 @@
   {
     "id": "sample-packs",
     "label": "샘플 회차, 중국 작업지시서, 받기 확인",
-    "origin": "기획안의 샘플 회차와 등록된 작업지시서 묶음 버전을 사용한다. 실제 파일은 비공개 sample-work-orders 버킷에 있다.",
-    "write": "작성자·지정 운영 계정과 같은 회사의 활성 기획부서원이 회차별 묶음을 등록한다. 서버가 파일 참조와 등재 버전을 확정하고 중국팀 권한 사용자만 해당 버전 수령을 기록한다.",
-    "propagation": "기획 화면과 중국팀 작업 목록은 등록된 최신 버전을 공유한다. 수정본의 수령은 새 버전에 연결된다.",
-    "copies": "묶음 참조, 파일 메타데이터, 과거 버전과 역할별 수령 기록을 보존한다.",
-    "reason": "기획안 본문과 여러 파일을 분리하고, 누가 어느 버전을 받았는지 확인하기 위해서다.",
+    "origin": "기획안 ID, 샘플 종류·회차 ID, 지시서 파일 버전을 기준으로 삼는다. 담당자는 기획안 전체에 지정하고 발송한 회차의 담당자는 해당 회차에 남긴다. 실제 첨부는 비공개 sample-work-orders 버킷에 있다.",
+    "write": "기획안 수정 권한자가 회차별 최신 묶음을 등록한다. 중국팀 관리자는 담당자를 배정·변경하고 해당 파일 버전을 확인한다. 배정받은 중국팀 직원은 최신 파일 받기와 발송을 기록한다. 알림을 열어 권한 있는 상세가 표시되면 해당 알림의 읽음을 별도로 저장한다.",
+    "propagation": "기획안 SAMPLE 열에는 샘플 진행과 발송·수령 상태를 표시한다. 중국팀 화면에는 배정·인계, 관리자 확인 또는 파일 받기 대기를 표시한다. 해당 역할과 수신자가 접근 가능한 알림은 중국팀 탭과 종합 알림에 같이 나타난다.",
+    "copies": "회차의 담당자와 묶음 참조, 파일 이력, 파일 버전별 수령·관리자 확인, 수신자별 알림과 그 읽음·처리 시각을 보존한다.",
+    "reason": "수정된 파일이나 재배정된 담당자에 맞춰 필요한 확인과 파일 받기를 다시 요청하고, 이전 작업의 담당자와 파일을 열람하기 위해서다. 알림 읽음과 작업 처리는 별도로 추적한다.",
     "resources": [
       "table:public.product_drafts",
+      "table:public.china_sample_work_notices",
+      "rpc:public.apply_china_work_order",
+      "rpc:public.get_my_china_work_orders",
+      "rpc:public.list_china_sample_work_order_versions",
+      "rpc:public.list_my_china_sample_notices",
+      "rpc:public.read_china_sample_notice",
+      "rpc:public.receive_sample_work_order_pack",
       "storage:sample-work-orders"
     ],
     "evidence": [
       "docs/architecture/SUPABASE.md",
+      "src/features/china/ChinaAssignedWorkOrders.tsx",
+      "src/features/china/ChinaSampleOrderDetail.tsx",
+      "src/features/china/ChinaWorkOrderBoard.tsx",
+      "src/features/china/SampleWorkOrderPage.tsx",
+      "src/features/china/use-china-sample-notices.ts",
+      "src/lib/supabase/china-assigned-work-orders.ts",
       "src/lib/supabase/sample-work-order-packs.ts",
-      "supabase/migrations/20261126081745_draft_planning_collaboration.sql"
+      "supabase/migrations/20261126081745_draft_planning_collaboration.sql",
+      "supabase/migrations/20261130064720_china_sample_workflow.sql"
     ]
   },
   {
