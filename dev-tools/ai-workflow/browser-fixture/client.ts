@@ -13,10 +13,10 @@ export function getSupabase() {
       const audit=window as unknown as {__atelierFixtureReads?:string[]}
       ;(audit.__atelierFixtureReads??=[]).push(table)
       const memberFixture=location.pathname==='/__fixture/members'
-      const local=window as unknown as {__fixtureDepartments:Record<string,unknown>[];__fixtureDepartmentCalls:unknown[];__fixtureDepartmentFailure:boolean}
+      const local=window as unknown as {__fixtureDepartments:Record<string,unknown>[];__fixtureDepartmentCalls:unknown[];__fixtureDepartmentFailure:boolean;__fixtureChartApprovers?:Record<string,unknown>[]}
       const data = table === 'company_notices'
         ? [{ id: 'fixture-notice', slot: 'my-attendance', department_id: null, title: DEFAULT_MY_ATTENDANCE_NOTICE.title, body: DEFAULT_MY_ATTENDANCE_NOTICE.body, starts_on: null, ends_on: null, published: true, updated_at: '2026-02-24T00:00:00.000Z' }]
-        : table === 'departments'&&memberFixture?local.__fixtureDepartments:table === 'brands' ? [{ id: 'fixture-brand', slug: 'fixture', name: '검증 브랜드', name_ko: '검증 브랜드', color: '#222', founded_year: 2020 }] : table==='styles'&&navigationFixture?[styleRow]:[]
+        : table === 'departments'&&memberFixture?local.__fixtureDepartments:table==='department_request_approvers'&&memberFixture?local.__fixtureChartApprovers??[]:table === 'brands' ? [{ id: 'fixture-brand', slug: 'fixture', name: '검증 브랜드', name_ko: '검증 브랜드', color: '#222', founded_year: 2020 }] : table==='styles'&&navigationFixture?[styleRow]:[]
       const chain: Record<string, unknown> = {}
       let single=false
       for (const name of ['select','eq','in','gte','lte','gt','lt','order','limit','is','neq','range','or']) chain[name] = () => chain
@@ -41,11 +41,12 @@ export function getSupabase() {
     rpc(name: string,args?:Record<string,unknown>) {
       if(name==='is_my_attendance_exempt')return Promise.resolve({data:!new URLSearchParams(location.search).has('identity'),error:null})
       if(name==='list_company_attendance_exempt')return Promise.resolve({data:[],error:null})
-      const fixture=window as unknown as {__fixtureDirectoryMode?:string;__fixtureRpcCalls?:unknown[]}
+      const fixture=window as unknown as {__fixtureDirectoryMode?:string;__fixtureRpcCalls?:unknown[];__fixtureChartMembers?:Record<string,unknown>[]}
       if(name==='list_org_chart_members') {
         if(fixture.__fixtureDirectoryMode==='loading')return new Promise(()=>{})
         if(fixture.__fixtureDirectoryMode==='error')return Promise.resolve({data:null,error:{message:'synthetic directory failure'}})
         if(fixture.__fixtureDirectoryMode==='ready')return Promise.resolve({data:[{id:'member-0',display_name:'검증 사원',position:'사원',job_grade:'사원',department_id:'fixture-department',hire_date:'2020-01-01'}],error:null})
+        if(new URLSearchParams(location.search).has('chart')&&fixture.__fixtureChartMembers)return Promise.resolve({data:fixture.__fixtureChartMembers,error:null})
       }
       if(name==='save_attendance_start_settings'&&location.pathname.startsWith('/__fixture/')) {
         ;(fixture.__fixtureRpcCalls??=[]).push({name,args})

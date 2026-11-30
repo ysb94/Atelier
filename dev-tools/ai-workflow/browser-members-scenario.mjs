@@ -81,5 +81,46 @@ export async function membersDepartmentScenario({page,origin}) {
     assert.deepEqual(await denied.evaluate(()=>window.__fixtureDepartmentCalls),[])
     assert.deepEqual(errors,[])
   }finally{await denied.close()}
-  return {method:'offline actual component and profiles API adapter',tabOrder:true,memberListSeparate:true,planningGrouped:true,mdParts:true,localPartEditing:true,duplicatesBlocked:true,refreshResets:true,mobileFits:true,orgManagersOnly:true,sourcePreserved:true,remoteWrites:false}
+
+  const chartPath=origin+'/__fixture/members?chart&departmentId=fixture-bag'
+  const planningCard=page.getByRole('article',{name:'기획팀 부서',exact:true})
+  const apparel=planningCard.getByRole('region',{name:'APPAREL 업무 파트',exact:true})
+  const bag=planningCard.getByRole('region',{name:'BAG 업무 파트',exact:true})
+  await page.goto(chartPath+'&split-approvers&extra-parts',{waitUntil:'commit'})
+  await apparel.getByText('근태·야근 · 공통 승인자',{exact:true}).waitFor()
+  await bag.getByText('근태·야근 · 가방 담당',{exact:true}).waitFor()
+  await planningCard.getByRole('region',{name:'공통 업무 파트',exact:true}).getByRole('listitem').filter({hasText:'기획 공통 직원'}).waitFor()
+  await planningCard.getByRole('region',{name:'SHOES 업무 파트',exact:true}).getByText('아직 배치된 직원이 없습니다.',{exact:true}).waitFor()
+
+  await page.goto(chartPath,{waitUntil:'commit'})
+  await planningCard.locator('header').getByText('근태·야근 · 공통 승인자',{exact:true}).waitFor()
+  assert.equal(await page.getByRole('article',{name:/기획팀/}).count(),1)
+  assert.equal(await planningCard.locator('header').getByText('3명',{exact:true}).isVisible(),true)
+  assert.equal(await planningCard.locator('header').getByText('내 부서',{exact:true}).isVisible(),true)
+  assert.equal(await apparel.getByRole('listitem').count(),1)
+  assert.equal(await apparel.getByRole('listitem').filter({hasText:'의류 담당'}).isVisible(),true)
+  assert.equal(await bag.getByRole('listitem').count(),2)
+  const apparelBox=await apparel.boundingBox(),bagBox=await bag.boundingBox()
+  assert.ok(apparelBox&&bagBox&&apparelBox.y===bagBox.y&&apparelBox.x<bagBox.x,'APPAREL과 BAG를 한 행의 열로 표시')
+  assert.deepEqual(await page.locator('.org-print-part h3').allTextContents(),['APPAREL','BAG'])
+
+  await bag.getByRole('button',{name:'기획팀 BAG 직원 목록 보기',exact:true}).click()
+  const staff=page.getByRole('region',{name:'직원 목록 표'})
+  await staff.getByRole('cell',{name:'기획팀 · BAG',exact:true}).first().waitFor()
+  assert.equal(await staff.getByRole('row').count(),3)
+  await page.getByRole('navigation',{name:'부서 목록'}).getByRole('button',{name:/기획팀/}).click()
+  await staff.getByRole('cell',{name:'기획팀 · APPAREL',exact:true}).waitFor()
+  assert.equal(await staff.getByRole('row').count(),4)
+  await page.getByRole('button',{name:'선택 초기화',exact:true}).click()
+  const chartSearch=page.getByRole('textbox',{name:'직원·부서·직책·직급 검색'})
+  await chartSearch.fill('기획팀_[BAG]')
+  await bag.getByRole('heading',{name:'BAG',exact:true}).waitFor()
+  assert.equal(await apparel.count(),0)
+  await page.getByRole('button',{name:'검색어 지우기',exact:true}).click()
+  await apparel.waitFor()
+  await page.setViewportSize({width:390,height:900})
+  const mobileApparel=await apparel.boundingBox(),mobileBag=await bag.boundingBox()
+  assert.ok(mobileApparel&&mobileBag&&mobileApparel.x===mobileBag.x&&mobileApparel.y<mobileBag.y,'좁은 화면에서는 파트를 세로로 표시')
+  await page.setViewportSize({width:1440,height:1100})
+  return {method:'offline actual component and profiles API adapter',tabOrder:true,memberListSeparate:true,planningGrouped:true,mdParts:true,localPartEditing:true,duplicatesBlocked:true,refreshResets:true,mobileFits:true,orgManagersOnly:true,sourcePreserved:true,directoryPartColumns:true,directoryApprovals:true,directoryPartFilters:true,directoryPrintParts:true,remoteWrites:false}
 }
