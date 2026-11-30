@@ -18,7 +18,8 @@ export async function membersDepartmentScenario({page,origin}) {
   const planning=workspace.locator('[data-department-id="fixture-bag"]')
   const md=workspace.locator('[data-department-id="fixture-md"]')
   const operations=workspace.locator('[data-department-id="fixture-operations"]')
-  assert.equal(await planning.getByText('백팩',{exact:true}).isVisible(),true)
+  assert.equal(await planning.getByText('BAG',{exact:true}).isVisible(),true)
+  assert.equal(await planning.getByText('백팩',{exact:true}).count(),0)
   assert.equal(await planning.getByText('어패럴',{exact:true}).isVisible(),true)
   assert.equal(await workspace.locator('[data-department-id="fixture-apparel"]').count(),0,'기획 부서는 화면에서만 하나로 묶음')
   assert.equal(await md.getByText('MD',{exact:true}).isVisible(),true)
@@ -26,7 +27,7 @@ export async function membersDepartmentScenario({page,origin}) {
   await workspace.getByRole('button',{name:'기존 부서 업무 파트 펼치기',exact:true}).waitFor()
 
   await planning.getByRole('button',{name:'업무 파트 추가',exact:true}).click()
-  await planning.getByLabel('업무 파트 이름',{exact:true}).fill('백팩')
+  await planning.getByLabel('업무 파트 이름',{exact:true}).fill('BAG')
   await planning.getByRole('button',{name:'추가',exact:true}).click()
   await planning.getByRole('alert').getByText('같은 이름이 이미 있습니다.',{exact:true}).waitFor()
   await planning.getByLabel('업무 파트 이름',{exact:true}).fill('액세서리')

@@ -27,7 +27,7 @@ function initialDepartments(source: SourceDepartment[]): PreviewDepartment[] {
         name: '기획팀',
         isActive: planning.some(item => item.isActive),
         parts: [
-          { id: 'preview-bag', name: '백팩', english: 'BAG', isActive: planning.find(item => item.name.trim() === '기획팀_[BAG]')?.isActive ?? true },
+          { id: 'preview-bag', name: 'BAG', isActive: planning.find(item => item.name.trim() === '기획팀_[BAG]')?.isActive ?? true },
           { id: 'preview-apparel', name: '어패럴', english: 'APPAREL', isActive: planning.find(item => item.name.trim() === '기획팀_[APPAREL]')?.isActive ?? true },
         ],
       }]
