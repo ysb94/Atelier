@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleAlert, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -85,19 +85,32 @@ export function WorkspaceFeedback({ loading, error, errorKey, onRetry }: {
     if (!error) setAcknowledged(null)
   }, [error])
 
-  useEffect(() => {
-    const popup = dialog.current
-    if (!showError || !popup) return
-    if (!popup.open) popup.showModal()
-    return () => {
-      if (popup.open) popup.close()
-    }
-  }, [showError])
-
   function dismiss() {
     if (dialog.current?.open) dialog.current.close()
     if (error) setAcknowledged({ message: error, key: errorKey })
   }
+
+  const dismissFromKeyboard = useEffectEvent(dismiss)
+
+  useEffect(() => {
+    const popup = dialog.current
+    if (!showError || !popup) return
+    if (!popup.open) popup.showModal()
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target
+      if (event.key !== 'Escape' || !(target instanceof Element) || target.closest('dialog:modal') !== popup) return
+      if (target.closest('[data-workspace-overlay-root]')) return
+      // 입사일 선택 등 아래 패널의 document 캡처 핸들러보다 먼저 닫는다.
+      event.preventDefault()
+      event.stopPropagation()
+      dismissFromKeyboard()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      if (popup.open) popup.close()
+    }
+  }, [showError])
 
   return <>
     <WorkspaceLoadingIndicator message={showError ? false : loading} />
@@ -109,6 +122,7 @@ export function WorkspaceFeedback({ loading, error, errorKey, onRetry }: {
         aria-labelledby={titleId}
         aria-describedby={messageId}
         className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-lg backdrop:bg-black/40"
+        onPointerDown={event => event.stopPropagation()}
         onCancel={event => { event.preventDefault(); dismiss() }}
       >
         <div className="flex items-center gap-2">

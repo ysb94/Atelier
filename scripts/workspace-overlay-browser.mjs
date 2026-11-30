@@ -107,6 +107,75 @@ export async function verifyWorkspaceOverlays(page, origin) {
   await backToBody()
   await page.keyboard.press('Escape')
   assert.equal(await page.locator('[data-workspace-overlay-root]').count(), 0, '닫힌 뒤 투명 레이어 제거')
+  await verifyWorkspaceFeedback(page)
   await page.setViewportSize({ width: 1440, height: 1000 })
   console.log('workspace-overlays-browser: 실제 이미지·일정·업무 추가/공지/상세, 중첩·클리핑, 채팅 초안·모달 입력·포커스·Escape 보존 통과')
+}
+
+async function verifyWorkspaceFeedback(page) {
+  const loading = page.getByRole('status').filter({ hasText: '검증 데이터를 불러오는 중…' })
+  const error = page.getByRole('alertdialog', { name: '오류가 발생했습니다' })
+  const dismiss = error.getByRole('button', { name: '닫기', exact: true })
+  const retry = error.getByRole('button', { name: '다시 조회', exact: true })
+  const setFeedback = state => page.evaluate(state => window.__overlayAudit.feedback(state), state)
+  const print = page.getByRole('dialog', { name: '검증 창고 인쇄', exact: true })
+  const assignment = page.getByRole('dialog', { name: '검증 직원 배치', exact: true })
+  const date = page.getByRole('dialog', { name: '검증 입사일 선택', exact: true })
+  await page.getByRole('button', { name: '검증 창고 인쇄 열기', exact: true }).click()
+  for (const [panel, focused, label] of [
+    [print, print.getByRole('button', { name: '검증 인쇄 닫기', exact: true }), '창고 인쇄'],
+    [date, date.getByRole('button', { name: '적용', exact: true }), '입사일 스크롤'],
+  ]) {
+    if (panel === date) {
+      await page.getByRole('button', { name: '검증 직원 배치 열기', exact: true }).click()
+      await page.getByRole('button', { name: '검증 입사일', exact: true }).click()
+    }
+    await focused.focus()
+    await setFeedback('loading')
+    await loading.waitFor()
+    const layer = await loading.evaluate((status, panel) => {
+      const { x, y, width, height } = status.getBoundingClientRect()
+      const centerX = x + width / 2, centerY = y + height / 2
+      const pointerPassesThrough = panel.contains(document.elementFromPoint(centerX, centerY))
+      // 평소 클릭을 통과시키는 로딩 카드의 페인트 순서를 동일한 자리에서 확인한다.
+      status.style.pointerEvents = 'auto'
+      const above = status.contains(document.elementFromPoint(centerX, centerY))
+      status.style.removeProperty('pointer-events')
+      return { pointerPassesThrough, above }
+    }, await panel.elementHandle())
+    assert.deepEqual(layer, { pointerPassesThrough: true, above: true }, `${label}: 로딩 겹침과 클릭 통과`)
+    assert.equal(await focused.evaluate(button => button === document.activeElement), true, `${label}: 로딩 중 포커스 유지`)
+
+    await setFeedback('error')
+    await error.waitFor()
+    assert.equal(await loading.count(), 0, `${label}: 오류창 표시 중 로딩 숨김`)
+    assert.equal(await error.evaluate(dialog => {
+      const { x, y, width, height } = dialog.getBoundingClientRect()
+      return dialog.matches(':modal') && dialog.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    }), true, `${label}: 오류창이 최상위 레이어에서 클릭 수신`)
+    assert.equal(await dismiss.evaluate(button => button === document.activeElement), true, `${label}: 오류창 초기 포커스`)
+    await page.keyboard.press('Tab')
+    assert.equal(await retry.evaluate(button => button === document.activeElement), true, `${label}: 오류창 안에서 Tab 이동`)
+    await page.keyboard.press('Shift+Tab')
+    assert.equal(await dismiss.evaluate(button => button === document.activeElement), true, `${label}: 오류창 안에서 Shift+Tab 이동`)
+    await page.keyboard.press('Escape')
+    await error.waitFor({ state: 'hidden', timeout: 2000 })
+    assert.equal(await focused.evaluate(button => button === document.activeElement), true, `${label}: 오류창을 닫으면 원래 포커스 복원`)
+    await panel.waitFor()
+    await setFeedback(null)
+
+    await setFeedback('error')
+    await retry.click()
+    await loading.waitFor()
+    await panel.waitFor()
+    assert.equal(await focused.evaluate(button => button === document.activeElement), true, `${label}: 다시 조회 후 원래 포커스 복원`)
+
+    await setFeedback(null)
+    await page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'hidden' })
+  }
+  await assignment.waitFor()
+  await page.keyboard.press('Escape')
+  await assignment.waitFor({ state: 'hidden' })
+  console.log('workspace-feedback-browser: 실제 창고 인쇄·입사일 스크롤 위 로딩/오류 표시, 클릭 통과, Tab·Escape·다시 조회·포커스 복원 통과')
 }

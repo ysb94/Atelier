@@ -1,11 +1,25 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, unlink } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
+
+if (process.argv.includes('--feedback-only')) {
+  await (await import('./work-feedback-browser-fixture.mjs')).verifyWorkFeedbackBrowser('department')
+  process.exit(0)
+}
+
 const original=(await readFile('scripts/verify-work-requests-browser.mjs','utf8')).replace(/\r\n/g,'\n')
-let setup=original.slice(0,original.indexOf(' const managerPage='))
+const scenarioStart=original.indexOf('\n async function command(actor,name,args)')
+if(scenarioStart<0)throw new Error('Department browser fixture setup boundary not found')
+const fixtureName=`department-work-client-${process.pid}.ts`
+let setup=original.slice(0,scenarioStart)
 setup=setup.replace("from './work-request-test-db.mjs'", "from '../../scripts/work-request-test-db.mjs'").replaceAll('5196','5198')
+  .replace("const origin='http://127.0.0.1:5198'", "let origin")
+  .replace('strictPort:true','strictPort:false')
+  .replace('await server.listen();','await server.listen();origin="http://127.0.0.1:"+server.httpServer.address().port;')
+  .replace('node_modules/.cache/work-live-vite','node_modules/.cache/department-work-vite')
+  .replaceAll("path.join(root,'dev-tools/ai-workflow/browser-fixture/work-live-client.ts')",`path.join(root,'node_modules/.tmp/${fixtureName}')`)
 setup=setup.replace("'get_my_basic_work_access','begin_work_request'", "'save_department_work','list_department_work','get_department_work','begin_department_work','publish_department_work','complete_department_work','get_work_request_settings','list_visual_work_category_comments','get_my_basic_work_access','begin_work_request'")
 setup=setup.replace("if(body.name==='list_org_chart_members')", "if(body.name==='list_brand_directory'||body.name==='list_company_attendance_exempt')data=[];else if(body.name==='list_org_chart_members')")
-setup=setup.replace("!['get_my_basic_work_access','list_work_requests','list_org_chart_members'].includes(body.name)", "!/^(get|list)_/.test(body.name)")
+setup=setup.replace(/!\[[^\n]+?\]\.includes\(body\.name\)(?=\)for\(const stream of events\))/, "!/^(get|list)_/.test(body.name)")
 setup=setup.replace("if(!['brands'", "if(body.table==='company_notices'){const data=[['notice-one','10월 윈터 잡화 발매','공지 본문 검증'],['notice-two','룩북 컨셉 회의 일정','두번째 공지 본문']].map(([id,title,body])=>({id,title,body,slot:'department',department_id:departments.planning,published:true,starts_on:null,ends_on:null,updated_at:'2026-11-02T00:00:00Z'}));res.setHeader('Content-Type','application/json');res.end(JSON.stringify({data,error:null}));return}if(!['brands'")
 const migrations=[
   '20261102034546_work_request_category_settings',
@@ -16,11 +30,29 @@ const migrations=[
   '20261109062457_visual_work_final_approval',
   '20261109074836_visual_department_work_role_columns',
 ]
-setup=setup.replace("try{\n await db.exec('reset role');", "try{\n for(const name of "+JSON.stringify(migrations)+")await db.exec(await fs.readFile('supabase/migrations/'+name+'.sql','utf8'));\n await db.exec('reset role');")
-setup=setup.replace('page.setDefaultTimeout(15000)', 'page.setDefaultTimeout(60000);page.setDefaultNavigationTimeout(90000)')
+setup=setup.replace("try{\n await db.exec('reset role');", "try{\n for(const name of "+JSON.stringify(migrations)+")await db.exec((await readFile('supabase/migrations/'+name+'.sql','utf8')).replace(/\\r\\n/g,'\\n'));\n await db.exec('reset role');")
+setup=setup.replace('page.setDefaultTimeout(15000)', 'page.setDefaultTimeout(30000);page.setDefaultNavigationTimeout(45000)')
 const checks=String.raw`
  page.on('console',message=>{if(message.type()==='warning'||message.type()==='error')console.warn('[department-browser]',message.text())})
- await page.goto(origin+'/work-requests/planning?actor=planner')
+ let failList=true
+ const failInitialList=async route=>{
+   if(failList&&route.request().postDataJSON().name==='list_department_work'){
+     await route.fulfill({status:200,json:{data:null,error:{message:'부서 목록 응답 실패 검증',code:'57014'}}})
+   }else await route.continue()
+ }
+ await page.route('**/__work-test/rpc',failInitialList)
+ await page.goto(origin+'/work-requests/planning?actor=planner',{waitUntil:'domcontentloaded'})
+ const listErrorDialog=page.getByRole('alertdialog')
+ await listErrorDialog.getByText(/부서 업무를 불러오지 못했습니다/).waitFor()
+ await listErrorDialog.getByRole('button',{name:'닫기',exact:true}).click()
+ const inlineListError=page.getByRole('alert').filter({hasText:'부서 목록 응답 실패 검증'})
+ await inlineListError.waitFor()
+ failList=false
+ await inlineListError.locator('..').getByRole('button',{name:'다시 조회',exact:true}).click()
+ await page.getByRole('table',{name:'부서별 팀 업무 목록'}).waitFor()
+ await page.unroute('**/__work-test/rpc',failInitialList)
+ assert.equal(await listErrorDialog.count(),0)
+ console.log('PASS department feedback: first failure, close preserves inline error, read retry recovers')
  await page.getByText('10월 윈터 잡화 발매',{exact:true}).click()
  await page.getByText('공지 본문 검증',{exact:true}).waitFor()
  await page.getByRole('button',{name:'팀 공지 접기',exact:true}).click()
@@ -218,6 +250,24 @@ const checks=String.raw`
 }finally{for(const stream of events)stream.end();await browser?.close();await server?.close();await db.close()}
 `
 await mkdir('node_modules/.tmp',{recursive:true})
-await writeFile('node_modules/.tmp/department-work-browser.mjs',setup+checks)
-const child=spawn(process.execPath,['node_modules/.tmp/department-work-browser.mjs'],{stdio:'inherit'})
-process.exitCode=await new Promise(resolve=>child.on('exit',code=>resolve(code??1)))
+const generated=`node_modules/.tmp/department-work-browser-${process.pid}.mjs`
+const clientFixture=`node_modules/.tmp/${fixtureName}`
+// The real client multiplexes its subscriptions over one connection.
+const fixture=(await readFile('dev-tools/ai-workflow/browser-fixture/work-live-client.ts','utf8'))
+  .replace("from './work-live-auth'", "from '../../dev-tools/ai-workflow/browser-fixture/work-live-auth'")
+  .replace('const channels=new Map<unknown,EventSource>()', 'const channels=new Map<unknown,EventSource>();let sharedEvents:EventSource|undefined')
+  .replace("const events=new EventSource('/__work-test/events')", "const events=sharedEvents??=new EventSource('/__work-test/events')")
+  .replace("events.onopen=()=>status?.('SUBSCRIBED');events.onmessage=()=>callbacks.forEach(callback=>callback());", "const receive=()=>callbacks.forEach(callback=>callback());events.addEventListener('message',receive);")
+  .replace('channels.set(channel,events);', 'channels.set(channel,events);Object.assign(channel,{receive});')
+  .replace('channels.get(channel)?.close();channels.delete(channel)', "channels.get(channel)?.removeEventListener('message',(channel as {receive:()=>void}).receive);channels.delete(channel);if(!channels.size){sharedEvents?.close();sharedEvents=undefined}")
+  .replace('subscribe:(status?:(value:string)=>void)=>', 'subscribe:()=>')
+await writeFile(clientFixture,fixture)
+const browserChecks=checks.replace(/\.(goto|reload)\((origin\+[^;\n]+?|)\)(?=$|\n)/gm,(match,method,args)=>
+  match.includes('waitUntil')?match:'.'+method+'('+ (args?args+',':'')+"{waitUntil:'domcontentloaded'})")
+await writeFile(generated,setup+browserChecks)
+try {
+  const child=spawn(process.execPath,[generated],{stdio:'inherit'})
+  process.exitCode=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('exit',code=>resolve(code??1))})
+} finally {
+  await Promise.all([unlink(generated),unlink(clientFixture)])
+}

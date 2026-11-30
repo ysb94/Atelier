@@ -1,17 +1,17 @@
 import { readFile, writeFile, mkdir, unlink } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 
+if (process.argv.includes('--feedback-only')) {
+  await (await import('./work-feedback-browser-fixture.mjs')).verifyWorkFeedbackBrowser('visual')
+  process.exit(0)
+}
+
 const source = (await readFile('scripts/verify-work-request-settings-browser.mjs', 'utf8')).replace(/\r\n/g, '\n')
 const start = source.indexOf('const checks = String.raw' + String.fromCharCode(96))
 const end = source.indexOf(String.fromCharCode(96) + ' + original.slice', start + 20)
 if (start < 0 || end < 0) throw new Error('Visual browser fixture not found')
 const checks = String.raw`
- async function command(actor,name,args={}) {
-   const response=await page.request.post(origin+'/__work-test/rpc',{headers:{'X-Test-Actor':actor},data:{name,args}})
-   const reply=await response.json()
-   assert.equal(reply.error,null,JSON.stringify(reply.error))
-   return reply.data
- }
+ const readSql=async path=>(await readFile(path,'utf8')).replace(/\r\n/g,'\n')
  const supervisor=ids.manager, middle=ids.manager, worker=ids.design, requester=ids.planner
  async function configureMiddle(member, supervisorId=supervisor) {
    const settings=await command(supervisor,'get_work_request_settings',{p_owner:'design'})
@@ -28,12 +28,12 @@ const checks = String.raw`
      visualRequest:{categories:[{id:'banner',fields:{}}]}},
  }})
  await db.exec('reset role')
- await db.exec(await fs.readFile('supabase/pending/visual_supervisor_receipt_queue.sql','utf8'))
+ await db.exec(await readSql('supabase/pending/visual_supervisor_receipt_queue.sql'))
  await db.exec('begin')
- await db.exec(await fs.readFile('supabase/migrations/20261109192913_visual_assignment_history_visibility.sql','utf8'))
- await db.exec(await fs.readFile('supabase/migrations/20261109202708_visual_worker_feedback_counts.sql','utf8'))
- await db.exec(await fs.readFile('supabase/migrations/20261109210739_visual_workflow_review_rounds.sql','utf8'))
- await db.exec(await fs.readFile('supabase/migrations/20261118102144_visual_category_comment_participants.sql','utf8'))
+ await db.exec(await readSql('supabase/migrations/20261109192913_visual_assignment_history_visibility.sql'))
+ await db.exec(await readSql('supabase/migrations/20261109202708_visual_worker_feedback_counts.sql'))
+ await db.exec(await readSql('supabase/migrations/20261109210739_visual_workflow_review_rounds.sql'))
+ await db.exec(await readSql('supabase/migrations/20261118102144_visual_category_comment_participants.sql'))
  await db.exec('commit')
  const legacyDetail=origin+'/work-requests/design?requestId='+legacyId+'&visualTab=banner'
  const scopes=page.getByRole('group',{name:'업무 범위',exact:true})
@@ -140,11 +140,31 @@ const checks = String.raw`
  await middleConfirm.click()
  assert.equal(await chooseWorker.inputValue(),'')
  await chooseWorker.selectOption(worker)
+ let assignmentCalls=0
+ const failAssignment=async route=>{
+   const {name,args}=route.request().postDataJSON()
+   if(name==='change_visual_category_work'&&args.p_action==='assign_worker'){
+     assignmentCalls++
+     await route.fulfill({status:200,json:{data:null,error:{message:'분류 배정 응답 실패 검증',code:'57014'}}})
+   }else await route.continue()
+ }
+ await page.route('**/__work-test/rpc',failAssignment)
+ await assignWorker.click()
+ const assignmentError=page.getByRole('alertdialog')
+ await assignmentError.getByText(/분류 업무 처리 결과를 확인하지 못했습니다/).waitFor()
+ await assignmentError.getByRole('button',{name:'닫기',exact:true}).click()
+ await confirmation.getByRole('alert').filter({hasText:'분류 배정 응답 실패 검증'}).waitFor()
+ await confirmation.getByRole('button',{name:'업무 다시 조회',exact:true}).click()
+ await chooseWorker.waitFor()
+ assert.equal(assignmentCalls,1,'read retry must not resend the failed assignment')
+ assert.equal(await middleBadge.count(),0)
+ await page.unroute('**/__work-test/rpc',failAssignment)
+ console.log('PASS Visual feedback: failed assignment stays inline after close and list retry does not resend the write')
  await assignWorker.click()
  await summary.getByText('design',{exact:true}).waitFor()
  await middleBadge.waitFor()
  assert.equal(await supervisorBadge.count(),0)
- const workerNotices=await command(worker,'list_my_visual_workflow_notices')
+ const workerNotices=await command(worker,'list_my_visual_workflow_notices',{})
  assert.ok(workerNotices.some(item=>item.requestId===requestId&&item.categoryId==='banner'&&item.kind==='working'&&item.current))
  await page.goto(visual('design','banner'),{waitUntil:'domcontentloaded'})
  await comments.getByText(requesterComment,{exact:true}).waitFor()
@@ -224,7 +244,7 @@ const checks = String.raw`
  const readDeadline=Date.now()+10_000
  let notice
  do {
-   const notices=await command(requester,'list_my_visual_workflow_notices')
+   const notices=await command(requester,'list_my_visual_workflow_notices',{})
    notice=notices.find(row=>row.requestId===requestId&&row.categoryId==='banner'&&row.kind==='requester_review')
    if (notice?.readAt) break
    await new Promise(resolve=>setTimeout(resolve,100))
@@ -330,17 +350,25 @@ const checks = String.raw`
 
 const homeFixture = `import {VisualWorkNoticeDetail} from '@/features/work-requests/VisualWorkNoticeDetail';import {VisualWorkflowNotificationList} from '@/features/settings/MyHomeNotificationList';import {useSearchParams} from 'react-router-dom';function PersonalWorkFixture(){const [params]=useSearchParams();return params.get('part')==='work'?<WorkRequestHubPage/>:<><VisualWorkflowNotificationList/><VisualWorkNoticeDetail/></>}import '@/index.css'`
 const transformed = (source.slice(0,start) + 'const checks = String.raw' + String.fromCharCode(96) + checks + source.slice(end))
+  .replace("original.indexOf(' const managerPage=')", "original.indexOf(' if(!proposerOnly&&!draftCreationOnly){')")
+  .replace("setup = setup.replace(", `setup = setup
+  .replace("const origin='http://127.0.0.1:5196'", 'let origin')
+  .replace('strictPort:true','strictPort:false')
+  .replace('await server.listen();','await server.listen();origin="http://127.0.0.1:"+server.httpServer.address().port;')
+  .replace(`)
+  .replace("await fs.readFile('supabase/migrations/'+name+'.sql','utf8')", "(await readFile('supabase/migrations/'+name+'.sql','utf8')).replace(/\\\\r\\\\n/g,'\\\\n')")
+  .replace(/^  \.replace\("!\[.*$/m, String.raw`  .replace(/!\[[^\n]+?\]\.includes\(body\.name\)(?=\)for\(const stream of events\))/, "!/^(get|list)_/.test(body.name)")`)
   .replace("'20261109062457_visual_work_final_approval',", "'20261109062457_visual_work_final_approval','20261109074836_visual_department_work_role_columns','20261109074511_visual_category_workflow',")
   .replace("const rpcNames=new Set(['get_work_request_settings'", "const rpcNames=new Set(['publish_visual_category_work','change_visual_category_work','get_visual_workflow_review','list_visual_workflow_entries','list_my_visual_workflow_notices','read_my_visual_workflow_notices','reserve_visual_work_result_files','get_work_request_settings'")
   .replace("'list_visual_work_category_comments']\")", "'list_visual_work_category_comments','get_visual_workflow_review','list_visual_workflow_entries','list_my_visual_workflow_notices']\")")
   .replace("import {VisualWorkRequestManagePage} from '@/features/work-requests/VisualWorkRequestManagePage';import '@/index.css'", homeFixture)
   .replace(".replace('<Routes>','<Routes><Route path=\"/design/work-request-management\" element={<VisualWorkRequestManagePage/>}/>')", ".replace('<WorkRequestHubPage/>}/>', '<PersonalWorkFixture/>}/>')")
   .replaceAll('5197','5204').replaceAll('work-settings-vite','visual-category-vite')
-  .replaceAll('work-settings-client.ts','visual-category-client.ts')
-  .replaceAll('node_modules/.tmp/work-request-settings-browser.mjs','node_modules/.tmp/visual-category-browser.mjs')
+  .replaceAll('work-settings-client.ts',`visual-category-client-${process.pid}.ts`)
+  .replaceAll('node_modules/.tmp/work-request-settings-browser.mjs',`node_modules/.tmp/visual-category-browser-${process.pid}.mjs`)
 
 await mkdir('node_modules/.tmp',{recursive:true})
-const runner='node_modules/.tmp/visual-category-runner.mjs'
+const runner=`node_modules/.tmp/visual-category-runner-${process.pid}.mjs`
 await writeFile(runner,transformed)
 try {
   const child=spawn(process.execPath,[runner],{stdio:'inherit'})
