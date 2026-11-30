@@ -7,6 +7,8 @@ import { FilterBar } from '@/components/ui/filter-bar'
 import { FilterTabs } from '@/components/ui/filter-tabs'
 import { InfoNote } from '@/components/ui/info-note'
 import { Input, Select, Textarea } from '@/components/ui/input'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback, useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { useQuery } from '@tanstack/react-query'
 import { requestLabel, isAllDayRequest, isOfficialLeave, requiresDepartmentApproval, isSelfApprovedRequest, requestStatusLabel, type PersonalRequest } from '@/features/settings/personal-requests'
@@ -83,6 +85,10 @@ export function LeaveApprovalPanel({ readOnly = false, officialReview = false, o
   const [decision, setDecision] = useState<{ requestId: string; text: string } | null>(null)
   const note = decision?.requestId === selected ? decision?.text ?? '' : ''
   const [message, setMessage] = useState('')
+  const [writeError, setWriteError] = useState<string | false>(false)
+  const { refresh, refreshing, refreshError } = useOperationRefresh('신청 현황을 다시 불러오지 못했습니다.')
+  const initialError = useInitialReadFailure(leave.initialError, !leave.loading && !leave.error)
+  function refreshRequests() { return refresh(leave.refresh) }
   const departments = useMemo(() => [...new Set(leave.requests.map(item => item.departmentName))].sort((a,b) => a.localeCompare(b,'ko')), [leave.requests])
   // 부서 카드 건수를 위해 부서 조건 없이 먼저 거르고, 아래에서 부서를 적용한다. 부서는 신청에 남은 부서 이름 기준이다.
   const searched = useMemo(() => leave.requests.filter(item =>
@@ -127,6 +133,7 @@ export function LeaveApprovalPanel({ readOnly = false, officialReview = false, o
   const canDecide = detail?.status === 'pending' && (officialAction || (!readOnly && (isAdvance || requiresDepartmentApproval(detail.kind))))
   async function decide(next: 'approved' | 'rejected') {
     if (!detail || !canDecide || leave.busy) return
+    setWriteError(false)
     if (next === 'approved' && !previewReady) { setMessage('과거 야근의 퇴근 반영 시각을 확인한 뒤 승인해 주세요. 다시 조회할 수 있습니다.'); return }
     if ((selfRequest || detail.employeeId === leave.userId) && (officialAction || detail.advanceRequested || next !== 'approved')) {
       setMessage('본인 처리는 담당 부서의 야근·출퇴근 정정 승인만 가능합니다.')
@@ -140,11 +147,18 @@ export function LeaveApprovalPanel({ readOnly = false, officialReview = false, o
     } catch (error) {
       console.warn('[leave-requests] 신청 처리 실패', error)
       setMessage(error instanceof Error ? error.message : '신청 처리에 실패했습니다.')
+      setWriteError(operationWriteFeedback(error, '신청을 처리하지 못했습니다. 화면의 안내를 확인해 주세요.'))
     }
   }
   if (openAdvanceReview && detail?.advanceRequested) return <Navigate to={leaveAdvanceReviewHref(detail.id)} replace />
   return <OpsPanelFrame>
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold">{advanceOnly ? '연차 선사용 신청' : readOnly ? '근태·야근 신청 현황' : '승인할 신청'}</h2><InfoNote label="처리 순서" className="mt-1"><p>{advanceOnly ? '선사용 사유와 날짜를 검토합니다. 승인하면 휴가가 바로 등록됩니다.' : readOnly ? '일반 휴가·외근은 바로 등록됩니다. 야근·출퇴근 정정은 지정 승인자가 검토하고, 공가는 운영지원이 서류를 확인합니다.' : '담당 부서에서 승인할 신청을 검토합니다. 지정 승인자는 본인의 야근·출퇴근 정정을 승인할 수 있습니다.'}</p>{openAdvanceReview && !advanceOnly && <p>운영지원이 선사용 사유를 검토하고 승인하면 휴가가 바로 등록됩니다.</p>}</InfoNote></div><Button size="sm" variant="outline" disabled={leave.busy} onClick={() => void leave.refresh()}><RefreshCw size={14}/>새로고침</Button></div>
+    {readOnly && <WorkspaceFeedback
+      loading={leave.transition.isPending ? '신청을 처리하는 중…' : refreshing ? '신청 현황을 다시 불러오는 중…'
+        : !initialError && !leave.error && leave.loading && '신청 현황을 불러오는 중…'}
+      error={!refreshing && (writeError || refreshError || (Boolean(initialError) && workspaceReadError(initialError, '신청 현황을 불러오지 못했습니다.')))}
+      onRetry={!writeError && (initialError || refreshError) ? () => void refreshRequests() : undefined}
+    />}
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold">{advanceOnly ? '연차 선사용 신청' : readOnly ? '근태·야근 신청 현황' : '승인할 신청'}</h2><InfoNote label="처리 순서" className="mt-1"><p>{advanceOnly ? '선사용 사유와 날짜를 검토합니다. 승인하면 휴가가 바로 등록됩니다.' : readOnly ? '일반 휴가·외근은 바로 등록됩니다. 야근·출퇴근 정정은 지정 승인자가 검토하고, 공가는 운영지원이 서류를 확인합니다.' : '담당 부서에서 승인할 신청을 검토합니다. 지정 승인자는 본인의 야근·출퇴근 정정을 승인할 수 있습니다.'}</p>{openAdvanceReview && !advanceOnly && <p>운영지원이 선사용 사유를 검토하고 승인하면 휴가가 바로 등록됩니다.</p>}</InfoNote></div><Button size="sm" variant="outline" disabled={leave.busy} onClick={() => { if (readOnly) void refreshRequests(); else void leave.refresh() }}><RefreshCw size={14}/>새로고침</Button></div>
     <FilterTabs<string> ariaLabel="근태 신청 상태" value={status} onChange={next => { setStatus(next); setPage(1) }} tabs={[
       { value: 'all', label: '전체', count: leave.requests.length },
       ...(['pending','approved','rejected','cancelled'] as const).map(key => ({ value: key, label: LABELS[key], count: leave.requests.filter(item => item.status === key).length })),

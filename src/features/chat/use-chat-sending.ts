@@ -6,6 +6,7 @@ import { deleteChatMessage, sendChatMessage } from '@/lib/supabase/chat'
 import type { ChatUploadItem } from './ChatComposer'
 import type { OutgoingChatMessage } from './outgoing'
 import { chatKeys } from './use-chat'
+import { workspaceWriteError } from '@/features/home/workspace-request-feedback'
 
 export type ChatUploadJob = ChatUploadItem & { roomId: string }
 
@@ -21,6 +22,7 @@ export function useChatSending(userId: string) {
   const [outgoing, setOutgoing] = useState<OutgoingChatMessage[]>([])
   const [uploads, setUploads] = useState<ChatUploadJob[]>([])
   const [actionError, setActionError] = useState<string | null>(null)
+  const [sendFeedback, setSendFeedback] = useState<{ roomId: string; message: string; key: string } | null>(null)
 
   const ack = useCallback((messageIds: ReadonlySet<string>) => {
     setOutgoing((current) => {
@@ -32,6 +34,7 @@ export function useChatSending(userId: string) {
   const deliver = useCallback(
     (roomId: string, messageId: string, body: string, replyTo: ChatReplyPreview | null) => {
       const createdAt = new Date().toISOString()
+      setSendFeedback(null)
       setOutgoing((current) => {
         const without = current.filter((item) => item.id !== messageId)
         return [
@@ -47,6 +50,8 @@ export function useChatSending(userId: string) {
           void queryClient.invalidateQueries({ queryKey: chatKeys.rooms })
         })
         .catch((caught: unknown) => {
+          const message = workspaceWriteError(caught, '메시지를 보내지 못했습니다.', '대화를 다시 조회해 메시지가 있는지 확인해 주세요.')
+          if (message) setSendFeedback({ roomId, message, key: `${messageId}:${createdAt}` })
           console.warn('[chat] 메시지 전송 실패', {
             roomId,
             message: caught instanceof Error ? caught.message : String(caught),
@@ -123,6 +128,7 @@ export function useChatSending(userId: string) {
         return
       }
       setActionError(null)
+      setSendFeedback(null)
       try {
         await deleteChatMessage(messageId)
         await queryClient.invalidateQueries({
@@ -130,6 +136,8 @@ export function useChatSending(userId: string) {
         })
         await queryClient.invalidateQueries({ queryKey: chatKeys.rooms })
       } catch (caught) {
+        const message = workspaceWriteError(caught, '메시지를 삭제하지 못했습니다.', '대화를 다시 조회해 메시지 상태를 확인해 주세요.')
+        if (message) setSendFeedback({ roomId, message, key: `delete:${messageId}:${Date.now()}` })
         console.warn('[chat] 메시지 삭제 실패', {
           roomId,
           messageId,
@@ -147,6 +155,7 @@ export function useChatSending(userId: string) {
     outgoing,
     uploads,
     actionError,
+    sendFeedback,
     setActionError,
     ack,
     send,

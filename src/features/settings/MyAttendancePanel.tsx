@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/button'
 import { Input, Select, Textarea } from '@/components/ui/input'
 import { StatTile } from '@/components/ui/stat-tile'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { useQuietReadFailure, workspaceWriteError } from '@/features/home/workspace-request-feedback'
 import { HireDateScrollField } from '@/features/org/HireDateScrollField'
 import { LeaveTimeShortcuts, QuarterLeaveTime, RequestTimeField, TimeRangeSummary } from './RequestTimeFields'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
@@ -219,6 +221,10 @@ export function MyAttendancePanel() {
   const [addOpen, setAddOpen] = useState(false)
   const [todoForm, setTodoForm] = useState<ScheduleTodoForm | null>(null)
   const [todoError, setTodoError] = useState('')
+  const [actionFeedback, setActionFeedback] = useState<{ message: string; key: number } | null>(null)
+  const actionAttempt = useRef(0)
+  const [readingClocks, setReadingClocks] = useState(false)
+  const [clockReadAttempt, setClockReadAttempt] = useState(0)
   const todoStore = useScheduleTodos(userId, profile?.companyId ?? undefined, allowed && active, active, month)
   const legacyTodos = useMemo(() => userId ? readScheduleTodos(userId) : emptyList<ScheduleTodo>(), [userId])
   const todos = todoStore.data ?? legacyTodos
@@ -232,6 +238,17 @@ export function MyAttendancePanel() {
     refetchInterval: readPollInterval(30_000, allowed && active && selfService),
   })
   useEffect(() => { if (clocks.error) console.warn('[my-attendance] 월별 출퇴근 조회 실패', { month, error: clocks.error }) }, [month, clocks.error])
+  const clockReadError = useQuietReadFailure(`schedule:${month}:${clockReadAttempt}`, !readingClocks && clocks.isLoadingError && clocks.error, clocks.isSuccess)
+  async function reloadClocks() {
+    setActionFeedback(null)
+    setReadingClocks(true)
+    setClockReadAttempt(attempt => attempt + 1)
+    try { await clocks.refetch() } finally { setReadingClocks(false) }
+  }
+  function reportWriteFailure(error: unknown, fallback: string) {
+    const message = workspaceWriteError(error, fallback, 'My Schedule에서 기록을 다시 조회해 확인해 주세요.')
+    if (message) setActionFeedback({ message, key: ++actionAttempt.current })
+  }
   const clockRows = allowed && selfService ? clocks.data ?? emptyList<AttendanceClock>() : emptyList<AttendanceClock>()
   const days = useMemo(() => buildMyAttendance(month, clockRows, leave.requests, today), [month, clockRows, leave.requests, today])
   const dayIndex = useMemo(() => new Map(days.map(day => [day.date, day])), [days])
@@ -299,16 +316,18 @@ export function MyAttendancePanel() {
     if (!todoForm || todoStore.busy) return
     const problem = scheduleTodoError(todoForm)
     if (problem) { setTodoError(problem); return }
+    setActionFeedback(null)
     try {
       await todoStore.change({ ...todoForm, id:todoForm.id ?? crypto.randomUUID(), title:todoForm.title.trim() },false,Boolean(todoForm.id))
       setMonth(todoForm.date.slice(0,7)); setSelected(todoForm.date); setTodoForm(null)
       setNotice(todoForm.important && !todoForm.done ? '중요 To-do를 저장했습니다. 지정한 시간은 회의 조율 시 개인 일정으로 표시됩니다.' : 'To-do를 저장했습니다. 근태·연차 기록은 변경되지 않습니다.')
-    } catch (error) { console.warn('[schedule-todos] 저장 실패',error); setTodoError(error instanceof Error ? error.message : 'To-do를 저장하지 못했습니다.') }
+    } catch (error) { console.warn('[schedule-todos] 저장 실패',error); setTodoError(error instanceof Error ? error.message : 'To-do를 저장하지 못했습니다.'); reportWriteFailure(error, 'To-do를 저장하지 못했습니다.') }
   }
   async function removeTodo() {
     if (!todoForm?.id || todoStore.busy) return
+    setActionFeedback(null)
     try { await todoStore.change({ ...todoForm,id:todoForm.id },true); setTodoForm(null); setNotice('To-do를 삭제했습니다. 회의 조율의 개인 일정 표시에서도 제외됩니다.') }
-    catch(error) { console.warn('[schedule-todos] 삭제 실패',error); setTodoError(error instanceof Error ? error.message : 'To-do를 삭제하지 못했습니다.') }
+    catch(error) { console.warn('[schedule-todos] 삭제 실패',error); setTodoError(error instanceof Error ? error.message : 'To-do를 삭제하지 못했습니다.'); reportWriteFailure(error, 'To-do를 삭제하지 못했습니다.') }
   }
   function patch(patch: Partial<RequestForm>) { groupKey.current = crypto.randomUUID(); setForm(current => current ? { ...current, ...patch } : null); setFormError('') }
   function changeRequestDates(from: string, to: string) {
@@ -336,8 +355,10 @@ export function MyAttendancePanel() {
   }
   function record(action: 'in' | 'out' | 'undo') {
     if (action === 'out' && attendanceEntry) { attendanceEntry.requestCheckout(); return }
+    setActionFeedback(null)
     void (action === 'in' ? clock.clockIn() : action === 'out' ? clock.clockOut() : clock.undoClockOut()).catch(error => {
       console.warn('[my-attendance] 출퇴근 버튼 저장 실패', { action, error })
+      reportWriteFailure(error, '출퇴근 기록을 변경하지 못했습니다.')
     })
   }
   useEffect(() => {
@@ -355,6 +376,7 @@ export function MyAttendancePanel() {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!form || leave.busy || groupBusy) return
+    setActionFeedback(null)
     const trace = startWorkflow(form.kind === 'offsite' ? 'offsite' : 'leave', 'submit', { kind: form.kind, group: groupEnabled, nextDay: Boolean(form.endNextDay), continuous: Boolean(form.offsiteContinuous) })
     if (form.advanceRequested && advanceBlock) { trace.block('advance_approval_unavailable'); setFormError(advanceBlock); return }
     trace.step('normalize_input')
@@ -370,6 +392,7 @@ export function MyAttendancePanel() {
       } catch (failure) {
         trace.fail(failure)
         setFormError(failure instanceof Error ? failure.message : '출근 기준을 확인하지 못했습니다. 다시 시도해 주세요.')
+        setActionFeedback({ message: workspaceReadError(failure, '출근 기준을 불러오지 못했습니다.'), key: ++actionAttempt.current })
         return
       }
     }
@@ -386,15 +409,17 @@ export function MyAttendancePanel() {
         setMonth(form.from.slice(0, 7)); setSelected(form.from); setForm(null)
         setNotice('참여자별 외근을 등록하고 각자에게 알림을 보냈습니다.')
         trace.done({ writeOutcome: 'committed' })
-      } catch (failure) { trace.fail(failure); setFormError(failure instanceof Error ? failure.message : '단체 외근 등록에 실패했습니다.') }
+      } catch (failure) { trace.fail(failure); setFormError(failure instanceof Error ? failure.message : '단체 외근 등록에 실패했습니다.'); reportWriteFailure(failure, '단체 외근을 등록하지 못했습니다.') }
       finally { setGroupBusy(false) }
       return
     }
     let createdId: string | null = null
+    let saveStarted = false
     try {
       if (submission.kind === 'offsite' && submission.offsiteContinuous && !(await trace.run('check_continuous_support', context => offsiteAction('my_offsite_attendance', context))).continuousSupported) { trace.block('server_feature_unavailable'); throw new Error('여러 날 연속 외근의 서버 설정 적용 대기입니다. 입력 내용과 기존 기록은 유지됩니다.') }
       if (submission.kind === 'offsite' && submission.endNextDay && !(await trace.run('check_overnight_support', context => offsiteAction('my_offsite_attendance', context))).overnightSupported) { trace.block('server_feature_unavailable'); throw new Error('다음 날 종료 외근의 DB 설정 적용 대기입니다. 기존 외근·출퇴근 기록은 보존됩니다.') }
       if (submission.kind === 'offsite' && submission.offsiteWorkStart && !(await trace.run('check_start_override_support', context => getMyWorkdayBasis(submission.from, context))).offsiteWorkdayStartSupported) { trace.block('server_feature_unavailable'); throw new Error('당일 출근 기준 변경은 서버 적용 대기 중입니다.') }
+      saveStarted = true
       const request = await trace.run('save_and_refresh', context => leave.create.mutateAsync(tracedInput(submission, context)))
       createdId = request.id
       if (isOfficialLeave(form.kind) && officialFile) await trace.run('upload_attachment', () => uploadLeaveFile(request.id, officialFile))
@@ -409,11 +434,13 @@ export function MyAttendancePanel() {
       }
       trace.fail(error)
       setFormError(error instanceof Error ? error.message : '신청을 저장하지 못했습니다.')
+      if (saveStarted) reportWriteFailure(error, '신청을 저장하지 못했습니다.')
     }
   }
   async function confirmCancel() {
     if (detail?.type !== 'request' || leave.busy) return
     const item = detail.item
+    setActionFeedback(null)
     const trace = startWorkflow(item.kind === 'offsite' ? 'offsite' : 'leave', 'cancel', { kind: item.kind })
     try {
       await trace.run('cancel_and_refresh', context => leave.transition.mutateAsync(tracedInput({ id: item.id, status: 'cancelled' as const }, context)))
@@ -423,6 +450,7 @@ export function MyAttendancePanel() {
     } catch (error) {
       trace.fail(error)
       setNotice(error instanceof Error ? error.message : '취소하지 못했습니다.')
+      reportWriteFailure(error, '신청을 취소하지 못했습니다.')
     }
   }
   function requestBar(item: PersonalRequest, date: string) {
@@ -436,7 +464,13 @@ export function MyAttendancePanel() {
   const detailHolidayName = detail?.type === 'day' ? koreanHolidayLabel(koreanHolidayNames(detail.date)) : ''
   const detailTitle = detail?.type === 'request' ? `${requestLabel(detail.item.kind)}${detail.item.advanceRequested ? ' · 선사용' : ''}`
     : detail?.type === 'clock' ? '출퇴근 기록' : detail?.type === 'work' ? '근무' : detailHolidayName || '일정'
+  const savingSchedule = clock.saving || leave.busy || groupBusy || todoStore.busy || holidayWork.save.isPending
   return <div className="personal-requests">
+    {allowed && active && <WorkspaceFeedback
+      loading={savingSchedule ? '일정에 반영하는 중입니다.' : (readingClocks || (selfService && !clockReadError && (clocks.isLoading || leave.loading))) && '일정을 불러오는 중입니다.'}
+      error={!savingSchedule && (actionFeedback?.message || (selfService && Boolean(clockReadError) && !readingClocks && workspaceReadError(clockReadError, '출퇴근 기록을 불러오지 못했습니다.')))}
+      errorKey={actionFeedback ? `schedule-action:${actionFeedback.key}` : `schedule-read:${month}:${clockReadAttempt}`}
+      onRetry={actionFeedback ? undefined : reloadClocks} />}
     {selfService && <OffsiteGroupHistory />}
     <div className="personal-request-draft-row">
       {selfService ? <div className="personal-request-draft"><strong>근태 신청</strong><span>일반 연차·반차·반반차는 즉시 등록됩니다. 선사용은 운영지원 승인 후 등록됩니다. 공가는 사유와 서류를 첨부하면 운영지원이 확인한 뒤 처리합니다. 외근도 승인 없이 바로 등록됩니다. 야근·출퇴근 정정은 부서 지정 담당자가 승인합니다.</span></div> : <div className="personal-request-draft"><strong>내 일정</strong><span>할 일과 회의 일정을 확인하고 관리합니다.</span></div>}
@@ -465,7 +499,7 @@ export function MyAttendancePanel() {
     </div>}
     {clock.error && <p role="alert" className="personal-request-error">{clock.error}</p>}
     {clock.queryError && <p role="alert" className="personal-request-error">오늘의 출퇴근 기록을 불러오지 못했습니다. <Button variant="outline" size="sm" onClick={() => void clock.refresh()}>다시 불러오기</Button></p>}
-    {clocks.error && <p role="alert" className="personal-request-error">{monthLabel(month)} 출퇴근 기록을 불러오지 못했습니다. <Button variant="outline" size="sm" onClick={() => void clocks.refetch()}>다시 불러오기</Button></p>}
+    {clocks.error && <p role="alert" className="personal-request-error">{monthLabel(month)} 출퇴근 기록을 불러오지 못했습니다. <Button variant="outline" size="sm" onClick={() => void reloadClocks()}>다시 불러오기</Button></p>}
     {leave.error && <p role="alert" className="personal-request-error">신청 목록을 불러오지 못했습니다. <Button variant="outline" size="sm" onClick={() => void leave.refresh()}>다시 불러오기</Button></p>}
     {noticeRead.error && <p role="alert" className="text-sm text-danger">{noticeRead.error}<Button type="button" size="sm" onClick={noticeRead.retry}>읽음 저장 재시도</Button></p>}
     {notice && <p className="personal-request-notice" role="status">{notice}</p>}

@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { ProductsPage } from './ProductsPage'
 import { MdEventPricePreview } from './MdEventPricePreview'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
@@ -146,6 +147,12 @@ export function MdProductsPage({ brands }: { brands: Brand[] }) {
   })
 
   const tabs = <div className="mb-5">
+    <WorkspaceFeedback
+      loading={save.isPending ? '표시 업체 설정을 저장하는 중…'
+        : active !== 'native' && loading && '업체 상품을 불러오는 중…'}
+      error={settingsOpen && saveError ? '표시 업체 설정을 저장하지 못했습니다. 입력을 유지했습니다.'
+        : active !== 'native' && !loading && failed && '업체 상품 또는 개인 설정을 불러오지 못했습니다.'}
+    />
     <div className="mb-2 flex items-center justify-between gap-3">
       <p className="text-sm text-muted-foreground">업체별 등록 상품을 확인하세요. M번호 미연결 상품도 표시됩니다.</p>
       <Button variant="outline" size="sm" disabled={loading || failed || !profile} onClick={() => {

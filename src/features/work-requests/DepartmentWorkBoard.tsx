@@ -1,3 +1,5 @@
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
+import { useFeedbackRead } from './use-feedback-read'
 import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -42,11 +44,12 @@ function ColumnFilter({ label, options, selected, onApply }: { label: string; op
     {open ? createPortal(<div ref={popup} style={position} role="dialog" aria-label={`${label} 필터 선택`} className="fixed z-[60] w-56 rounded-xl border border-border bg-card p-3 text-left text-foreground shadow-sm"><div className="mb-3 flex justify-between"><span>필터 선택</span><button type="button" className="text-xs text-muted-foreground" onClick={() => setDraft([])}>초기화</button></div><div className="max-h-56 overflow-auto">{options.map(([id, name]) => <label key={id} className="flex gap-2 py-1 text-sm"><input type="checkbox" checked={draft.includes(id)} onChange={() => setDraft(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id])} />{name}</label>)}</div><Button type="button" size="sm" className="mt-3 w-full" onClick={() => { onApply(draft); setOpen(false) }}>선택한 {draft.length}개 필터 적용</Button></div>, document.body) : null}</div>
 }
 
-export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalEnabled, directoryMembers }: {
+export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalEnabled, directoryMembers, feedbackEnabled = true }: {
   owner: WorkRequestOwner
   activeSupervisorIds: readonly string[]
   finalApprovalEnabled: boolean
   directoryMembers: readonly { id: string; displayName?: string | null }[]
+  feedbackEnabled?: boolean
 }) {
   useRenderWatch('DepartmentWorkBoard')
   const { profile, session } = useAuth()
@@ -59,6 +62,8 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
     return data as DepartmentWork[]
   } })
   const notices = useQuery({ queryKey: ['department-work-notices', actor, owner], queryFn: () => listCompanyNotices('department'), enabled: activeSession })
+  const listRead = useFeedbackRead()
+  const retryList = () => { void listRead.run(() => query.refetch()) }
   useEffect(() => {
     const refresh = () => { void client.invalidateQueries({ queryKey: ['department-work', actor, owner] }) }
     const channel = getSupabase().channel(`department-work:${actor}:${owner}`).on('postgres_changes', { event: '*', schema: 'public', table: 'work_requests', filter: `owner=eq.${owner}` }, refresh).subscribe(status => { if (status === 'SUBSCRIBED') refresh(); if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') console.warn('[department-work] 실시간 연결 실패', { status, owner }) })
@@ -135,6 +140,14 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
   const teamNotices = visibleCompanyNotices(notices.data ?? emptyList(), new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }), departmentId).filter(notice => notice.departmentId === departmentId)
   const toggleSort = (field: 'createdAt' | 'dueDate') => setSort(current => ({ field, direction: current.field === field ? -current.direction : 1 }))
   return <div className="space-y-5">
+    {feedbackEnabled && <WorkspaceFeedback
+      loading={noticeSaving ? '팀 공지를 저장하는 중입니다.' : activeSession && (query.isLoading || listRead.pending) && '부서 업무를 불러오는 중입니다.'}
+      error={noticeError ? '공지 저장 결과를 확인하지 못했습니다. 공지 목록을 다시 조회해 반영 여부를 확인해 주세요.' :
+        activeSession && !listRead.pending && (query.isLoadingError || (query.isError && listRead.failedAt === query.errorUpdatedAt)) &&
+        '부서 업무를 불러오지 못했습니다. 연결 상태를 확인한 뒤 다시 조회해 주세요.'}
+      errorKey={noticeError ? undefined : listRead.attempt}
+      onRetry={noticeError ? () => { void notices.refetch() } : retryList}
+    />}
     {noticeDraft ? <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4"><form role="dialog" aria-modal="true" aria-label="팀 공지 등록" className="w-full max-w-lg space-y-4 rounded-xl border border-border bg-card p-5 shadow-sm" onSubmit={event => { event.preventDefault(); void registerNotice() }}><h2 className="font-semibold">팀 공지 등록</h2><label className="block">제목<Input required value={noticeDraft.title} onChange={event => setNoticeDraft({...noticeDraft,title:event.target.value})} /></label><label className="block">내용<Textarea required value={noticeDraft.body} onChange={event => setNoticeDraft({...noticeDraft,body:event.target.value})} /></label>{noticeError ? <p role="alert" className="text-danger">{noticeError}</p> : null}<div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={noticeSaving} onClick={() => setNoticeDraft(null)}>취소</Button><Button disabled={noticeSaving}>등록</Button></div></form></div> : null}
     <PageHeader title={`${WORK_REQUEST_CONFIG[owner].teamName} 부서 업무`} description="받은 요청과 부서 자체 업무를 함께 확인합니다." actions={<Link to={`?aux=1`}><Button variant="outline">일정표·업무 처리</Button></Link>} />
     <section aria-labelledby="department-notices-title" className="pt-2">
@@ -173,7 +186,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
           <Button variant="ghost" size="sm" onClick={() => { setFilters(clearWorkFilters()); setSearch(''); setScope('team'); setStage('all') }}><X className="size-4" />초기화</Button>
         </div>
       </div>
-      {query.isError ? <Card className="p-5"><p role="alert">{query.error.message}</p><p className="mt-2 text-sm text-muted-foreground">부서 업무 조회 연결을 확인해 주세요.</p><Button onClick={() => void query.refetch()}>다시 조회</Button></Card> : query.isPending ? <p role="status">업무를 불러오는 중...</p> : <>
+      {query.isError ? <Card className="p-5"><p role="alert">{query.error.message}</p><p className="mt-2 text-sm text-muted-foreground">부서 업무 조회 연결을 확인해 주세요.</p><Button onClick={retryList}>다시 조회</Button></Card> : query.isPending ? <p role="status">업무를 불러오는 중...</p> : <>
         {!visible.length ? <p role="status" className="text-sm text-muted-foreground">조건에 맞는 업무가 없습니다.</p> : null}
         <Card className="overflow-x-auto rounded-none border-0 bg-transparent shadow-none">
           <table aria-label="부서별 팀 업무 목록" className={`w-full table-fixed text-left text-sm ${visual ? 'min-w-[1180px]' : 'min-w-[1000px]'}`}>

@@ -2,6 +2,8 @@ import { RosterChoiceSettings } from './RosterChoiceSettings'
 import { WorkforceManagementPanel } from './WorkforceManagementPanel'
 import { useWorkforceManagement } from '@/lib/company/workforce-management-context'
 import { NewEmployeesPanel } from './NewEmployeesPanel'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback } from '@/features/operations-support/operation-feedback'
 import { useRosterChoiceSettings } from './use-roster-choice-settings'
 import { isRosterChoiceKey, rosterChoiceValues } from '@/lib/company/roster-choices'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -349,6 +351,19 @@ export function OrgChartPage({
     membersQuery.isPending ||
     titlesQuery.isPending || (mode === 'manage' && Boolean(workforce?.loading))
   const directoryError = departmentsQuery.error || membersQuery.error || (mode === 'manage' ? workforce?.error : null)
+  const organizationReadError = (departmentsQuery.isLoadingError && departmentsQuery.error)
+    || (membersQuery.isLoadingError && membersQuery.error) || (titlesQuery.isLoadingError && titlesQuery.error)
+  function retryOrganization() {
+    if (departmentsQuery.isLoadingError) void departmentsQuery.refetch()
+    if (membersQuery.isLoadingError) void membersQuery.refetch()
+    if (titlesQuery.isLoadingError) void titlesQuery.refetch()
+  }
+  const organizationFeedback = <WorkspaceFeedback
+    loading={!organizationReadError && (departmentsQuery.isLoading || membersQuery.isLoading || titlesQuery.isLoading) && '조직도와 직원 목록을 불러오는 중…'}
+    error={Boolean(organizationReadError) && workspaceReadError(organizationReadError, '조직도와 직원 정보를 불러오지 못했습니다.')}
+    errorKey="organization-directory"
+    onRetry={retryOrganization}
+  />
   const hasFilter = Boolean(needle) || departmentFilter !== 'all'
   function clearOvertimeEmployee() {
     if (!tabActive) return
@@ -368,6 +383,8 @@ export function OrgChartPage({
 
   if (mode === 'chart') {
     return (
+      <>
+      {organizationFeedback}
       <OrgDirectory
         teams={staffed}
         loading={loading}
@@ -379,11 +396,13 @@ export function OrgChartPage({
         }}
         onRetryTitles={() => { void titlesQuery.refetch() }}
       />
+      </>
     )
   }
 
   return (
     <div className="space-y-5">
+      {view !== 'new' && organizationFeedback}
       {showHeading ? (
         <PageHeader
           title={mode === 'manage' ? '운영지원' : '조직도'}
@@ -1456,6 +1475,11 @@ function AssignmentEditor({
       }}
       className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-xl border border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/35 backdrop:backdrop-blur-sm"
     >
+      <WorkspaceFeedback
+        loading={mutation.isPending && '직원 배치를 저장하는 중…'}
+        error={mutation.isError && operationWriteFeedback(mutation.error, '직원 배치를 저장하지 못했습니다.')}
+        errorKey={mutation.submittedAt}
+      />
       <form
         className="p-6"
         onSubmit={(event) => {

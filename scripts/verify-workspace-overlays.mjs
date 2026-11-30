@@ -23,10 +23,20 @@ for (const file of files) {
   for (const match of source.matchAll(/\.showPopover\s*\(|\bpopover\s*=/g)) popovers.push({ file: normalized, line: line(match.index) })
 }
 const overlayFiles = new Set(['src/components/layout/WorkspaceHeaderActions.tsx', 'src/components/layout/use-workspace-overlay-host.ts'])
+// 이 두 고정 레이어는 verifyWorkspaceOverlays에서 공용 피드백과 직접 겹쳐 검증한다.
+const browserVerifiedLayers = new Map([
+  ['src/features/logistics/WarehouseFourSlotPrintPreview.tsx', 3500],
+  ['src/features/org/HireDateScrollField.tsx', 200],
+])
 assert.deepEqual(unknown, [], '계산식으로 지정한 z-index는 겹침 검토가 필요합니다')
 const pageLayers = layers.filter(layer => !overlayFiles.has(layer.file))
 assert.ok(pageLayers.length > 0)
-assert.ok(pageLayers.every(layer => layer.value < 200), `공통 패널보다 높은 페이지 레이어: ${JSON.stringify(pageLayers.filter(layer => layer.value >= 200))}`)
+const highPageLayers = pageLayers.filter(layer => layer.value >= 200)
+const unverifiedLayers = highPageLayers.filter(layer => browserVerifiedLayers.get(layer.file) !== layer.value)
+assert.deepEqual(unverifiedLayers, [], '공용 피드백과의 겹침을 확인해야 하는 페이지 레이어입니다')
+for (const [file, value] of browserVerifiedLayers) {
+  assert.equal(highPageLayers.filter(layer => layer.file === file && layer.value === value).length, 1, `${file}: 브라우저 검증 대상 레이어를 다시 확인해 주세요`)
+}
 assert.ok(popovers.every(item => overlayFiles.has(item.file)), '새 native popover는 채팅·알림 위로 올라오는지 브라우저 검토가 필요합니다')
 const map = JSON.parse(await readFile('dev-tools/structure-map/generated/structure.json', 'utf8'))
 const report = { checkedAt: new Date().toISOString(), sourceFiles: files.length, routes: map.routes.map(route => route.path),

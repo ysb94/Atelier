@@ -5,6 +5,7 @@ import { useBrand } from '@/components/layout/brand-context'
 import { SingleBrandOrList } from '@/components/layout/SingleBrandOrList'
 import { CompanyUsageCodeList } from '@/features/workspace/company-operation-lists'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceQueryFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Button } from '@/components/ui/button'
 import { UsageAssignedCodes } from '@/features/codes/UsageAssignedCodes'
 import { UsageBulkUploadPanel } from '@/features/codes/UsageBulkUploadPanel'
@@ -589,6 +590,8 @@ export function UsageCodePage() {
 
   return (
     <div>
+      <WorkspaceQueryFeedback queries={[targetsQuery, settingQuery, codesQuery, assignmentsQuery]}
+        loadingMessage="업체별 코드를 불러오는 중…" errorMessage="업체별 코드 정보를 불러오지 못했습니다." />
       <PageHeader
         title="업체별 코드 관리"
         description="출고업체를 고르고, 그 업체가 사용하는 88코드를 등록·중지합니다."

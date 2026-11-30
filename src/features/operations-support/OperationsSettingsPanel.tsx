@@ -37,7 +37,8 @@ function SettingsHoursView({ employeeId, month }: { employeeId?: string; month?:
   const { directory } = useAttendanceDirectory()
   const saved = useAttendanceStartSettings()
   return <div className="space-y-8">
-    <CompanyHoursPanel />
+    <CompanyHoursPanel attendance={{ loading: directory.loading || saved.loading, initialError: directory.initialError || saved.initialError,
+      retry: () => Promise.all([directory.refetch(), saved.refresh()]) }} />
     <AttendanceStartSettingsPanel readOnly key={`${employeeId}:${month}`} directory={directory} schedules={saved} initialEmployeeId={employeeId} initialMonth={month} />
   </div>
 }

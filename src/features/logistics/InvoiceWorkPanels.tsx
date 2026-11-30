@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   Download,
   Gift,
-  Loader2,
   MapPin,
   Package,
   Tag,
@@ -828,14 +827,8 @@ export function StepCriteriaLoading({ label }: { label: string }) {
   )
 }
 
-/** 작업 화면 전체를 덮는 단계 로딩. 스크롤 영역 위에 고정한다. */
-export function TodayStepBusyOverlay({
-  label,
-  hint,
-}: {
-  label: string
-  hint?: string
-}) {
+/** 단계 계산 중에는 기존 작업 영역의 포인터와 스크롤 차단을 유지한다. */
+export function TodayStepBusyOverlay() {
   const [box, setBox] = useState<{
     top: number
     left: number
@@ -873,10 +866,8 @@ export function TodayStepBusyOverlay({
   if (!box) return null
   return createPortal(
     <div
-      role="status"
-      aria-live="assertive"
-      aria-busy="true"
-      className="fixed z-[80] flex flex-col items-center justify-center gap-3 bg-background/75 backdrop-blur-sm"
+      aria-hidden="true"
+      className="fixed z-[80]"
       style={{
         top: box.top,
         left: box.left,
@@ -885,16 +876,7 @@ export function TodayStepBusyOverlay({
       }}
       onWheel={(event) => event.preventDefault()}
       onTouchMove={(event) => event.preventDefault()}
-    >
-      <Loader2 className="size-10 animate-spin text-foreground" />
-      <p className="text-2xl font-semibold tracking-wide">로딩중</p>
-      <p className="text-sm text-muted-foreground">{label}</p>
-      {hint ? (
-        <p className="max-w-md px-6 text-center text-xs text-muted-foreground/80">
-          {hint}
-        </p>
-      ) : null}
-    </div>,
+    />,
     document.body,
   )
 }

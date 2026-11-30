@@ -7,6 +7,8 @@ import { FilterBar } from '@/components/ui/filter-bar'
 import { InfoNote } from '@/components/ui/info-note'
 import { StatusPill } from '@/components/ui/status-pill'
 import { Input } from '@/components/ui/input'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback, useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { canEditOrgAssignment } from '@/lib/company/capabilities'
@@ -219,6 +221,19 @@ export function AttendanceLatePanel({ directory, schedules, initialKind = 'all',
         : '이 조건의 지각·결근·퇴근 미처리 기록이 없습니다.'
   const readError = directory.error || schedules.error || clocks.error || leaves.error || lunch.error || adjustments.error || confirmations.error
   const unavailable = directory.loading || schedules.loading || clocks.isPending || leaves.isPending || lunch.isPending || deferred.isPending || adjustments.isLoading || confirmations.isLoading || Boolean(readError)
+  const { refresh, refreshing, refreshError } = useOperationRefresh('확인 필요 기록을 다시 불러오지 못했습니다.')
+  const initialError = useInitialReadFailure(directory.initialError || schedules.initialError
+    || (clocks.isLoadingError && clocks.error) || (leaves.isLoadingError && leaves.error)
+    || (lunch.isLoadingError && lunch.error) || (deferred.isLoadingError && deferred.error)
+    || (adjustments.isLoadingError && adjustments.error) || (confirmations.isLoadingError && confirmations.error),
+  !unavailable && !deferred.error, month)
+  function refreshIncidents(deferredOnly = false) {
+    return refresh(() => deferredOnly ? deferred.refetch() : Promise.all([
+      directory.refetch(), schedules.refresh(), clocks.refetch(), leaves.refetch(), lunch.refetch(),
+      statements.refetch(), adjustments.refetch(), confirmations.refetch(),
+      deferred.error ? deferred.refetch() : undefined,
+    ]))
+  }
   function chooseKind(next: CheckKind) {
     setKind(next)
     setPage(1)
@@ -237,6 +252,14 @@ export function AttendanceLatePanel({ directory, schedules, initialKind = 'all',
   const columnCount = canEdit ? 11 : 10
 
   return <div className="space-y-4">
+    <WorkspaceFeedback
+      loading={confirm.isPending ? '근태 확인을 저장하는 중…' : refreshing ? '확인 필요 기록을 다시 불러오는 중…'
+        : !initialError && !readError && !deferred.error && unavailable && '확인 필요 근태를 불러오는 중…'}
+      error={!refreshing && (confirm.isError ? operationWriteFeedback(confirm.error, '근태 확인 상태를 저장하지 못했습니다.')
+        : refreshError || (Boolean(initialError) && workspaceReadError(initialError, '확인 필요 근태를 불러오지 못했습니다.')))}
+      errorKey={confirm.isError ? confirm.submittedAt : `attendance-incidents:${month}`}
+      onRetry={!confirm.isError && (initialError || refreshError) ? () => void refreshIncidents() : undefined}
+    />
     <div className="flex flex-wrap items-start justify-between gap-2">
       <h2 className="sr-only">확인 필요</h2>
       <InfoNote label="확인 필요 기준">
@@ -278,8 +301,8 @@ export function AttendanceLatePanel({ directory, schedules, initialKind = 'all',
       <input type="checkbox" checked={showExcluded} onChange={event => { setShowExcluded(event.target.checked); setPage(1) }} />집계 제외 기록 보기
     </label>}
     {confirm.error && <p role="alert" className="text-sm text-danger">{confirm.error.message}</p>}
-    {(readError || statements.error) && <p role="alert" className="text-sm text-danger">직원·관리 대상·출근 기준 또는 근태 기록을 불러오지 못했습니다. <Button variant="outline" size="sm" onClick={() => { directory.refetch(); void schedules.refresh(); void clocks.refetch(); void leaves.refetch(); void lunch.refetch(); void statements.refetch(); void adjustments.refetch(); void confirmations.refetch() }}>다시 불러오기</Button></p>}
-    {deferred.error && <p role="alert" className="text-sm text-danger">퇴근 미처리 기록을 불러오지 못했습니다. <Button variant="outline" size="sm" onClick={() => void deferred.refetch()}>다시 불러오기</Button></p>}
+    {(readError || statements.error) && <p role="alert" className="text-sm text-danger">직원·관리 대상·출근 기준 또는 근태 기록을 불러오지 못했습니다. <Button variant="outline" size="sm" onClick={() => void refreshIncidents()}>다시 불러오기</Button></p>}
+    {deferred.error && <p role="alert" className="text-sm text-danger">퇴근 미처리 기록을 불러오지 못했습니다. <Button variant="outline" size="sm" onClick={() => void refreshIncidents(true)}>다시 불러오기</Button></p>}
     {kind === 'missed' && !unavailable && <p role="status" className="text-sm text-muted-foreground">퇴근 미처리 전체 누적 {new Set(deferredRows.map(row => row.employeeId)).size}명 · {deferredRows.length}건</p>}
     <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
       <table className="w-full text-left text-sm">

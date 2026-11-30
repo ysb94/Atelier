@@ -61,6 +61,7 @@ export function useLeaveRequests(scope: 'mine' | 'approvals' | 'all' | 'advances
   const requests = useMemo(() => scope === 'mine' ? source : source.filter(row => (workforce?.byId.get(row.employeeId)?.mode ?? workforceMode(row)) === 'head-office'), [source, scope, workforce])
   return { requests,
     loading: (query.isPending || Boolean(workforce?.loading)) && Boolean(allowed), error: workforce?.error || query.error,
+    initialError: allowed && query.isLoadingError ? query.error : null,
     refresh: () => query.refetch(), create, transition, userId,
     busy: create.isPending || transition.isPending }
 }

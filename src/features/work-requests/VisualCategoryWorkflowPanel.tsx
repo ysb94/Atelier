@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge } from '@/components/ui/badge'
@@ -69,6 +70,7 @@ export function VisualCategoryWorkflowPanel({
   const [supervisorChoice, setSupervisorChoice] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [saveError, setSaveError] = useState('')
   const inFlight = useRef(false)
   const mounted = useRef(false)
   const identity = useRef<string | undefined>(undefined)
@@ -118,6 +120,7 @@ export function VisualCategoryWorkflowPanel({
     const id = command.current?.key === key ? command.current.id : crypto.randomUUID()
     command.current = { key, id }
     setError('')
+    setSaveError('')
     setSaving(true)
     inFlight.current = true
     let committed = false
@@ -152,6 +155,8 @@ export function VisualCategoryWorkflowPanel({
     } catch (failure) {
       setError(committed ? '저장했습니다. 최신 내용을 다시 조회해 주세요.'
         : failure instanceof Error ? failure.message : '분류 업무를 저장하지 못했습니다.')
+      if (sameSession()) setSaveError(committed ? '저장했습니다. 최신 내용을 다시 조회해 주세요.'
+        : '분류 업무 처리 결과를 확인하지 못했습니다. 최신 내용을 다시 조회해 반영 여부를 확인해 주세요.')
     } finally {
       inFlight.current = false
       setSaving(false)
@@ -245,6 +250,11 @@ export function VisualCategoryWorkflowPanel({
     </CardContent>
   </Card>
   return <>
+    <WorkspaceFeedback
+      loading={saving ? '분류 업무를 저장하는 중입니다.' : historyAllowed && received && history.isLoading && '분류 기록을 불러오는 중입니다.'}
+      error={saveError || (historyAllowed && received && history.isLoadingError && '분류 기록을 불러오지 못했습니다. 다시 조회해 주세요.')}
+      onRetry={saveError ? () => { setSaveError(''); void refresh() } : () => { void history.refetch() }}
+    />
     {progress}
     {confirmationHost && showConfirmation && createPortal(
       <section aria-label="업무 확인" className="space-y-2 border-t border-border bg-card px-4 py-3 sm:px-8 lg:px-10">

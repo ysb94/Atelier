@@ -17,9 +17,9 @@ function disposeObject(object: THREE.Object3D) {
   }
 }
 
-export function createModelViewer(host: HTMLElement, src: string, callbacks: {
-  ready: () => void; error: (message: string) => void; angle: (degrees: number) => void
-}) {
+export function createModelViewer(host: HTMLElement, src: string | ArrayBuffer, callbacks: {
+  ready: () => void; error: (message: string) => void; angle?: (degrees: number) => void
+}, { stageHeightFill }: { stageHeightFill?: number } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))
   renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -43,6 +43,7 @@ export function createModelViewer(host: HTMLElement, src: string, callbacks: {
   scene.add(pivot)
   let disposed = false, loaded = false, active = true, visible = true, playing = false
   let angle = 0, target = 0, frame = 0, lastTime = 0
+  let framing: { frontHalfHeight: number; maxHalfHeight: number; maxHalfWidth: number } | undefined
   let drag: { id: number; x: number; angle: number } | null = null
   const controller = new AbortController()
   const allowed = () => active && visible && !document.hidden && !disposed && loaded
@@ -59,23 +60,34 @@ export function createModelViewer(host: HTMLElement, src: string, callbacks: {
     renderer.render(scene, camera)
     const normalized = ((angle % 360) + 360) % 360
     canvas.dataset.angle = normalized.toFixed(3)
-    callbacks.angle(normalized)
+    callbacks.angle?.(normalized)
     if (playing || Math.abs(target - angle) > .001) schedule()
     else lastTime = 0
   }
   const pauseFrame = () => { cancelAnimationFrame(frame); frame = 0; lastTime = 0 }
-  const resize = new ResizeObserver(() => {
+  function resizeViewport() {
     const width = Math.max(1, host.clientWidth)
     const height = Math.max(1, host.clientHeight)
     const aspect = width / height
-    camera.right = 1.8 * Math.max(1, aspect)
+    if (framing && stageHeightFill) {
+      const maxFill = 0.9
+      camera.top = Math.max(
+        framing.frontHalfHeight / stageHeightFill,
+        framing.maxHalfHeight / maxFill,
+        framing.maxHalfWidth / (aspect * maxFill),
+      )
+      camera.right = camera.top * aspect
+    } else {
+      camera.top = 1.8 * Math.max(1, 1 / aspect)
+      camera.right = 1.8 * Math.max(1, aspect)
+    }
     camera.left = -camera.right
-    camera.top = 1.8 * Math.max(1, 1 / aspect)
     camera.bottom = -camera.top
     camera.updateProjectionMatrix()
     renderer.setSize(width, height, false)
     schedule()
-  })
+  }
+  const resize = new ResizeObserver(resizeViewport)
   resize.observe(host)
   const intersection = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
@@ -106,12 +118,19 @@ export function createModelViewer(host: HTMLElement, src: string, callbacks: {
   canvas.addEventListener('webglcontextlost', lost)
   void (async () => {
     try {
-      const response = await fetch(src, { signal: controller.signal })
-      if (!response.ok) throw new Error(`모델 조회 실패 (HTTP ${response.status})`)
-      const data = await response.arrayBuffer()
+      let data: ArrayBuffer
+      let resourcePath = ''
+      if (typeof src === 'string') {
+        const response = await fetch(src, { signal: controller.signal })
+        if (!response.ok) throw new Error(`모델 조회 실패 (HTTP ${response.status})`)
+        data = await response.arrayBuffer()
+        const modelUrl = response.url || new URL(src, document.baseURI).href
+        resourcePath = new URL('.', modelUrl).href
+      } else {
+        data = src
+      }
       if (disposed) return
-      const modelUrl = response.url || new URL(src, document.baseURI).href
-      const gltf = await new GLTFLoader().parseAsync(data, new URL('.', modelUrl).href)
+      const gltf = await new GLTFLoader().parseAsync(data, resourcePath)
       if (disposed) { disposeObject(gltf.scene); return }
       const bounds = new THREE.Box3().setFromObject(gltf.scene)
       const size = bounds.getSize(new THREE.Vector3())
@@ -120,18 +139,32 @@ export function createModelViewer(host: HTMLElement, src: string, callbacks: {
       gltf.scene.position.sub(bounds.getCenter(new THREE.Vector3()))
       pivot.add(gltf.scene)
       pivot.scale.setScalar(2 / extent)
+      if (stageHeightFill) {
+        // Use the full turn's bounds to keep framing steady and avoid cropping mid-rotation.
+        const yawRadius = Math.hypot(size.x, size.z) / extent
+        const tiltSin = Math.abs(camera.getWorldDirection(new THREE.Vector3()).y)
+        const tiltCos = Math.sqrt(1 - tiltSin ** 2)
+        const uprightHalfHeight = size.y / extent * tiltCos
+        framing = {
+          frontHalfHeight: uprightHalfHeight + size.x / extent * tiltSin,
+          maxHalfHeight: uprightHalfHeight + yawRadius * tiltSin,
+          maxHalfWidth: yawRadius,
+        }
+        resizeViewport()
+      }
       loaded = true
       canvas.dataset.ready = 'true'
       callbacks.ready()
       schedule()
     } catch (error) {
       if (disposed) return
-      console.warn('[spin360] 3D 모델 표시 실패', { src, error })
+      console.warn('[spin360] 3D 모델 표시 실패', { src: typeof src === 'string' ? src : 'embedded', error })
       callbacks.error('3D 모델을 불러오지 못했습니다. 연결을 확인하고 다시 불러와 주세요.')
     }
   })()
   return {
     rotate(degrees: number) { target = degrees; schedule() },
+    rotateBy(degrees: number) { target += degrees; schedule() },
     play(value: boolean) { playing = value; schedule() },
     setActive(value: boolean) { active = value; if (active) schedule(); else pauseFrame() },
     dispose() {

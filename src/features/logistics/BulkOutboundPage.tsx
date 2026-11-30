@@ -21,6 +21,7 @@ import { useBrand } from '@/components/layout/brand-context'
 import { SingleBrandOrList } from '@/components/layout/SingleBrandOrList'
 import { CompanyBulkOutboundList } from '@/features/workspace/company-operation-lists'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -3266,6 +3267,8 @@ export function BulkOutboundPage() {
     enabled: !partnersQuery.isPending,
   })
 
+  const outboundStartupQueries = [partnersQuery, configsQuery, jobsQuery]
+  const outboundStartupError = outboundStartupQueries.find(query => query.isError && !query.isFetching && query.data === undefined)
   const visibleConfigs = useMemo(() => {
     const partnerById = new Map(allPartners.map((item) => [item.id, item]))
     return (configsQuery.data ?? [])
@@ -4344,6 +4347,16 @@ export function BulkOutboundPage() {
         }
       />
 
+      <WorkspaceFeedback
+        loading={!showingJob && outboundStartupQueries.some(query => query.isLoading) && '바코드 출고 목록을 불러오는 중입니다.'}
+        error={!showingJob && outboundStartupError !== undefined && '바코드 출고 목록을 불러오지 못했습니다.'}
+        errorKey={outboundStartupError ? `bulk-outbound:${outboundStartupError.errorUpdatedAt}` : undefined}
+        onRetry={outboundStartupError && outboundStartupError !== configsQuery
+          ? () => { void outboundStartupError.refetch() } : undefined}
+      />
+      {!showingJob && outboundStartupError && (
+        <p role="alert" className="mb-3 text-sm text-danger">바코드 출고 목록을 불러오지 못했습니다.</p>
+      )}
       {displaySettingError ? (
         <p className="mb-4 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
           {displaySettingError instanceof Error

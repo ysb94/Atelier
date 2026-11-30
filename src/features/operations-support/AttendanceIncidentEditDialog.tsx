@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback } from './operation-feedback'
 import { Button } from '@/components/ui/button'
 import { Input, Select, Textarea } from '@/components/ui/input'
 import type { AttendanceIncidentAdjustment, AttendanceIncidentKind } from '@/lib/supabase/attendance-incident-adjustments'
@@ -20,6 +22,7 @@ export function AttendanceIncidentEditDialog({ target, adjustment, onSave, onClo
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [writeError, setWriteError] = useState<string | false>(false)
   const submitting = useRef(false)
   useEffect(() => { dialog.current?.showModal() }, [])
   const parsed = Number(duration)
@@ -31,11 +34,13 @@ export function AttendanceIncidentEditDialog({ target, adjustment, onSave, onClo
     submitting.current = true
     setBusy(true)
     setError('')
+    setWriteError(false)
     try {
       await onSave(minutes, reason.trim())
       onClose()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '저장하지 못했습니다.')
+      setWriteError(operationWriteFeedback(cause, `${kind} 수정을 저장하지 못했습니다.`))
     } finally {
       submitting.current = false
       setBusy(false)
@@ -43,6 +48,7 @@ export function AttendanceIncidentEditDialog({ target, adjustment, onSave, onClo
   }
 
   return <dialog ref={dialog} aria-label={`${kind} 수정`} className="m-auto w-[min(92vw,420px)] rounded-xl border border-border bg-card p-5 text-foreground shadow-lg backdrop:bg-black/40" onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
+    <WorkspaceFeedback loading={busy && `${kind} 수정을 저장하는 중…`} error={writeError}/>
     <form className="space-y-4" onSubmit={event => { event.preventDefault(); void submit() }}>
       <header>
         <h2 className="text-base font-semibold">{kind} 수정</h2>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from 'react'
 import { Printer } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { FilterTabs, type FilterTab } from '@/components/ui/filter-tabs'
@@ -246,6 +247,10 @@ function RoomListGrid({ initialRows, folderCount, userId, onBack }: {
         title="방별리스트"
         description={`폴더 ${folderCount.toLocaleString('ko-KR')}개의 상품과 수량을 합친 목록입니다.`}
         actions={<Button type="button" variant="outline" onClick={onBack}>폴더 목록</Button>}
+      />
+      <WorkspaceFeedback
+        loading={hasNames && !needsConfirmation && warehouse.loading && '창고 위치와 M번호를 확인하는 중입니다.'}
+        error={false}
       />
       {hasNames && (warehouse.error || warehouse.styleLookupError) && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-danger" role="alert">

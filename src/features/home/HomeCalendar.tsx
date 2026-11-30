@@ -1,11 +1,13 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useRenderWatch } from '@/lib/diagnostics'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
 import { koreanHolidayLabel, koreanHolidayNames } from '@/features/operations-support/korean-holidays'
 import { HomeDayDialog } from './HomeDayDialog'
 import { HomeTodoList } from './HomeTodoList'
 import { addDays, formatMonthTitle, parseDateKey, toDateKey } from './home-events'
 import { useHomeCalendarEvents, type HomeCalendarEvent } from './use-home-calendar-events'
+import { useQuietReadFailure } from './workspace-request-feedback'
 
 type Category = HomeCalendarEvent['category']
 const categories: { id: Category; label: string }[] = [{ id: 'meeting', label: '회의' }, { id: 'leave', label: '휴가·근무' }]
@@ -22,6 +24,7 @@ export function HomeCalendar({ sidebar, clockIns }: { sidebar: ReactNode; clockI
   const [dayOpen, setDayOpen] = useState(false)
   const month = toDateKey(cursor).slice(0, 7)
   const calendar = useHomeCalendarEvents(month)
+  const initialError = useQuietReadFailure(month, calendar.initialError, !calendar.loading && !calendar.error)
   const visibleEvents = calendar.events.filter(event => !hidden.includes(event.category))
   const cells = useMemo(() => {
     const first = view === 'month' ? new Date(cursor.getFullYear(), cursor.getMonth(), 1) : parseDateKey(selected)
@@ -44,6 +47,9 @@ export function HomeCalendar({ sidebar, clockIns }: { sidebar: ReactNode; clockI
       : '내 회의와 휴가·외근·야근 신청이 표시됩니다.'
 
   return <div className="home-calendar-layout">
+    <WorkspaceFeedback loading={(calendar.loading && !initialError) && '일정을 불러오는 중입니다.'}
+      error={Boolean(initialError) && workspaceReadError(initialError, '일정을 불러오지 못했습니다.')}
+      errorKey={`home-calendar:${month}`} />
     <section className="home-calendar" aria-label="홈 일정 캘린더">
       <div className="home-calendar-top"><div className="home-section-heading"><CalendarDays size={18} /><h2>일정 캘린더</h2></div></div>
       <div className="home-calendar-toolbar"><div className="home-month-nav"><h3>{formatMonthTitle(cursor)}</h3><button type="button" aria-label="이전 기간" onClick={() => move(-1)}><ChevronLeft size={17} /></button><button type="button" aria-label="다음 기간" onClick={() => move(1)}><ChevronRight size={17} /></button><button type="button" className="home-today" onClick={() => selectDate(new Date())}>오늘</button></div><div className="home-view-switch" aria-label="캘린더 보기"><button type="button" aria-pressed={view === 'month'} onClick={() => setView('month')}>월</button><button type="button" aria-pressed={view === 'week'} onClick={() => setView('week')}>주</button></div></div>

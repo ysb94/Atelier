@@ -5,6 +5,7 @@ import { BrandTargetGate } from '@/components/layout/BrandTargetGate'
 import { FileSpreadsheet, History, Search, Settings2 } from 'lucide-react'
 import { useBrand } from '@/components/layout/brand-context'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -258,6 +259,7 @@ export function BarcodeOutboundDataEntryPage() {
   const [dateChosen, setDateChosen] = useState(false)
   const [backupNotice, setBackupNotice] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [writeFailure, setWriteFailure] = useState<number | null>(null)
   const [pageTab, setPageTab] = useState<PageTab>('entry')
   const [historyVisited, setHistoryVisited] = useState(false)
 
@@ -269,6 +271,7 @@ export function BarcodeOutboundDataEntryPage() {
     setShippedOn('')
     setDateChosen(false)
     setBackupNotice(null)
+    setWriteFailure(null)
     setPageTab('entry')
     setHistoryVisited(false)
   }, [brand.id])
@@ -351,6 +354,8 @@ export function BarcodeOutboundDataEntryPage() {
   const configured = visibleIds != null
   const loading = targetsQuery.isPending || aliasesQuery.isPending || foldersQuery.isPending
   const loadError = targetsQuery.error || aliasesQuery.error || foldersQuery.error
+  const initialQueries = [targetsQuery, aliasesQuery, foldersQuery]
+  const failedInitialQueries = initialQueries.filter(query => query.isError && !query.isFetching && query.data === undefined)
   const allCategories = useMemo(
     () => groupBarcodeDataEntryCompaniesByCategory(targets, folders),
     [targets, folders],
@@ -406,8 +411,29 @@ export function BarcodeOutboundDataEntryPage() {
     ])
   }
 
+  async function writeBarcodeEntry(write: () => Promise<unknown>) {
+    setWriteFailure(null)
+    try {
+      await write()
+    } catch (error) {
+      setWriteFailure(Date.now())
+      throw error
+    }
+  }
+
   return (
     <div>
+      <WorkspaceFeedback
+        loading={saving ? '출고 기록을 처리하는 중입니다.' : pageTab === 'entry' && initialQueries.some(query => query.isLoading)
+          ? '출고업체를 불러오는 중입니다.' : false}
+        error={writeFailure !== null
+          ? '출고 기록 처리 결과를 확인하지 못했습니다. 다시 처리하기 전에 등록 이력에서 결과를 확인해 주세요.'
+          : pageTab === 'entry' && failedInitialQueries.length > 0 && '출고업체를 불러오지 못했습니다.'}
+        errorKey={writeFailure !== null ? `barcode-write:${writeFailure}`
+          : `barcode-load:${Math.max(0, ...failedInitialQueries.map(query => query.errorUpdatedAt))}`}
+        onRetry={writeFailure === null && failedInitialQueries.length > 0
+          ? () => { failedInitialQueries.forEach(query => { void query.refetch() }) } : undefined}
+      />
       <PageHeader
         title="(임시) 바코드 출고 데이터입력"
         description={`${brand.name} 바코드 출고용 과거 데이터를 넣는 임시 화면입니다.`}
@@ -467,27 +493,28 @@ export function BarcodeOutboundDataEntryPage() {
             onSave={async (input) => {
               setSaving(true)
               try {
-                await saveBarcodeDataEntryRun({
+                await writeBarcodeEntry(() => saveBarcodeDataEntryRun({
                   brandId: brand.id,
                   runId: input.runId,
                   companyKey: input.companyKey,
                   shippedOn: input.shippedOn,
                   note: input.note,
                   entries: input.entries,
-                })
+                }))
                 await refreshBarcodeDataEntryLedger()
               } finally {
                 setSaving(false)
               }
             }}
             onDelete={async (job) => {
-              if (!job.runId) return
+              const { runId } = job
+              if (!runId) return
               setSaving(true)
               try {
-                await deleteBarcodeDataEntryRun({
+                await writeBarcodeEntry(() => deleteBarcodeDataEntryRun({
                   brandId: brand.id,
-                  runId: job.runId,
-                })
+                  runId,
+                }))
                 await refreshBarcodeDataEntryLedger()
               } finally {
                 setSaving(false)
@@ -735,14 +762,14 @@ export function BarcodeOutboundDataEntryPage() {
                       setSaving(true)
                       try {
                         persistDraft(rows, note)
-                        await saveBarcodeDataEntryRun({
+                        await writeBarcodeEntry(() => saveBarcodeDataEntryRun({
                           brandId: brand.id,
                           runId: null,
                           companyKey: selectedCompany.key,
                           shippedOn,
                           note,
                           entries,
-                        })
+                        }))
                         await refreshBarcodeDataEntryLedger()
                         const qty = entries.reduce(
                           (sum, entry) => sum + entry.quantity,

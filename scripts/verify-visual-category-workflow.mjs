@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createWorkTestDb, departments, ids } from './work-request-test-db.mjs'
 
+// Migrations that inspect function bodies match newline-sensitive SQL fragments.
+const readSql = async path => (await readFile(path, 'utf8')).replace(/\r\n/g, '\n')
+
 const migrations = [
   '20261102034546_work_request_category_settings',
   '20261102043240_work_request_explicit_managers',
@@ -61,7 +64,7 @@ async function canReadFile(id, path) {
 }
 
 try {
-  for (const migration of migrations) await db.exec(await readFile('supabase/migrations/' + migration + '.sql', 'utf8'))
+  for (const migration of migrations) await db.exec(await readSql('supabase/migrations/' + migration + '.sql'))
   for (const [id, name] of [[supervisor, '총괄'], [otherSupervisor, '다른 총괄'], [otherMiddle, '영상 중간'], [worker, '배너 작업자'], [otherWorker, '영상 작업자']]) {
     await db.query("insert into public.profiles(id,company_id,department_id,display_name,status,is_admin,position) values($1,$2,$3,$4,'active',false,'')", [id, company, departments.design, name])
   }
@@ -92,7 +95,7 @@ try {
       'app.change_visual_category_work(uuid,text,bigint,text,uuid,text,text,uuid)'::regprocedure
     ) order by oid`)).rows
   const accessBefore = await functionAccess()
-  await db.exec(await readFile('supabase/pending/visual_supervisor_receipt_queue.sql', 'utf8'))
+  await db.exec(await readSql('supabase/pending/visual_supervisor_receipt_queue.sql'))
   assert.deepEqual(await rawRequest(legacy), legacyBefore)
   assert.deepEqual(await rawRequest(accepted), acceptedBefore)
   assert.deepEqual(await functionAccess(), accessBefore)
@@ -140,8 +143,8 @@ try {
   const historical = await rawRequest(legacy)
   const oldNotices = (await db.query('select * from public.visual_workflow_notices where request_id=$1 order by id', [legacy])).rows
   await db.exec('begin')
-  await db.exec(await readFile('supabase/migrations/20261109192913_visual_assignment_history_visibility.sql', 'utf8'))
-  await db.exec(await readFile('supabase/migrations/20261109202708_visual_worker_feedback_counts.sql', 'utf8'))
+  await db.exec(await readSql('supabase/migrations/20261109192913_visual_assignment_history_visibility.sql'))
+  await db.exec(await readSql('supabase/migrations/20261109202708_visual_worker_feedback_counts.sql'))
   await db.exec('commit')
   const oldComment = crypto.randomUUID()
   const oldCommentArgs = [legacy, 'banner', oldComment, '기존 관리자 댓글', null, fileSpec]
@@ -149,7 +152,7 @@ try {
   await upload(middle, oldCommentPath)
   await rpc(middle, 'save_visual_work_category_comment', [...oldCommentArgs, true])
   await db.exec('reset role; begin')
-  await db.exec(await readFile('supabase/migrations/20261109210739_visual_workflow_review_rounds.sql', 'utf8'))
+  await db.exec(await readSql('supabase/migrations/20261109210739_visual_workflow_review_rounds.sql'))
   const commentFunctionAccess = async () => (await db.query(`select oid,proowner,proacl,prosecdef,proconfig
     from pg_proc where oid in (
       'app.visual_work_category_discussion_allowed(uuid,text)'::regprocedure,
@@ -157,10 +160,10 @@ try {
       'app.save_visual_work_category_content(uuid,text,uuid,text,uuid,jsonb,boolean,boolean)'::regprocedure
     ) order by oid`)).rows
   const commentAccessBefore = await commentFunctionAccess()
-  await db.exec(await readFile('supabase/migrations/20261118102144_visual_category_comment_participants.sql', 'utf8'))
+  await db.exec(await readSql('supabase/migrations/20261118102144_visual_category_comment_participants.sql'))
   assert.deepEqual(await commentFunctionAccess(), commentAccessBefore)
   const workflowAccessBefore = await functionAccess()
-  await db.exec(await readFile('supabase/migrations/20261118104037_visual_self_assigned_supervisor_review.sql', 'utf8'))
+  await db.exec(await readSql('supabase/migrations/20261118104037_visual_self_assigned_supervisor_review.sql'))
   assert.deepEqual(await functionAccess(), workflowAccessBefore)
   await db.exec('commit')
   delete historical.data.visualCategoryWorkflow.categories.banner.feedback

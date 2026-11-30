@@ -1,4 +1,5 @@
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Card, CardContent } from '@/components/ui/card'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
@@ -14,6 +15,7 @@ import { saveWorkRequestSettings, useWorkRequestSettings } from '@/lib/supabase/
 import { emptyList } from '@/lib/utils'
 import { WORK_REQUEST_DEPARTMENT_IDS } from './work-request-form-config'
 import { validateVisualSettings, type VisualCategory, type VisualField } from './visual-request-config'
+import { useFeedbackRead } from './use-feedback-read'
 
 function VisualWorkRequestManageForm() {
   useRenderWatch('VisualWorkRequestManagePage')
@@ -27,6 +29,14 @@ function VisualWorkRequestManageForm() {
   const [selectedId, setSelectedId] = useState('image')
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const settingsRead = useFeedbackRead()
+  const directoryRead = useFeedbackRead()
+  const retry = () => {
+    setSaveError('')
+    void settingsRead.run(() => settings.refetch())
+    void directoryRead.run(() => directory.refetch())
+  }
   const [managersOpen, setManagersOpen] = useState(false)
   const categories = draft?.categories ?? settings.data?.categories ?? emptyList<VisualCategory>()
   const supervisors = draft?.supervisors ?? settings.data?.supervisorIds ?? emptyList<string>()
@@ -43,6 +53,7 @@ function VisualWorkRequestManageForm() {
   function change(next: VisualCategory[], nextSupervisors = supervisors) {
     setDraft({ revision: draft?.revision ?? settings.data?.revision ?? 0, categories: next, supervisors: nextSupervisors })
     setMessage('')
+    setSaveError('')
   }
   function update(patch: Partial<VisualCategory>) {
     if (selected) change(categories.map(item => item.id === selected.id ? { ...item, ...patch } : item))
@@ -52,6 +63,7 @@ function VisualWorkRequestManageForm() {
   }
   async function save() {
     if (!draft || !editable || !settings.data?.available) return
+    setSaveError('')
     const trace = startWorkflow('app', 'visual_work_settings_save')
     trace.step('validate_input')
     const error = validateVisualSettings(draft.categories)
@@ -68,18 +80,29 @@ function VisualWorkRequestManageForm() {
       setMessage('작업 요청 설정을 저장했습니다.')
     } catch (error) {
       trace.fail(error)
-      setMessage(error instanceof Error ? error.message : '설정을 저장하지 못했습니다.')
+      const failure = error instanceof Error ? error.message : '설정을 저장하지 못했습니다.'
+      setMessage(failure)
+      setSaveError('설정 저장 결과를 확인하지 못했습니다. 다시 조회해 반영 여부를 확인해 주세요.')
     } finally { setSaving(false) }
   }
   return (
     <div>
+      <WorkspaceFeedback
+        loading={saving ? '작업 요청 설정을 저장하는 중입니다.' : (settings.isLoading || settingsRead.pending || directoryRead.pending || (managersOpen && directory.isLoading)) && '작업 요청 설정을 불러오는 중입니다.'}
+        error={saveError || (!(settingsRead.pending || directoryRead.pending) && (
+          settings.isLoadingError || (settings.isError && settingsRead.failedAt === settings.errorUpdatedAt) ||
+          (managersOpen && directory.isLoadingError) || (directory.isError && directoryRead.failedAt === directory.errorUpdatedAt)
+        ) && '작업 요청 설정이나 직원 목록을 불러오지 못했습니다. 다시 조회해 주세요.')}
+        errorKey={settingsRead.attempt}
+        onRetry={retry}
+      />
       <PageHeader
         title="작업 요청 관리"
         description="총괄 관리자와 작업 분류별 중간 관리자, 요청 입력 양식을 설정합니다."
         actions={<Button disabled={!draft || !editable || !settings.data?.available} onClick={() => void save()}>{saving ? '저장 중…' : '설정 저장'}</Button>}
       />
       {settings.isPending ? <p role="status">설정을 불러오는 중…</p> : null}
-      {settings.error || directory.error ? <p role="alert" className="mb-4 text-sm text-danger">{settings.error?.message ?? directory.error?.message}<Button variant="outline" size="sm" onClick={() => { void settings.refetch(); void directory.refetch() }}>다시 조회</Button></p> : null}
+      {settings.error || directory.error ? <p role="alert" className="mb-4 text-sm text-danger">{settings.error?.message ?? directory.error?.message}<Button variant="outline" size="sm" onClick={retry}>다시 조회</Button></p> : null}
       {settings.data && !settings.data.available ? <p role="status" className="mb-4 text-sm text-warning">서버 설정 연결이 아직 적용되지 않았습니다. 입력 구성을 확인할 수 있으며 서버 적용 후 저장할 수 있습니다.</p> : null}
       {!canManageAssignments && !settings.isPending ? <p className="mb-4 text-sm text-muted-foreground">{canEditForm
         ? '작업 분류와 요청 양식을 수정할 수 있습니다. 관리자 지정은 Visual 업무 관리 담당자와 총괄 관리자가 변경합니다.'
@@ -137,7 +160,7 @@ function VisualWorkRequestManageForm() {
             change([...categories, { id, label: `새 분류 ${categories.length + 1}`, enabled: true, assigneeId: '', fields: [] }]); setSelectedId(id)
           }}><Plus className="size-3.5" />추가</Button></div>
           {categories.map(category => <button key={category.id} type="button" aria-pressed={selected?.id === category.id} onClick={() => setSelectedId(category.id)} className={`flex w-full justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm ${selected?.id === category.id ? 'border-primary bg-primary/5' : 'border-border'}`}><span className="break-all">{category.label}</span><span className="shrink-0 text-xs text-muted-foreground">{!category.enabled ? '숨김' : category.assigneeId ? '자동 배정' : '관리자 배정'}</span></button>)}
-          <Button variant="ghost" size="sm" disabled={!draft || saving} onClick={() => { if (window.confirm('작성 중인 설정을 지우고 다시 불러올까요?')) { setDraft(null); void settings.refetch() } }}>다시 불러오기</Button>
+          <Button variant="ghost" size="sm" disabled={!draft || saving} onClick={() => { if (window.confirm('작성 중인 설정을 지우고 다시 불러올까요?')) { setDraft(null); setSaveError(''); void settingsRead.run(() => settings.refetch()) } }}>다시 불러오기</Button>
         </CardContent></Card>
         {selected ? <fieldset disabled={!editable} className="min-w-0 space-y-5">
           <Card><CardContent className="space-y-4 p-5">

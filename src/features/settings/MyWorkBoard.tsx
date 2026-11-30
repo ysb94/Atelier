@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { CircleCheck, CircleDashed, CircleDot, GripVertical, MessageSquare, Plus, Settings2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { useQuietReadFailure, workspaceWriteError } from '@/features/home/workspace-request-feedback'
 import { chatKeys } from '@/features/chat/use-chat'
 import { readPollInterval, sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { listPersonalWorkCards, personalWorkAction, personalWorkErrorMessage, personalWorkOwner, personalWorkUnavailable,
   type PersonalWorkCard, type PersonalWorkInput, type PersonalWorkStatus } from '@/lib/supabase/personal-work'
-import { cn } from '@/lib/utils'
+import { cn, emptyList } from '@/lib/utils'
+import type { RelatedWorkItem } from '@/lib/supabase/my-home-related-work'
+import { MyHomeRelatedWork } from './MyHomeRelatedWork'
 import { MyWorkCardDrawer } from './MyWorkCardDrawer'
 import { MyWorkFeedbackDialog } from './MyWorkFeedbackDialog'
 import {
-  personalWorkCardsKey, personalWorkFeedbackKey, usePersonalWorkFeedbackNoticeDetail, useReadPersonalWorkFeedbackNotice,
+  PERSONAL_WORK_FEEDBACK_PARAM, personalWorkCardsKey, personalWorkFeedbackKey, usePersonalWorkFeedbackNotices,
+  usePersonalWorkFeedbackNoticeDetail, useReadPersonalWorkFeedbackNotice,
 } from './use-personal-work-feedback-notices'
 
 const columns = [
@@ -52,22 +58,34 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
   feedbackActorId?: string; active?: boolean; noticeId?: string; onCloseNotice: () => void
 }) {
   const cache = useQueryClient()
+  const [, setSearchParams] = useSearchParams()
+  const feedbackNotices = usePersonalWorkFeedbackNotices()
   const key = personalWorkCardsKey(actorId)
   const query = useQuery({ ...sharedReadPolicy, queryKey: key, queryFn: listPersonalWorkCards,
     enabled: active && Boolean(actorId), retry: false,
     refetchInterval: readPollInterval(15_000, active && Boolean(actorId)),
   })
-  const cards = query.data ?? []
+  const cards = query.data ?? emptyList<PersonalWorkCard>()
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [target, setTarget] = useState<{ status: PersonalWorkStatus; beforeId?: string } | null>(null)
   const [order, setOrder] = useState<string[]>([])
   const [announcement, setAnnouncement] = useState('')
   const [error, setError] = useState('')
+  const [actionFeedback, setActionFeedback] = useState<{ message: string; key: number } | null>(null)
+  const [readAttempt, setReadAttempt] = useState(0)
+  const [reading, setReading] = useState(false)
+  const actionAttempt = useRef(0)
   const [pending, setPending] = useState(false)
   const inFlight = useRef(false)
   const moveAttempt = useRef<{ key: string; command: string }>(null)
   const [creating, setCreating] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const relatedOpenAttempt = useRef(0)
+  useEffect(() => {
+    if (!active) setReading(false)
+    const openAttempt = relatedOpenAttempt
+    return () => { openAttempt.current++ }
+  }, [active, actorId])
   const [recipientIds, setRecipientIds] = useState(() => loadFeedbackRecipients(actorId))
   const [feedbackDrop, setFeedbackDrop] = useState<{ cardId: string; revision: number } | null>(null)
   const [feedbackSettings, setFeedbackSettings] = useState(false)
@@ -83,15 +101,22 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
   }, [active, actorId, cache, noticeId])
   const feedbackCard = cards.find(card => card.id === feedbackDrop?.cardId)
   const ownCards = cards.filter(card => card.assignee_id === actorId).sort((first, second) => order.indexOf(first.id) - order.indexOf(second.id))
-  const reviewCards = cards.filter(card => card.reviewer_id === actorId && card.status === 'feedback')
-  const assignedCards = cards.filter(card => personalWorkOwner(card) === actorId && card.assignee_id !== actorId && card.status !== 'feedback')
   const ready = Boolean(actorId) && query.isSuccess
+  const initialError = useQuietReadFailure(`my-work:${actorId}:${readAttempt}`,
+    !reading && query.isLoadingError && !personalWorkUnavailable(query.error) && query.error, query.isSuccess)
+  async function reloadCards() {
+    setActionFeedback(null)
+    setReading(true)
+    setReadAttempt(attempt => attempt + 1)
+    try { await query.refetch() } finally { setReading(false) }
+  }
 
   async function save(input: PersonalWorkInput) {
     if (inFlight.current) throw new Error('업무를 처리하는 중입니다.')
     inFlight.current = true
     setPending(true)
     setError('')
+    setActionFeedback(null)
     try {
       await personalWorkAction(input)
       if (input.action !== 'submit') void cache.invalidateQueries({ queryKey: chatKeys.rooms })
@@ -99,6 +124,10 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
         void cache.invalidateQueries({ queryKey: personalWorkFeedbackKey(actorId) })
       }
       setAnnouncement('업무에 반영했습니다.')
+    } catch (failure) {
+      const message = workspaceWriteError(failure, '업무에 반영하지 못했습니다.', '업무 목록을 다시 조회해 현재 상태를 확인해 주세요.')
+      if (message) setActionFeedback({ message, key: ++actionAttempt.current })
+      throw failure
     } finally {
       await cache.invalidateQueries({ queryKey: key })
       inFlight.current = false
@@ -149,23 +178,47 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
     setFeedbackSettings(false)
   }
 
-  function renderRelated(label: string, items: PersonalWorkCard[]) {
-    if (!items.length) return null
-    return <section aria-label={label} className="mt-5 rounded-xl border border-border bg-card p-4">
-      <h2 className="mb-2 text-sm font-semibold">{label} <span className="text-muted-foreground">{items.length}</span></h2>
-      <ul className="divide-y divide-border">
-        {items.map(card => <li key={card.id}>
-          <button type="button" aria-haspopup="dialog" onClick={() => setSelectedId(card.id)}
-            className="flex w-full flex-wrap items-baseline justify-between gap-2 rounded px-2 py-2 text-left text-sm hover:bg-muted">
-            <span className="min-w-0 wrap-anywhere font-medium">{card.title}</span>
-            <span className="text-xs text-muted-foreground">{card.assignee_name} · {statusLabel(card.status)} · {card.round}차</span>
-          </button>
-        </li>)}
-      </ul>
-    </section>
+  async function openRelatedPersonal(item: RelatedWorkItem) {
+    if (!active || !actorId) return
+    const attempt = ++relatedOpenAttempt.current
+    setError('')
+    setActionFeedback(null)
+    const feedbackId = item.noticeId ?? feedbackNotices.rows?.find(notice => notice.card_id === item.id
+      && notice.round === item.round && !notice.resolved_at)?.id
+    if (feedbackId) {
+      setSelectedId(null)
+      setSearchParams(previous => {
+        const next = new URLSearchParams(previous)
+        next.set(PERSONAL_WORK_FEEDBACK_PARAM, feedbackId)
+        return next
+      }, { replace: true })
+      return
+    }
+    setSearchParams(previous => {
+      if (!previous.has(PERSONAL_WORK_FEEDBACK_PARAM)) return previous
+      const next = new URLSearchParams(previous)
+      next.delete(PERSONAL_WORK_FEEDBACK_PARAM)
+      return next
+    }, { replace: true })
+    setReading(true)
+    const latest = await query.refetch().finally(() => {
+      if (attempt === relatedOpenAttempt.current) setReading(false)
+    })
+    if (attempt !== relatedOpenAttempt.current) return
+    if (latest.isError || !latest.data?.some(card => card.id === item.id)) {
+      setError('업무 상세를 불러오지 못했습니다. 최신 목록을 다시 확인해 주세요.')
+      setActionFeedback({ message: '업무 상세를 불러오지 못했습니다. 목록을 다시 조회해 주세요.', key: ++actionAttempt.current })
+      return
+    }
+    setSelectedId(item.id)
   }
 
   return <section aria-label="내 업무 보드">
+    {active && <WorkspaceFeedback
+      loading={pending ? '업무에 반영하는 중입니다.' : Boolean(actorId && ((query.isLoading && !initialError) || reading || (noticeId && noticeDetail.isLoading))) && '내 업무를 불러오는 중입니다.'}
+      error={!pending && (actionFeedback?.message || (Boolean(initialError) && !reading && workspaceReadError(initialError, '내 업무를 불러오지 못했습니다.')))}
+      errorKey={actionFeedback ? `my-work-action:${actionFeedback.key}` : `my-work-read:${readAttempt}`}
+      onRetry={actionFeedback ? undefined : reloadCards} />}
     <p className="sr-only" role="status">{announcement}</p>
     {showNoticeStatus && <section aria-label="피드백 요청 알림" className="mb-3 rounded-lg border border-border bg-card p-4">
       <div className="flex items-start justify-between gap-3">
@@ -186,7 +239,7 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
     {actorId && query.isPending && <p role="status" className="mb-3 text-sm text-muted-foreground">내 업무를 불러오는 중입니다.</p>}
     {query.isError && <div className="mb-3 flex flex-wrap items-center gap-2" role="alert">
       <p className="text-sm text-muted-foreground">{personalWorkUnavailable(query.error) ? '내 업무 서버 연결 대기 중입니다.' : '내 업무를 불러오지 못했습니다.'}</p>
-      <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>다시 불러오기</Button>
+      <Button type="button" variant="outline" size="sm" onClick={() => void reloadCards()}>다시 불러오기</Button>
     </div>}
     {error && <p className="mb-3 text-sm text-danger" role="alert">{error}</p>}
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -252,8 +305,8 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
         </section>
       })}
     </div>
-    {renderRelated('검토 요청', reviewCards)}
-    {renderRelated('내가 배정한 업무', assignedCards)}
+    <MyHomeRelatedWork actorId={actorId} active={active} cards={cards} cardsReady={query.isSuccess}
+      cardsError={query.isError} onOpenPersonal={item => void openRelatedPersonal(item)} />
     {(feedbackSettings || feedbackCard) && <MyWorkFeedbackDialog actorId={actorId} settings={feedbackSettings}
       cardTitle={feedbackCard?.title} recipientIds={recipientIds}
       fixedReviewer={feedbackCard && personalWorkOwner(feedbackCard) !== feedbackCard.assignee_id

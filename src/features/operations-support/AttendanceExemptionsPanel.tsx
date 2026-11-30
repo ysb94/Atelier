@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback, useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent } from '@/components/ui/card'
@@ -19,6 +21,9 @@ export function AttendanceExemptionsPanel({ directory }: { directory: ReturnType
   const canEdit = canEditOrgAssignment(profile)
   const [search, setSearch] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const { refresh, refreshing, refreshError } = useOperationRefresh('직원과 제외자 목록을 다시 불러오지 못했습니다.')
+  const initialError = useInitialReadFailure(directory.initialError, !directory.loading && !directory.error)
+  function refreshExemptions() { return refresh(directory.refetch) }
   const excluded = useMemo(() => directory.members.filter(member => member.attendanceExempt), [directory.members])
   const available = useMemo(() => directory.members.filter(member => !member.attendanceExempt), [directory.members])
   const needle = search.trim().toLocaleLowerCase('ko')
@@ -40,13 +45,21 @@ export function AttendanceExemptionsPanel({ directory }: { directory: ReturnType
     setError(null); mutation.mutate({ id, exempt })
   }
   return <Card><CardContent className="space-y-4 p-4">
+    <WorkspaceFeedback
+      loading={mutation.isPending ? '출퇴근 제외자 설정을 저장하는 중…' : refreshing ? '출퇴근 제외자를 다시 불러오는 중…'
+        : !initialError && !directory.error && directory.loading && '출퇴근 제외자 목록을 불러오는 중…'}
+      error={!refreshing && (mutation.isError && error ? operationWriteFeedback(mutation.error, '출퇴근 제외자 설정을 저장하지 못했습니다.')
+        : refreshError || (Boolean(initialError) && workspaceReadError(initialError, '직원과 제외자 목록을 불러오지 못했습니다.')))}
+      errorKey={mutation.isError && error ? mutation.submittedAt : 'attendance-exemptions'}
+      onRetry={!(mutation.isError && error) && (refreshError || initialError) ? () => void refreshExemptions() : undefined}
+    />
     <div><h2 className="sr-only">출퇴근 시간 제외자</h2>
       <InfoNote label="제외자 기준">
         <p>여기에 등록된 직원은 출퇴근 확인·지각·결근·퇴근 미처리 관리에서 제외됩니다. 직책과 관계없이 지정하며 기존 기록은 삭제하지 않습니다.</p>
         <p>제외를 해제하면 기존 출퇴근 기록과 현재 근무 기준으로 다시 관리합니다.</p>
       </InfoNote>
     </div>
-    {directory.error ? <div role="alert"><p className="text-sm text-danger">직원과 제외자 목록을 불러오지 못했습니다.</p><Button variant="outline" onClick={directory.refetch}>다시 확인</Button></div> : null}
+    {directory.error ? <div role="alert"><p className="text-sm text-danger">직원과 제외자 목록을 불러오지 못했습니다.</p><Button variant="outline" onClick={() => void refreshExemptions()}>다시 확인</Button></div> : null}
     {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
     {canEdit ? <div className="space-y-2">
       <FilterBar><Input aria-label="추가할 직원 이름 검색" placeholder="추가할 직원 이름 검색" value={search} onChange={event => setSearch(event.target.value)} className="max-w-80" /></FilterBar>
