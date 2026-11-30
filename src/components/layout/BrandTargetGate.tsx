@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react'
 import { useEffect } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { BrandAvatar } from '@/components/brand/BrandAvatar'
 import { BrandScope } from './brand-context'
 import { BrandSelectedChip } from './brand-pick'
 import { useCompanyBrandScope } from './company-brand-scope'
 import { useWorkspaceTabActivity } from './workspace-tab-activity'
+import { WorkspaceFeedback } from './WorkspaceFeedback'
 import { cn } from '@/lib/utils'
 import type { Brand } from '@/lib/types'
 
@@ -84,6 +86,7 @@ export function BrandTargetGate({
   autoSelectFirst?: boolean
 }) {
   const { brands, brandBySlug, loading, error } = useCompanyBrandScope()
+  const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabActive = useWorkspaceTabActivity()
   const requested = searchParams.get('brand')?.trim() ?? ''
@@ -138,15 +141,22 @@ export function BrandTargetGate({
   ) : null
 
   if (!brand) {
-    if (autoSelectFirst) {
+    const feedback = <WorkspaceFeedback
+      loading={loading && '브랜드를 불러오는 중…'}
+      error={!loading && error && '브랜드 목록을 불러오지 못했습니다.'}
+      onRetry={error ? () => { void queryClient.refetchQueries({ queryKey: ['brands'], exact: true, type: 'active' }) } : undefined}
+    />
+    if (autoSelectFirst && (statusMessage || !requested)) {
       return (
         <div className="py-10 text-center text-sm text-muted-foreground">
+          {feedback}
           {statusMessage ?? '브랜드를 불러오는 중...'}
         </div>
       )
     }
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col items-center px-2 py-10 text-center sm:py-16">
+        {feedback}
         <p className="mb-1 text-[11px] font-semibold tracking-[0.12em] text-primary">
           브랜드 선택
         </p>
@@ -163,7 +173,7 @@ export function BrandTargetGate({
             ))}
           </div>
         )}
-        {requested && !loading ? (
+        {requested && !statusMessage ? (
           <p className="mt-4 text-sm text-danger">
             없는 브랜드입니다. 다시 고르세요.
           </p>

@@ -18,6 +18,7 @@ import { useBrand } from '@/components/layout/brand-context'
 import { SingleBrandOrList } from '@/components/layout/SingleBrandOrList'
 import { CompanyBarcodeList } from '@/features/workspace/company-operation-lists'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceQueryFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -292,6 +293,8 @@ export function BarcodePage() {
 
   return (
     <div>
+      <WorkspaceQueryFeedback queries={[codesQuery, fieldsQuery, stylesQuery]}
+        loadingMessage="88바코드를 불러오는 중…" errorMessage="88바코드 정보를 불러오지 못했습니다." />
       <PageHeader
         title="88바코드 관리"
         description={`${brand.name}이 직접 발급하는 88코드 마스터입니다. 업체 프리픽스는 ${barcodePrefix(brand.id)}입니다. 출고업체 연결은 업체별 코드 관리에서 합니다.`}

@@ -3,6 +3,7 @@ import { BrandScope } from '@/components/layout/brand-context'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { isAtelierBrandSlug } from '@/lib/design/file-manager-brand'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { AppLoadingOverlay } from './components/AppLoadingOverlay'
 import { ContextMenu } from './components/ContextMenu'
 import { ExplorerTopbar } from './components/ExplorerTopbar'
@@ -27,6 +28,12 @@ import { useDesignFileManager } from './useDesignFileManager'
 export function DesignFileManagerPage() {
   const workspaceActive = useWorkspaceTabActivity()
   const manager = useDesignFileManager()
+  const retryFiles = () => {
+    if (manager.activeBrowseType) void manager.refreshServerFiles(true)
+    else void manager.loadBrowseTypes(true)
+  }
+  const readingFiles = !!manager.busyCount && manager.busyMessage === '서버 파일 목록을 불러오는 중...'
+  const hasFileDialog = Boolean(manager.dialogs.length || manager.historyOpen)
   const [dropping, setDropping] = useState(false)
   const depth = useRef(0)
 
@@ -279,7 +286,7 @@ export function DesignFileManagerPage() {
           status={manager.sidebarStatus}
           selectType={manager.selectBrowseType}
           selectFolder={manager.selectFolder}
-          refresh={() => void (manager.activeBrowseType ? manager.refreshServerFiles(true) : manager.loadBrowseTypes())}
+          refresh={retryFiles}
           menu={(event, type, folder) =>
             menu(event, undefined, type, folder)
           }
@@ -401,6 +408,13 @@ export function DesignFileManagerPage() {
       <AppLoadingOverlay
         busy={workspaceActive && !!manager.busyCount}
         message={manager.busyMessage}
+        quiet={readingFiles}
+      />
+      <WorkspaceFeedback
+        loading={!hasFileDialog && (readingFiles ? '서버 파일 목록을 불러오는 중입니다.' : manager.openingFolders && '서버 폴더 목록을 불러오는 중입니다.')}
+        error={!hasFileDialog && !manager.busyCount && !manager.openingFolders && manager.sidebarStatus.kind === 'error' &&
+          '파일 저장소의 목록을 불러오지 못했습니다. 연결 상태를 확인한 뒤 다시 조회해 주세요.'}
+        onRetry={retryFiles}
       />
       <UiDialog
         request={workspaceActive ? manager.dialogs[0] : undefined}
@@ -421,10 +435,10 @@ export function DesignFileManagerPage() {
 export function CompanyDesignFileManagerPage() {
   const { brands, loading, error } = useCompanyBrandScope()
   if (loading) {
-    return <p className="p-4 text-sm text-muted-foreground">이미지 업로드 화면을 불러오는 중...</p>
+    return <><WorkspaceFeedback loading="이미지 업로드 화면을 불러오는 중입니다." /><p className="p-4 text-sm text-muted-foreground">이미지 업로드 화면을 불러오는 중...</p></>
   }
   if (error) {
-    return <p className="p-4 text-sm text-danger">브랜드 정보를 불러오지 못했습니다.</p>
+    return <><WorkspaceFeedback error="이미지 업로드에 필요한 브랜드 정보를 불러오지 못했습니다." /><p className="p-4 text-sm text-danger">브랜드 정보를 불러오지 못했습니다.</p></>
   }
   const brand = brands.find((item) => isAtelierBrandSlug(item.slug))
   if (!brand) {

@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, LoaderCircle, Plus, Printer, Search, Trash2 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
@@ -188,6 +189,11 @@ function BoxLabelingForm({ userId }: { userId: string }) {
   const products = productQueries.map((query, index) =>
     canLookup[index] && rows[index].requestedStyleNo && !query.isFetching && !query.isError ? query.data : undefined,
   )
+  const [requestedRowId, setRequestedRowId] = useState<number | null>(null)
+  const requestedRowIndex = rows.findIndex(row => row.id === requestedRowId)
+  const requestedProduct = canLookup[requestedRowIndex] && rows[requestedRowIndex]?.requestedStyleNo
+    ? productQueries[requestedRowIndex] : undefined
+  const productReadFailed = Boolean(requestedProduct?.isError && !requestedProduct.isFetching)
   const rowStates = rows.map((row, index) => getLabelRowState(row, products[index]))
   const startedRows = rowStates.filter(row => row.started)
   const labels = startedRows.flatMap(({ label }) => [label, label])
@@ -218,6 +224,7 @@ function BoxLabelingForm({ userId }: { userId: string }) {
     event.preventDefault()
     const query = productQueries[index]
     if (!active || !canLookup[index] || query.isFetching) return
+    setRequestedRowId(row.id)
     const input = row.styleNo.trim().toUpperCase()
     if (row.requestedStyleNo === input) void query.refetch()
     else updateRow(row.id, { requestedStyleNo: input })
@@ -225,6 +232,13 @@ function BoxLabelingForm({ userId }: { userId: string }) {
 
   return (
     <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
+      <WorkspaceFeedback
+        loading={brandsLoading ? '브랜드를 불러오는 중입니다.' : Boolean(requestedProduct?.isFetching) && '라벨 상품을 조회하는 중입니다.'}
+        error={brandsError ? '브랜드를 불러오지 못했습니다.' : productReadFailed && '라벨 상품을 조회하지 못했습니다.'}
+        errorKey={brandsError ? 'label-brands' : `label-product:${requestedRowId}:${requestedProduct?.errorUpdatedAt}`}
+        onRetry={!brandsError && productReadFailed && requestedProduct
+          ? () => { void requestedProduct.refetch() } : undefined}
+      />
       <Card className="min-w-0">
         <CardContent className="space-y-3 p-3 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">

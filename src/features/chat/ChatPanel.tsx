@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { RequestedConversation } from '@/lib/chat/open-conversation'
 import { useQueryClient } from '@tanstack/react-query'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { canUseChatWindows, openChatWindow } from '@/lib/chat/chat-window'
 import { formatChatPerson } from '@/lib/inbox/format'
 import type { ChatDirectoryPerson, ChatRoom } from '@/lib/inbox/types'
@@ -58,6 +59,7 @@ export function ChatPanel({
   const fallbackTitle =
     view.kind === 'thread' || view.kind === 'info' ? view.fallbackTitle : ''
   const title = activeRoom?.title || fallbackTitle || '채팅'
+  const openedRooms = rooms.length > 0 || Boolean(queryClient.getQueryState(chatKeys.rooms)?.dataUpdatedAt)
 
   function openInPanel(roomId: string, fallback: string) {
     setView({ kind: 'thread', roomId, fallbackTitle: fallback })
@@ -95,6 +97,8 @@ export function ChatPanel({
       aria-labelledby={titleId}
       className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl"
     >
+      {view.kind === 'list' && listTab === 'rooms' && !openedRooms && <WorkspaceFeedback
+        loading={loading && '채팅방을 불러오는 중입니다.'} error={error && '채팅방을 불러오지 못했습니다.'} />}
       {view.kind === 'new' ? (
         <ChatNewRoomView
           titleId={titleId}
@@ -148,6 +152,7 @@ export function ChatPanel({
             onRetry={sending.retry}
             onDelete={(messageId) => void sending.remove(view.roomId, messageId)}
             onAck={sending.ack}
+            sendFeedback={sending.sendFeedback}
           />
         </>
       ) : (

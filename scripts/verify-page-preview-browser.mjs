@@ -1,7 +1,8 @@
 import { verifyMeetingRoundBrowser } from './meeting-round-browser.mjs'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import path from 'node:path'
-import { createServer } from 'vite'
+import { build } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { chromium } from 'playwright-core'
@@ -15,30 +16,43 @@ import { verifyMeetingParticipationBrowser } from './meeting-participation-brows
 
 const root = process.cwd(), fixture = path.join(root, 'dev-tools/ai-workflow/browser-fixture')
 const auth = path.join(fixture, 'page-preview-auth.tsx'), client = path.join(fixture, 'page-preview-client.ts')
-const server = await createServer({ root, configFile: false, envFile: false, logLevel: 'error',
-  cacheDir: path.join(root, 'node_modules', '.cache', 'page-preview-vite'),
+// Build the fixture before Chromium navigates so module transformation on the
+// development server does not consume the browser's navigation timeout.
+const artifacts = await build({ root, configFile: false, envFile: false, logLevel: 'error',
   plugins: [{ name: 'preview-fixture', enforce: 'pre', resolveId(source, importer) {
     if (importer && source.startsWith('.')) {
       const target = path.resolve(path.dirname(importer), source).replace(/\.tsx?$/, '')
       if (target === path.join(root, 'src/lib/supabase/auth')) return auth
       if (target === path.join(root, 'src/lib/supabase/client')) return client
     }
-  }, configureServer(vite) { vite.middlewares.use((req, res, next) => {
-    if (!req.headers.accept?.includes('text/html')) return next()
-    vite.transformIndexHtml(req.url, '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="/dev-tools/ai-workflow/browser-fixture/page-preview-entry.tsx"></script></body></html>')
-      .then(html => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html) }).catch(next)
-  }) } }, react(), tailwindcss()],
+  } }, react(), tailwindcss()],
   resolve: { alias: [{ find: '@/lib/supabase/auth', replacement: auth }, { find: '@/lib/supabase/client', replacement: client }, { find: '@', replacement: path.join(root, 'src') }] },
-  server: { host: '127.0.0.1', port: 5191, hmr: false, watch: { ignored: ['**/.state/**'] }, fs: { allow: [root] } },
+  build: { write: false, minify: false, cssCodeSplit: false, assetsInlineLimit: Infinity,
+    rolldownOptions: { input: path.join(fixture, 'page-preview-entry.tsx') } },
 })
-await server.listen()
+const files = new Map(artifacts.output.map(file => [`/${file.fileName}`, file]))
+const entry = artifacts.output.find(file => file.type === 'chunk' && file.isEntry)
+assert.ok(entry, 'fixture entry was bundled')
+const css = [...files.keys()].filter(name => name.endsWith('.css')).map(name => `<link rel="stylesheet" href="${name}">`).join('')
+const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8">${css}</head><body><div id="root"></div><script type="module" src="/${entry.fileName}"></script></body></html>`
+const server = createServer((req, res) => {
+  const file = files.get(new URL(req.url, 'http://localhost').pathname)
+  if (file) {
+    res.setHeader('Content-Type', file.fileName.endsWith('.css') ? 'text/css' : 'text/javascript')
+    res.end(file.type === 'chunk' ? file.code : file.source)
+  } else if (req.headers.accept?.includes('text/html')) {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    res.end(html)
+  } else { res.writeHead(404); res.end() }
+})
+await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
 let browser
 let diagnosticPage
 const errors = []
 try {
   browser = await chromium.launch({ executablePath: process.env.ATELIER_CHROMIUM_BIN || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
-  const origin = `http://127.0.0.1:${server.httpServer.address().port}`
+  const origin = `http://127.0.0.1:${server.address().port}`
   const remote = []
   await context.route('**/*', route => {
     if (route.request().url().startsWith(origin + '/')) return route.continue()
@@ -115,4 +129,4 @@ try {
 } catch (error) {
   console.error(JSON.stringify({ runtimeErrors: errors, url: diagnosticPage?.url(), text: (await diagnosticPage?.locator('body').innerText().catch(() => ''))?.slice(0, 4500) }))
   throw error
-} finally { await browser?.close(); await server.close() }
+} finally { await browser?.close(); await new Promise(resolve => server.close(resolve)) }

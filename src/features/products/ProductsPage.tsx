@@ -28,6 +28,7 @@ import {
 } from 'react-router-dom'
 import { useOptionalBrand } from '@/components/layout/brand-context'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
 import { BrandAvatar } from '@/components/brand/BrandAvatar'
 import { useAuth } from '@/lib/supabase/auth'
 import { DepartmentProductLoadDialog } from '@/features/products/DepartmentProductLoadDialog'
@@ -701,6 +702,10 @@ export function ProductsPage({
       : stylesQuery.isLoading ||
         fieldsQuery.isLoading ||
         seasonsQuery.isLoading)
+  const companyReadFailed = isCompany && [companyStyleQueries, companyFieldQueries, companySeasonQueries]
+    .some(query => query.errorIndexes.some(index => query.data[index] === undefined))
+  const brandReadFailed = !isCompany && [stylesQuery, fieldsQuery, seasonsQuery]
+    .find(query => query.isLoadingError && !query.isFetching)
 
   const seasonMap = useMemo(
     () => new Map(seasons.map((s) => [s.id, s])),
@@ -1340,6 +1345,13 @@ export function ProductsPage({
 
   return (
     <div>
+      <WorkspaceFeedback
+        loading={(listLoading || (loadOpen && stylesQuery.isLoading)) && '상품 목록을 불러오는 중…'}
+        error={saveError || (brandReadFailed
+          ? workspaceReadError(brandReadFailed.error, '상품 목록을 불러오지 못했습니다.')
+          : companyReadFailed ? '일부 브랜드의 상품 정보를 불러오지 못했습니다.' : false)}
+        onRetry={!saveError && brandReadFailed ? () => { void brandReadFailed.refetch() } : undefined}
+      />
       {header}
       {headerAddon}
 
@@ -1863,8 +1875,17 @@ export function DepartmentProductsPage() {
   }
   if (scope.loading) {
     return (
-      <p className="text-sm text-muted-foreground">브랜드를 불러오는 중...</p>
+      <>
+        <WorkspaceFeedback loading="부서 상품 브랜드를 불러오는 중…" />
+        <p className="text-sm text-muted-foreground">브랜드를 불러오는 중...</p>
+      </>
     )
+  }
+  if (scope.error && !scope.brands.length) {
+    return <>
+      <WorkspaceFeedback error="부서 상품 브랜드를 불러오지 못했습니다." />
+      <p className="text-sm text-danger">브랜드를 불러오지 못했습니다.</p>
+    </>
   }
   if (owner === 'md') return <MdProductsPage brands={scope.brands} />
   return (

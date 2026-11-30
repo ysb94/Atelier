@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback, useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { Card } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/input'
 import { isAllDayRequest, requestLabel, requestedLeaveDays, requestStatusLabel } from '@/features/settings/personal-requests'
@@ -21,6 +23,10 @@ export function LeaveAdvanceReview({ requestId, approvalReady, onClose }: {
   const preview = usePagePreview()
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
+  const [writeError, setWriteError] = useState<string | false>(false)
+  const { refresh, refreshing, refreshError } = useOperationRefresh('선사용 요청을 다시 불러오지 못했습니다.')
+  const initialError = useInitialReadFailure(leave.initialError, !leave.loading && !leave.error)
+  function refreshRequest() { return refresh(leave.refresh) }
   const request = leave.requests.find(item => item.id === requestId && item.advanceRequested)
   const visible = Boolean(request && !leave.error && !leave.loading)
   const selfRequest = request?.employeeId === leave.userId
@@ -30,6 +36,7 @@ export function LeaveAdvanceReview({ requestId, approvalReady, onClose }: {
 
   async function decide(status: 'approved' | 'rejected') {
     if (!request || !canDecide || leave.busy) return
+    setWriteError(false)
     if (status === 'rejected' && !note.trim()) {
       setError('반려 사유를 입력해 주세요.')
       return
@@ -40,13 +47,21 @@ export function LeaveAdvanceReview({ requestId, approvalReady, onClose }: {
       setNote('')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '선사용 요청을 처리하지 못했습니다.')
+      setWriteError(operationWriteFeedback(failure, '선사용 요청을 처리하지 못했습니다.'))
     }
   }
 
   return <LeaveAdvanceDrawer title={visible && request ? `${request.employeeName} 연차 선사용 상세` : '연차 선사용 상세'}
     department={visible ? request?.departmentName : undefined} busy={leave.busy} onClose={onClose}>
+    <WorkspaceFeedback
+      loading={leave.transition.isPending ? '선사용 요청을 처리하는 중…' : refreshing ? '선사용 요청을 다시 불러오는 중…'
+        : !initialError && !leave.error && leave.loading && '선사용 요청을 불러오는 중…'}
+      error={!refreshing && (writeError || refreshError || (Boolean(initialError) && workspaceReadError(initialError, '선사용 요청을 불러오지 못했습니다.')))}
+      errorKey={writeError ? leave.transition.submittedAt : 'leave-advance-request'}
+      onRetry={!writeError && (refreshError || initialError) ? () => void refreshRequest() : undefined}
+    />
     {leave.loading ? <p role="status" className="text-sm text-muted-foreground">선사용 요청을 불러오는 중입니다.</p>
-      : leave.error ? <p role="alert" className="text-sm text-danger">선사용 요청을 불러오지 못했습니다. <Button type="button" size="sm" variant="outline" onClick={() => void leave.refresh()}>다시 조회</Button></p>
+      : leave.error ? <p role="alert" className="text-sm text-danger">선사용 요청을 불러오지 못했습니다. <Button type="button" size="sm" variant="outline" onClick={() => void refreshRequest()}>다시 조회</Button></p>
       : !request ? <p role="status" className="text-sm text-muted-foreground">열 수 있는 선사용 요청이 없습니다.</p>
       : <>
         <Card className="space-y-3 p-4">

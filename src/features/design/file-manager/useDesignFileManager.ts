@@ -18,7 +18,7 @@ import type { AccumulatedTag, ContextMenuItem, FolderGroup, GridSortMode, GridVi
 import {
   buildFolderPrefix, buildMediaTag, copyText, ensureTagBreak, findQueueInternalDuplicateKeys,
   findQueueInternalEmbedDuplicateKeys, formatLogSentenceParts, getCurrentMonthKey,
-  getFolderDisplayName, getItemKey, getItemPublicUrl, getItemShareUrl, getItemStorageKey,
+  getFolderDisplayName, getItemKey, getItemPublicUrl, getItemStorageKey,
   getParentFolderPath, getUploadJobKey, groupItemsByFolder, itemMatchesSearch,
   sanitizeNameInput, sortGlobalSearchMatches, sortItemsForGrid,
 } from './file-manager-utils'
@@ -54,6 +54,7 @@ export function useDesignFileManager() {
   const [activeTagUid, setActiveTagUid] = useState<number | null>(null)
   const [busyCount, setBusyCount] = useState(0)
   const [busyMessage, setBusyMessage] = useState('작업 처리 중...')
+  const [openingFolders, setOpeningFolders] = useState(false)
   const [sidebarStatus, setSidebarStatus] = useState({ message: '타입을 선택하세요.', kind: 'info' })
   const [previewWidth, setPreviewWidthState] = useState(() => Math.min(PREVIEW_MAX_WIDTH, Math.max(PREVIEW_MIN_WIDTH, readNumber(PREVIEW_WIDTH_KEY, PREVIEW_MAX_WIDTH))))
   const [tagPanelHeight, setTagPanelHeightState] = useState(() => Math.min(TAG_PANEL_MAX_HEIGHT, Math.max(TAG_PANEL_MIN_HEIGHT, readNumber(TAG_PANEL_HEIGHT_KEY, 160))))
@@ -82,13 +83,22 @@ export function useDesignFileManager() {
     return typeof result === 'string' ? result : null
   }, [uiDialog])
   const clearSelection = useCallback(() => { setSelectedItems(new Map()); setSelectedPreview(null); setLastSelectedKey(null) }, [])
-  const loadBrowseTypes = useCallback(async () => {
+  const loadBrowseTypes = useCallback(async (showProgress = false) => {
+    if (showProgress) {
+      setOpeningFolders(true)
+      setSidebarStatus({ message: '폴더 목록을 불러오는 중...', kind: 'loading' })
+    }
     try {
       const folders = await fetchTopLevelFolders()
       setBrowseTypes([...new Set([...DEFAULT_BROWSE_TYPES, ...folders.filter((name) => !topLevelFolderNameError(name))])])
+      if (showProgress) setSidebarStatus(current => current.message === '폴더 목록을 불러오는 중...'
+        ? { message: '타입을 선택하세요.', kind: 'info' } : current)
     } catch {
       // 기본 목록 또는 마지막으로 확인한 폴더를 유지한다.
-      setSidebarStatus({ message: '폴더 목록을 새로고침하지 못했습니다.', kind: 'error' })
+      setSidebarStatus(current => showProgress && current.message !== '폴더 목록을 불러오는 중...' ? current
+        : { message: '폴더 목록을 새로고침하지 못했습니다.', kind: 'error' })
+    } finally {
+      if (showProgress) setOpeningFolders(false)
     }
   }, [])
   const busyCountRef = useRef(0)
@@ -274,7 +284,7 @@ export function useDesignFileManager() {
     })
   }, [activeBrowseType, brandSlug, refreshAfterCrud, uiConfirm, withBusy])
   const addSelectedToTags = useCallback(() => setAccumulatedTags((tags) => [...tags, ...[...selectedItems.values()].flatMap((entry) => entry.kind === 'file' ? [{ uid: ++tagUid.current, item: entry.item, type: entry.type, url: getItemPublicUrl(entry.item, entry.type, activeFolder, activeBrowseType), tag: ensureTagBreak(buildMediaTag(entry.type, getItemPublicUrl(entry.item, entry.type, activeFolder, activeBrowseType), entry.item)) }] : [])]), [activeBrowseType, activeFolder, selectedItems])
-  const copySelectedUrl = useCallback(async () => { if (!selectedPreview) return; await uiAlert(await copyText(getItemShareUrl(selectedPreview.item, selectedPreview.type, activeFolder, activeBrowseType)) ? 'URL이 복사되었습니다.' : '복사에 실패했습니다. 브라우저 권한을 확인해주세요.') }, [activeBrowseType, activeFolder, selectedPreview, uiAlert])
+  const copySelectedUrl = useCallback(async () => { if (!selectedPreview) return; await uiAlert(await copyText(getItemPublicUrl(selectedPreview.item, selectedPreview.type, activeFolder, activeBrowseType)) ? 'URL이 복사되었습니다.' : '복사에 실패했습니다. 브라우저 권한을 확인해주세요.') }, [activeBrowseType, activeFolder, selectedPreview, uiAlert])
   const copySelectedTag = useCallback(async () => { if (!selectedPreview) return; const url = getItemPublicUrl(selectedPreview.item, selectedPreview.type, activeFolder, activeBrowseType); await uiAlert(await copyText(ensureTagBreak(buildMediaTag(selectedPreview.type, url, selectedPreview.item))) ? '태그가 복사되었습니다.' : '복사에 실패했습니다. 브라우저 권한을 확인해주세요.') }, [activeBrowseType, activeFolder, selectedPreview, uiAlert])
   const openHistory = useCallback(async () => {
     setHistoryOpen(true)
@@ -303,7 +313,7 @@ export function useDesignFileManager() {
     }
   }, [])
   const loadMoreHistory = useCallback(async () => { const month = historyMonths[historyMonthIndex]; if (!month || historyLoading) return; setHistoryLoading(true); try { const rows = await fetchLogMonth(month); setHistoryEntries((old) => [...old, ...rows].sort((a, b) => new Date(b.ts || 0).getTime() - new Date(a.ts || 0).getTime())); setHistoryMonthIndex((x) => x + 1) } finally { setHistoryLoading(false) } }, [historyLoading, historyMonthIndex, historyMonths])
-  useEffect(() => { void loadBrowseTypes() }, [loadBrowseTypes])
+  useEffect(() => { void loadBrowseTypes(true) }, [loadBrowseTypes])
   const visibleFiles = useMemo(() => sortItemsForGrid(
     (activeFolder
       ? currentGroups.find((group) => group.folder === activeFolder)?.items ?? []
@@ -311,5 +321,5 @@ export function useDesignFileManager() {
     ).filter((item) => itemMatchesSearch(item, searchQuery)),
     gridSortMode,
   ), [activeFolder, currentGroups, gridSortMode, searchQuery])
-  return { browseTypes, activeBrowseType, activeFolder, currentGroups, selectedItems, selectedPreview, searchQuery, setSearchQuery, globalSearchEnabled, setGlobalSearch, globalSearchMatches, globalSearching, gridSortMode, setGridSortMode, gridViewMode, setGridViewMode, gridVisibleLimit, setGridVisibleLimit, uploadQueue, setUploadQueue, accumulatedTags, setAccumulatedTags, activeTagUid, setActiveTagUid, busyCount, busyMessage, sidebarStatus, previewWidth, setPreviewWidth: (x: number) => { const value = Math.min(PREVIEW_MAX_WIDTH, Math.max(PREVIEW_MIN_WIDTH, x)); localStorage.setItem(PREVIEW_WIDTH_KEY, String(value)); setPreviewWidthState(value) }, tagPanelHeight, setTagPanelHeight: (x: number) => { const value = Math.min(TAG_PANEL_MAX_HEIGHT, Math.max(TAG_PANEL_MIN_HEIGHT, x)); localStorage.setItem(TAG_PANEL_HEIGHT_KEY, String(value)); setTagPanelHeightState(value) }, dialogs, closeDialog, contextMenu, setContextMenu, historyOpen, setHistoryOpen, historyEntries, historyLoading, historyMonthIndex, historyMonths, loadMoreHistory, openHistory, loadBrowseTypes, selectBrowseType, selectFolder, refreshServerFiles, enqueueFiles, uploadSingle, uploadAllPending, createFolder, renameFile, deleteFile, renameFolder, deleteFolder, deleteBrowseType, clearSelection, selectEntry, selectRange, selectAllVisible, addSelectedToTags, copySelectedTag, copySelectedUrl, uiAlert, uiConfirm, uiPrompt, currentUploadPath, visibleFiles, getParentFolderPath, formatLogSentenceParts }
+  return { browseTypes, activeBrowseType, activeFolder, currentGroups, selectedItems, selectedPreview, searchQuery, setSearchQuery, globalSearchEnabled, setGlobalSearch, globalSearchMatches, globalSearching, gridSortMode, setGridSortMode, gridViewMode, setGridViewMode, gridVisibleLimit, setGridVisibleLimit, uploadQueue, setUploadQueue, accumulatedTags, setAccumulatedTags, activeTagUid, setActiveTagUid, busyCount, busyMessage, openingFolders, sidebarStatus, previewWidth, setPreviewWidth: (x: number) => { const value = Math.min(PREVIEW_MAX_WIDTH, Math.max(PREVIEW_MIN_WIDTH, x)); localStorage.setItem(PREVIEW_WIDTH_KEY, String(value)); setPreviewWidthState(value) }, tagPanelHeight, setTagPanelHeight: (x: number) => { const value = Math.min(TAG_PANEL_MAX_HEIGHT, Math.max(TAG_PANEL_MIN_HEIGHT, x)); localStorage.setItem(TAG_PANEL_HEIGHT_KEY, String(value)); setTagPanelHeightState(value) }, dialogs, closeDialog, contextMenu, setContextMenu, historyOpen, setHistoryOpen, historyEntries, historyLoading, historyMonthIndex, historyMonths, loadMoreHistory, openHistory, loadBrowseTypes, selectBrowseType, selectFolder, refreshServerFiles, enqueueFiles, uploadSingle, uploadAllPending, createFolder, renameFile, deleteFile, renameFolder, deleteFolder, deleteBrowseType, clearSelection, selectEntry, selectRange, selectAllVisible, addSelectedToTags, copySelectedTag, copySelectedUrl, uiAlert, uiConfirm, uiPrompt, currentUploadPath, visibleFiles, getParentFolderPath, formatLogSentenceParts }
 }

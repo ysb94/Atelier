@@ -4,6 +4,8 @@ import { FileText, Settings2, UserPlus } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { FilterTabs, type FilterTab } from '@/components/ui/filter-tabs'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
+import { useFeedbackRead } from '@/features/work-requests/use-feedback-read'
 import type { ChinaAssigneeWorkload } from '@/lib/supabase/china-assigned-work-orders'
 import { CHINA_DEPARTMENT_ID, listChinaWorkAssignees, saveChinaWorkAssigneeOrder } from '@/lib/supabase/china-work-assignees'
 import { draftPriceError } from '@/lib/supabase/draft-price-requests'
@@ -47,6 +49,10 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   const [materialAssigneeTab, setMaterialAssigneeTab] = useState(NEW_ASSIGNEE)
   const [priceInputs, setPriceInputs] = useState<DraftPriceInputs>({})
   const prices = useDraftPriceRequests('china')
+  const priceRead = useFeedbackRead()
+  const [priceReplyCount, setPriceReplyCount] = useState(0)
+  const [priceReplyError, setPriceReplyError] = useState('')
+  const retryPrices = () => { setPriceReplyError(''); void priceRead.run(() => prices.query.refetch()) }
   const pendingPrices = prices.requests.filter(request => !request.answeredAt).length
   const { requests: materialRequests } = useMaterialRequests('china', { refreshMs: 30_000 })
   const [managerMode, setManagerMode] = useState<'add' | 'manage' | null>(null)
@@ -127,7 +133,16 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   }
 
   async function replyPrice(requestId: string, amounts: Record<string, number>) {
-    await prices.change({ action: 'reply', requestId, amounts })
+    setPriceReplyCount(count => count + 1)
+    setPriceReplyError('')
+    try {
+      await prices.change({ action: 'reply', requestId, amounts })
+    } catch (error) {
+      setPriceReplyError('단가 회신 결과를 확인하지 못했습니다. 요청 목록을 다시 조회해 반영 여부를 확인해 주세요.')
+      throw error
+    } finally {
+      setPriceReplyCount(count => count - 1)
+    }
     setPriceInputs(current => {
       const next = { ...current }
       delete next[requestId]
@@ -212,10 +227,16 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
     {workTab === 'orders' ? children({ assigneeId: selectedAssigneeId }) : workTab === 'materials'
       ? <ChinaMaterialRequests key={currentAssignee.value} selectedAssigneeId={selectedAssigneeId} showHistory={showHistory} activeAssigneeIds={assigneesQuery.isSuccess ? activeAssigneeIds : null}
         assignees={assignees.map(row => ({ id: row.profileId, name: names.get(row.profileId) || '담당자' }))} />
-      : isPrices ? <ChinaPriceRequests requests={prices.requests} drafts={priceDrafts ?? emptyList<ProductDraft>()} brandById={brandById} inputs={priceInputs}
+      : isPrices ? <><WorkspaceFeedback
+        loading={priceReplyCount > 0 ? '단가 회신을 저장하는 중입니다.' :
+          (prices.query.isLoading || priceRead.pending) && '단가요청을 불러오는 중입니다.'}
+        error={!managerMode && (priceReplyError || (!priceRead.pending && (prices.query.isLoadingError || (prices.query.isError && priceRead.failedAt === prices.query.errorUpdatedAt)) &&
+          '단가요청을 불러오지 못했습니다. 다시 조회해 주세요.'))}
+        errorKey={priceRead.attempt} onRetry={retryPrices}
+      /><ChinaPriceRequests requests={prices.requests} drafts={priceDrafts ?? emptyList<ProductDraft>()} brandById={brandById} inputs={priceInputs}
         loading={prices.query.isPending} error={prices.query.error ? draftPriceError(prices.query.error, '단가요청을 불러오지 못했습니다.') : ''}
-        onRetry={() => { void prices.query.refetch() }} onReply={replyPrice}
-        onEdit={(requestId, colorId, value) => setPriceInputs(current => ({ ...current, [requestId]: { ...current[requestId], [colorId]: value } }))} />
+        onRetry={retryPrices} onReply={replyPrice}
+        onEdit={(requestId, colorId, value) => setPriceInputs(current => ({ ...current, [requestId]: { ...current[requestId], [colorId]: value } }))} /></>
       : <Card className="flex min-h-64 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
       <FileText className="size-8 text-muted-foreground" aria-hidden="true" />
       <h2 className="text-base font-semibold">{currentWork.label}</h2>

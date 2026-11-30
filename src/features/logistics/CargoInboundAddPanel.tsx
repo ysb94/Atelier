@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input, Select } from '@/components/ui/input'
+import { Input } from '@/components/ui/input'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import type { CargoInboundLineDraft } from '@/lib/cargo/inbound'
 import { useRenderWatch } from '@/lib/diagnostics'
@@ -46,7 +46,6 @@ const CARGO_COLUMNS = [
 export type CargoDraftRow = CargoInboundLineDraft
 
 export type CargoInboundRegisterPayload = {
-  brandId: string
   shipDate: string
   rows: CargoDraftRow[]
 }
@@ -127,17 +126,15 @@ function parseCargoPasteText(text: string): CargoDraftRow[] {
 }
 
 type CargoInboundAddPanelProps = {
-  brands: Array<{ id: string; name: string }>
+  canRegister: boolean
   onCancel: () => void
   onRegister: (payload: CargoInboundRegisterPayload) => Promise<void>
 }
 
 type CargoShipDateDialogProps = {
   shipDate: string
-  brands: CargoInboundAddPanelProps['brands']
-  brandId: string
+  canRegister: boolean
   submitting: boolean
-  onBrandChange: (value: string) => void
   onShipDateChange: (value: string) => void
   onClose: () => void
   onConfirm: () => void
@@ -146,10 +143,8 @@ type CargoShipDateDialogProps = {
 /** 선적일은 화물 내용을 확인한 뒤, 실제 등록 직전에 한 번 더 확인한다. */
 function CargoShipDateDialog({
   shipDate,
-  brands,
-  brandId,
+  canRegister,
   submitting,
-  onBrandChange,
   onShipDateChange,
   onClose,
   onConfirm,
@@ -209,21 +204,6 @@ function CargoShipDateDialog({
               autoFocus
               onChange={(event) => onShipDateChange(event.target.value)}
             />
-            {brands.length > 1 ? (
-              <label className="block space-y-1.5">
-                <span className="text-sm font-medium text-foreground">브랜드</span>
-                <Select
-                  value={brandId}
-                  disabled={submitting}
-                  onChange={(event) => onBrandChange(event.target.value)}
-                >
-                  <option value="">브랜드 선택</option>
-                  {brands.map((brand) => (
-                    <option key={brand.id} value={brand.id}>{brand.name}</option>
-                  ))}
-                </Select>
-              </label>
-            ) : null}
           </div>
 
           <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
@@ -233,7 +213,7 @@ function CargoShipDateDialog({
             <Button
               type="button"
               size="sm"
-              disabled={!shipDate || !brandId || submitting}
+              disabled={!shipDate || !canRegister || submitting}
               onClick={onConfirm}
             >
               {submitting ? '저장 중...' : '선적됨에 등록'}
@@ -247,17 +227,13 @@ function CargoShipDateDialog({
 }
 
 export function CargoInboundAddPanel({
-  brands,
+  canRegister,
   onCancel,
   onRegister,
 }: CargoInboundAddPanelProps) {
   useRenderWatch('CargoInboundAddPanel')
   const pasteBoxRef = useRef<HTMLDivElement>(null)
   const [shipDate, setShipDate] = useState(todayShipDateValue)
-  const [selectedBrandId, setSelectedBrandId] = useState('')
-  const brandId = brands.length === 1
-    ? brands[0].id
-    : brands.find((brand) => brand.id === selectedBrandId)?.id ?? ''
   const [shipDateDialogOpen, setShipDateDialogOpen] = useState(false)
   const [rows, setRows] = useState<CargoDraftRow[]>([])
   const [pasteActive, setPasteActive] = useState(false)
@@ -321,22 +297,12 @@ export function CargoInboundAddPanel({
   }
 
   async function handleRegister() {
-    if (!brandId) {
-      setShipDateDialogOpen(false)
-      setStatus('브랜드를 선택해 주세요.')
-      return
-    }
+    if (!canRegister || submitting) return
     setSubmitting(true)
     setStatus(null)
     try {
-      await onRegister({ brandId, shipDate, rows })
+      await onRegister({ shipDate, rows })
     } catch (error) {
-      console.warn('[cargo-inbound] 화물 입고 저장 실패', {
-        brandId,
-        shipDate,
-        rowCount: rows.length,
-        error,
-      })
       setShipDateDialogOpen(false)
       setStatus(
         error instanceof Error ? error.message : '화물 입고 저장에 실패했습니다.',
@@ -560,7 +526,7 @@ export function CargoInboundAddPanel({
           <Button
             type="button"
             size="sm"
-            disabled={rows.length === 0 || brands.length === 0 || submitting}
+            disabled={rows.length === 0 || !canRegister || submitting}
             onClick={() => setShipDateDialogOpen(true)}
           >
             <CalendarDays className="size-3.5" />
@@ -572,10 +538,8 @@ export function CargoInboundAddPanel({
       {shipDateDialogOpen ? (
         <CargoShipDateDialog
           shipDate={shipDate}
-          brands={brands}
-          brandId={brandId}
+          canRegister={canRegister}
           submitting={submitting}
-          onBrandChange={setSelectedBrandId}
           onShipDateChange={setShipDate}
           onClose={() => {
             if (!submitting) setShipDateDialogOpen(false)

@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { ChatDirectoryPerson } from '@/lib/inbox/types'
+import { WorkspaceFeedback, WorkspaceQueryFeedback } from '@/components/layout/WorkspaceFeedback'
+import { workspaceWriteError } from '@/features/home/workspace-request-feedback'
 import { emptyList } from '@/lib/utils'
 import { ChatPersonAvatar } from './ChatAvatar'
 import { useChatDirectory } from './use-chat'
@@ -19,6 +21,7 @@ export function ChatContactList({
   const people = directory.data ?? emptyList<ChatDirectoryPerson>()
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [openError, setOpenError] = useState<string | false>(false)
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -33,6 +36,7 @@ export function ChatContactList({
   async function choose(person: ChatDirectoryPerson) {
     if (pendingId) return
     setError(null)
+    setOpenError(false)
     setPendingId(person.profileId)
     try {
       await onOpen(person)
@@ -42,29 +46,28 @@ export function ChatContactList({
         message: caught instanceof Error ? caught.message : String(caught),
       })
       setError(errorText(caught))
+      setOpenError(workspaceWriteError(caught, '대화를 열지 못했습니다.', '채팅 목록에서 대화가 열렸는지 확인해 주세요.'))
     } finally {
       setPendingId(null)
     }
   }
 
-  if (directory.isLoading) {
-    return (
+  if (directory.isLoading || directory.error) return <>
+    <WorkspaceQueryFeedback queries={[directory]} loadingMessage="동료 명단을 불러오는 중입니다." errorMessage="동료 명단을 불러오지 못했습니다." />
+    {directory.isLoading ? (
       <p className="px-4 py-10 text-center text-sm text-muted-foreground">
         동료 명단을 불러오는 중입니다.
       </p>
-    )
-  }
-
-  if (directory.error) {
-    return (
+    ) : (
       <p className="px-4 py-6 text-center text-sm text-danger">
         {errorText(directory.error)}
       </p>
-    )
-  }
+    )}
+  </>
 
   return (
     <>
+      <WorkspaceFeedback loading={Boolean(pendingId) && '대화를 여는 중입니다.'} error={openError} />
       {error ? (
         <p className="px-3 pt-2 text-xs text-danger">{error}</p>
       ) : null}

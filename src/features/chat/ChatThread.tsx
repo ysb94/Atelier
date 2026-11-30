@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Menu, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { useQuietReadFailure, workspaceWriteError } from '@/features/home/workspace-request-feedback'
 import { layoutChatThread } from '@/lib/chat/thread-layout'
 import type { ChatMessage, ChatReactionEmoji, ChatReplyPreview, ChatRoom } from '@/lib/inbox/types'
 import { markChatRoomRead, setChatReaction } from '@/lib/supabase/chat'
@@ -30,6 +32,7 @@ export function ChatThread({
   onRetry,
   onDelete,
   onAck,
+  sendFeedback,
 }: {
   room: ChatRoom | null
   roomId: string
@@ -48,6 +51,7 @@ export function ChatThread({
   onRetry: (messageId: string) => void
   onDelete: (messageId: string) => void
   onAck: (messageIds: ReadonlySet<string>) => void
+  sendFeedback?: { roomId: string; message: string; key: string } | null
 }) {
   const queryClient = useQueryClient()
   const listRef = useRef<HTMLDivElement>(null)
@@ -55,7 +59,13 @@ export function ChatThread({
   const [replyTarget, setReplyTarget] = useState<ChatReplyPreview | null>(null)
   const [reactionBusyId, setReactionBusyId] = useState<string | null>(null)
   const [reactionError, setReactionError] = useState<string | null>(null)
+  const [reactionFeedback, setReactionFeedback] = useState<{ roomId: string; message: string; key: number } | null>(null)
+  const reactionAttempt = useRef(0)
+  const [reading, setReading] = useState(false)
+  const [readAttempt, setReadAttempt] = useState(0)
   const messagesQuery = useChatMessages(roomId, userId)
+  const readKey = `chat-read:${userId}:${roomId}:${readAttempt}`
+  const readError = useQuietReadFailure(readKey, !reading && messagesQuery.isLoadingError && messagesQuery.error, messagesQuery.isSuccess)
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = messagesQuery
   const pages = messagesQuery.data?.pages ?? emptyList<ChatMessage[]>()
 
@@ -94,6 +104,7 @@ export function ChatThread({
   async function reactToMessage(message: ChatMessage, emoji: ChatReactionEmoji) {
     if (reactionBusyId) return
     setReactionError(null)
+    setReactionFeedback(null)
     setReactionBusyId(message.id)
     try {
       await setChatReaction({
@@ -110,6 +121,8 @@ export function ChatThread({
         message: error instanceof Error ? error.message : String(error),
       })
       setReactionError(error instanceof Error ? error.message : '반응을 저장하지 못했습니다.')
+      const feedbackMessage = workspaceWriteError(error, '반응을 저장하지 못했습니다.', '대화를 다시 조회해 반응을 확인해 주세요.')
+      if (feedbackMessage) setReactionFeedback({ roomId, message: feedbackMessage, key: ++reactionAttempt.current })
     } finally {
       setReactionBusyId(null)
     }
@@ -213,8 +226,20 @@ export function ChatThread({
         ? '메시지를 불러오지 못했습니다.'
         : null
 
+  const actionFeedback = sendFeedback?.roomId === roomId ? sendFeedback : reactionFeedback?.roomId === roomId ? reactionFeedback : null
+  const messagesPending = outgoing.some(item => item.roomId === roomId && item.state === 'pending')
+  async function reloadMessages() {
+    setReading(true)
+    setReadAttempt(attempt => attempt + 1)
+    try { await messagesQuery.refetch() } finally { setReading(false) }
+  }
   return (
     <>
+      <WorkspaceFeedback
+        loading={messagesPending ? '메시지를 보내는 중입니다.' : reactionBusyId ? '반응을 저장하는 중입니다.' : (reading || (messagesQuery.isLoading && !readError)) && '대화를 불러오는 중입니다.'}
+        error={actionFeedback?.message || (Boolean(readError) && workspaceReadError(readError, '대화를 불러오지 못했습니다.'))}
+        errorKey={actionFeedback?.key ?? readKey}
+        onRetry={actionFeedback ? undefined : reloadMessages} />
       <header className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-2">
         {onBack ? (
           <Button

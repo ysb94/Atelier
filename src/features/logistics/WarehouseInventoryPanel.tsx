@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, RefreshCw, Upload } from 'lucide-react'
 import { StylePicker } from '@/components/style-picker'
@@ -229,6 +230,7 @@ export function WarehouseInventoryPanel({
     queryFn: () => getWarehouseStockPositions(brandId, activeSet!.id, zone),
     enabled: Boolean(activeSet?.id),
   })
+  const stockReadError = [setQuery, positionsQuery].find(query => query.isError && !query.isFetching && query.data === undefined)
   const conditionQuery = useQuery({
     queryKey: ['warehouse-stock-condition-links', brandId],
     queryFn: () => listWarehouseStockConditionLinks(brandId),
@@ -381,6 +383,12 @@ export function WarehouseInventoryPanel({
 
   return (
     <div className="space-y-4">
+      <WorkspaceFeedback
+        loading={(setQuery.isLoading || positionsQuery.isLoading || refreshing) && '창고 재고를 불러오는 중입니다.'}
+        error={stockReadError !== undefined && '창고 재고를 불러오지 못했습니다.'}
+        errorKey={stockReadError ? `stock:${stockReadError.errorUpdatedAt}` : undefined}
+        onRetry={stockReadError ? () => { void stockReadError.refetch() } : undefined}
+      />
       {sheetConditionEnabled && (sheetConflicts.isError ? (
         <p role="status" className="text-xs text-danger">창고입력 반영 상태를 불러오지 못했습니다.</p>
       ) : (

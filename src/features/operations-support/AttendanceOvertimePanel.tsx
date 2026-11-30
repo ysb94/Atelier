@@ -8,6 +8,8 @@ import { Card } from '@/components/ui/card'
 import { InfoNote } from '@/components/ui/info-note'
 import { departmentScopeCards, inDepartmentScope } from '@/components/ui/scope-cards'
 import { memberLabel } from './OpsStat'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { canAccessOperationsSupport } from '@/lib/company/capabilities'
 import { readPollInterval, sharedReadPolicy } from '@/lib/query/shared-read-policy'
@@ -141,6 +143,10 @@ export function AttendanceOvertimePanel({ directory, schedules }: { directory: R
   const awaiting = requests.rows.filter(row => row.kind === 'overtime' && row.status === 'approved' && row.from <= today && !actuals.rows.some(actual => actual.requestId === row.id)).length
   const loading = actuals.isPending || requests.isPending || holidayOvertime.isPending
   const failed = actuals.isError || requests.isError || holidayOvertime.isError
+  const { refresh, refreshing, refreshError } = useOperationRefresh('야근 기록을 다시 불러오지 못했습니다.')
+  const readError = useInitialReadFailure((actuals.isLoadingError && actuals.error)
+    || (requests.isLoadingError && requests.error) || (holidayOvertime.isLoadingError && holidayOvertime.error), !loading && !failed, month)
+  function refreshOvertime() { return refresh(() => Promise.all([actuals.refetch(), requests.refetch(), holidayOvertime.refetch()])) }
   const ready = actuals.ready && !failed && !loading
   const selectedRows = entries.filter(row => row.request.employeeId === selected)
   const selectedHolidayRows = holidayEntries.filter(row => row.employeeId === selected)
@@ -150,12 +156,15 @@ export function AttendanceOvertimePanel({ directory, schedules }: { directory: R
     detail: { label: '건', count: scoped => scoped.reduce((sum, row) => sum + row.count, 0) },
   }), [searchedRows, directory.departments, ready])
   return <section className="space-y-4" aria-label="야근 관리">
+    <WorkspaceFeedback loading={refreshing ? '야근 기록을 다시 불러오는 중…' : !readError && !failed && loading && '야근 기록을 불러오는 중…'}
+      error={!refreshing && (refreshError || (Boolean(readError) && workspaceReadError(readError, '야근 기록을 불러오지 못했습니다.')))}
+      errorKey={`attendance-overtime:${month}`} onRetry={readError || refreshError ? () => void refreshOvertime() : undefined}/>
     <h2 className="sr-only">야근</h2>
     <InfoNote label="연장근무 집계 기준"><p>승인된 야근은 신청 시작부터 실제 퇴근 시각까지 누적됩니다. 외근과 주말·공휴일 근무에서 확정한 시간도 근무일 기준으로 합산합니다.</p>
       <p>미신청 연장근무는 평일에 예정 퇴근을 넘긴 기록입니다. 야근 신청 이력이나 승인 외근이 있는 날은 제외합니다. 두 약정 비교 열은 왼쪽 근무시간을 기준으로 정렬합니다. 약정 초과는 신청된 연장근무를 기준으로 계산합니다.</p></InfoNote>
     <WorkManagementFilters label="야근 관리" month={month} setMonth={value => { setMonth(value); setLimit(50); setSelected(null) }} department={department} setDepartment={value => { setDepartment(value); setLimit(50); setSelected(null) }} search={search} setSearch={value => { setSearch(value); setLimit(50); setSelected(null) }} directory={directory} cards={deptCards} />
     <p role="status" className="text-sm text-muted-foreground">{ready ? <>{monthLabel(month)} 실제 야근 기록 <strong className="text-foreground">{rows.filter(row => row.count > 0).length}명</strong> · 누적 반영 <strong className="text-foreground">{workDurationLabel(rows.reduce((sum, row) => sum + row.minutes, 0))}</strong>{unrequested && <> · 미신청 연장근무 <strong className="text-foreground">{workDurationLabel(rows.reduce((sum, row) => sum + row.unrequestedMinutes, 0))}</strong></>} · 퇴근 기록 대기 <strong className={awaiting ? 'text-primary' : 'text-foreground'}>{awaiting}건</strong> <span className="text-xs">(대기는 해당 월 전체 승인 건 · 누적 제외)</span></> : '야근 기록을 확인하고 있습니다.'}</p>
-    {failed && <p role="alert" className="text-danger">야근 기록 조회 실패 <Button size="sm" variant="outline" onClick={() => { void actuals.refetch(); void requests.refetch(); void holidayOvertime.refetch() }}>다시 불러오기</Button></p>}
+    {failed && <p role="alert" className="text-danger">야근 기록 조회 실패 <Button size="sm" variant="outline" onClick={() => void refreshOvertime()}>다시 불러오기</Button></p>}
     {!actuals.isPending && !actuals.isError && !actuals.ready && <p role="status" className="text-warning">실제 야근 조회 연결 대기입니다. 기존 출퇴근·신청은 보존되며 추정 시간을 대신 표시하지 않습니다.</p>}
     {actuals.ready && actuals.checkoutReady === false && <p role="status" className="text-warning">퇴근 자동 연결 서버 적용 대기입니다. 기존 야근 내역을 표시합니다.</p>}
     {allowances.isError && <p role="alert" className="text-warning">약정 연장근로시간 조회 실패 · 실제 야근은 표시하고 초과 시간은 계산하지 않습니다. <Button size="sm" variant="outline" onClick={() => void allowances.refetch()}>다시 불러오기</Button></p>}

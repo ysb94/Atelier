@@ -5,6 +5,7 @@ import { BrandScope, useBrand } from '@/components/layout/brand-context'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { CompanyWarehouseList } from '@/features/workspace/company-operation-lists'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Badge } from '@/components/ui/badge'
 import { FilterTabs } from '@/components/ui/filter-tabs'
 import {
@@ -272,9 +273,15 @@ export function CompanyWarehousePage() {
 
   if (loading || error) {
     return (
-      <p role="status" className="text-sm text-muted-foreground">
-        {loading ? '창고를 불러오는 중...' : '창고 정보를 불러오지 못했습니다.'}
-      </p>
+      <>
+        <WorkspaceFeedback
+          loading={loading && '창고를 불러오는 중입니다.'}
+          error={!loading && error && '창고 정보를 불러오지 못했습니다.'}
+        />
+        <p role="status" className="text-sm text-muted-foreground">
+          {loading ? '창고를 불러오는 중...' : '창고 정보를 불러오지 못했습니다.'}
+        </p>
+      </>
     )
   }
 

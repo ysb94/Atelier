@@ -18,6 +18,47 @@
     ]
   },
   {
+    "id": "cargo-inbound-registration",
+    "label": "물류 화물 입고·선적 등록·Finder 입고 연결",
+    "origin": "선적일과 품목표의 원본은 cargo_inbound_shipments와 cargo_inbound_lines다. 한 화물은 공용 창고 키와 shipment UUID로, 품목 및 Finder 입고는 같은 brand_id와 line UUID로 연결한다.",
+    "write": "Atelier는 공용 창고의 기존 브랜드 키를 사용해 save_cargo_inbound로 선적일과 전체 품목을 한 트랜잭션에 저장한다. 품목 추가 정책은 기존 등록 권한을 창고별로 한 번 계산한다.",
+    "propagation": "저장 후 화물 목록을 갱신한다. 같은 화물과 품목 UUID는 기존 입고 일정, 적치, Finder 영수증과 이어진다. 다른 브랜드 키로 저장된 이전 화물도 목록에서 계속 조회한다. 등록 또는 완료 응답이 불확실할 때는 목록에서 반영 여부를 확인하도록 안내하며, 자동으로 다시 저장하지 않는다.",
+    "copies": "품목의 M번호·품명은 엑셀 원문을 담고 style_id는 동일한 저장 키에서 정확히 일치하는 SKU가 있을 때 연결한다.",
+    "reason": "혼합 화물과 미등록 품목의 원문을 보존하며, 기존 별도 입고 기록과 재고 조회의 창고 경계를 유지한다.",
+    "resources": [
+      "rpc:public.save_cargo_inbound",
+      "table:public.cargo_inbound_shipments",
+      "table:public.cargo_inbound_lines",
+      "table:public.cargo_inbound_receipts",
+      "table:public.styles"
+    ],
+    "evidence": [
+      "src/features/logistics/CargoInboundPage.tsx",
+      "src/lib/supabase/cargo-inbound.ts",
+      "src/lib/warehouse/sheet-sync.ts",
+      "supabase/migrations/20261130030650_optimize_cargo_inbound_registration.sql"
+    ]
+  },
+  {
+    "id": "barcode-outbound-data-entry",
+    "label": "바코드 출고 데이터 입력과 등록 이력",
+    "origin": "barcode_data_entry_runs의 등록 ID가 이력과 outbound_shipments의 바코드 출고 기록을 연결한다. 등록은 브랜드별이며 품목은 SKU UUID를 쓴다.",
+    "write": "바코드 출고 데이터 입력에서 기존 저장·삭제 RPC를 호출한다. 삭제 범위는 해당 등록과 연결된 출고 기록이다.",
+    "propagation": "저장 후 등록 이력과 출고 원장을 갱신한다. 처리 결과를 확인하지 못하면 등록 이력을 먼저 확인하도록 안내한다.",
+    "copies": "작성 중인 입력값은 기존 브라우저 임시본이며 등록 이력은 서버에 저장한 값이다.",
+    "reason": "입력 중인 수량과 실제 출고에 반영된 기록을 구분하고 현재 창고 재고에서 차감하지 않는다.",
+    "resources": [
+      "table:public.barcode_data_entry_runs",
+      "table:public.outbound_shipments",
+      "rpc:public.save_barcode_data_entry_run",
+      "rpc:public.delete_barcode_data_entry_run"
+    ],
+    "evidence": [
+      "src/features/logistics/BarcodeOutboundDataEntryPage.tsx",
+      "src/lib/supabase/outbound-shipments.ts"
+    ]
+  },
+  {
     "id": "brand-fields",
     "label": "브랜드 사용자 항목, 선택지, 엑셀 양식",
     "origin": "brand_fields와 brand_field_options가 브랜드별 항목·선택지 정의다. 실제 상품 입력값은 styles.values[field.id]에 있다.",
@@ -40,7 +81,7 @@
     "label": "상품 대표 이미지, 물류 이미지, Cloudflare R2",
     "origin": "원본 이미지 파일은 R2 CDN에 있다. 상품 행의 styles.values에는 직접 입력한 이미지 주소를 담을 수 있다.",
     "write": "업로드가 파일을 저장하고 상품에서 직접 주소를 입력한다. 시스템 이미지 주소 규칙은 IMAGE_RULES에서 편집한다.",
-    "propagation": "상품 화면은 직접 지정 주소를 우선하고, 값이 없으면 시스템 키의 품번 기반 주소 규칙을 사용한다. 이미지 업로드의 GLB 열기와 URL 복사는 Atelier의 공개 뷰어에 원본 CDN 주소를 전달한다. 태그 복사는 기존 원본 CDN 주소로 태그를 만든다. 뷰어는 허용된 CDN의 GLB를 읽어 회전 표시한다.",
+    "propagation": "상품 화면은 직접 지정 주소를 우선하고, 값이 없으면 시스템 키의 품번 기반 주소 규칙을 사용한다. 이미지 업로드의 URL 복사와 태그 복사는 같은 원본 CDN 주소를 사용한다. GLB 열기는 Atelier의 공개 뷰어에 주소를 전달해 모델을 회전 표시한다.",
     "copies": "이미지 주소만 SKU에 남길 수 있다. 규칙으로 계산하는 주소는 매 SKU에 다시 쓰지 않는다.",
     "reason": "기존 CDN 파일 경로를 공유하고, 품번과 파일명이 다른 이미지는 직접 지정할 수 있게 한다.",
     "resources": [
@@ -53,6 +94,27 @@
       "src/features/design/file-manager/file-manager-utils.ts",
       "src/features/design/file-manager/useDesignFileManager.ts",
       "src/features/spin360/model-viewer-page.tsx"
+    ]
+  },
+  {
+    "id": "spin360-html-download",
+    "label": "로컬 360 제작 결과와 HTML 다운로드",
+    "origin": "제품 3D 원본은 로컬 제작 서버의 작업 ID별 model.glb 파일이다.",
+    "write": "제작 완료 건의 360 HTML 다운로드는 기존 로컬 모델 읽기 경로를 사용해 모델과 뷰어를 한 HTML 파일로 내려보낸다.",
+    "propagation": "브라우저에서 HTML을 열면 파일에 포함된 모델을 렌더링한다. 상품 상세에 삽입할 때 업로드한 HTML의 공개 주소를 iframe에 사용한다.",
+    "copies": "HTML 안에 GLB 바이트의 Base64 사본과 뷰어 코드를 함께 넣는다.",
+    "reason": "제작 서버나 다른 뷰어 파일 연결 없이 상품별 다운로드 파일 하나로 표시한다.",
+    "resources": [
+      "external:127.0.0.1",
+      "external:dynamic"
+    ],
+    "evidence": [
+      "src/features/spin360/Spin360Page.tsx",
+      "src/features/spin360/model-viewer-engine.ts",
+      "scripts/tripo360/library.mjs",
+      "scripts/tripo360/html-download-plugin.ts",
+      "scripts/tripo360/download-viewer.ts",
+      "vite.config.ts"
     ]
   },
   {
@@ -139,19 +201,24 @@
   {
     "id": "permissions",
     "label": "회사, 브랜드, 권한 지정과 부서",
-    "origin": "회사는 companies, 브랜드는 brands, 배정된 접근 권한은 permission_grants 및 기존 브랜드 멤버십/업무 권한에서 확인한다.",
-    "write": "권한·담당자 설정과 브랜드 관리에서 기존 권한 검사를 거쳐 저장한다.",
-    "propagation": "메뉴 접근과 DB 조회·쓰기 검사는 각 회사·브랜드·대상 범위를 적용한다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
-    "copies": "현재 권한 배정과 권한 변경·인계 이력이 별도 역할을 가진다.",
-    "reason": "현재 권한을 철회해도 과거 처리자와 업무 기록을 보존하기 위해서다.",
+    "origin": "회사는 companies, 브랜드는 brands, 부서 이름·순서·사용 상태는 회사와 부서 ID로 연결된 departments가 기준이다. 배정된 접근 권한은 permission_grants 및 기존 브랜드 멤버십/업무 권한에서 확인한다.",
+    "write": "권한·담당자 설정과 브랜드 관리에서 기존 권한 검사를 거쳐 저장한다. 기존 독립 멤버 화면의 부서 저장 경로는 유지한다. 운영지원 → 조직·멤버 → 회사 부서 탭은 org.manage 권한으로 여는 UI 미리보기이며 부서 추가·업무 파트 추가·이름 변경·중지는 컴포넌트 메모리에서만 처리하고 DB에 저장하지 않는다.",
+    "propagation": "메뉴 접근과 DB 조회·쓰기 검사는 각 회사·브랜드·대상 범위를 적용한다. 기존 부서 실저장 후에는 부서 목록과 관리 가능한 직원 목록의 캐시를 갱신한다. 회사 부서 UI 미리보기의 편집값은 다른 화면·직원 소속·권한에 전파하지 않고 새로고침 또는 컴포넌트 해제 시 초기화한다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
+    "copies": "현재 권한 배정과 권한 변경·인계 이력이 별도 역할을 가진다. 회사 부서 탭은 기존 departments 목록을 읽은 뒤 기획팀과 BAG·APPAREL 부서를 표시상 기획팀 하나로 묶고 백팩·어패럴 예시 파트를 둔다. MD팀에는 MD·AMD 예시 파트를 둔다. 부서와 파트의 미리보기 사본은 React 상태에만 두고 DB·localStorage·IndexedDB에는 저장하지 않는다.",
+    "reason": "현재 권한을 철회해도 과거 처리자와 업무 기록을 보존하기 위해서다. 부서 내부 업무 파트는 사용자 요청에 따라 UI를 먼저 검수하며 실제 부서 통합·직원 소속 변경·파트 저장 연결은 이후 별도 작업으로 남긴다.",
     "resources": [
       "table:public.companies",
       "table:public.brands",
+      "table:public.departments",
       "table:public.permission_grants",
       "service:supabase-auth"
     ],
     "evidence": [
       "docs/architecture/SUPABASE.md",
+      "src/features/operations-support/OperationsPeoplePanel.tsx",
+      "src/features/settings/MembersPage.tsx",
+      "src/features/settings/CompanyDepartmentWorkspace.tsx",
+      "src/lib/supabase/profiles.ts",
       "supabase/migrations/20261021055942_permission_assignment_storage.sql"
     ]
   },
@@ -246,7 +313,7 @@
     "id": "unrequested-overtime",
     "label": "운영지원 근태, 미신청 연장근무, 예정 퇴근 초과",
     "origin": "집계 대상 본사 직원의 직접 퇴근과 승인 정정을 유효 출퇴근 조회에서 가져온다. 개인 우선 월별 출근 기준, 회사 점심시간, 승인 휴가를 사용해 예정 퇴근을 계산한다.",
-    "write": "기존 출퇴근, 정정, 신청·승인, 출근 기준의 저장 화면을 사용한다. 목록은 읽기만 한다.",
+    "write": "기존 출퇴근, 정정, 신청·승인, 출근 기준의 저장 화면을 사용한다. 목록은 읽기만 한다. 회사 운영시간 화면은 공통 점심시간과 출근 옵션을 각 기존 API에 저장하고 실패 후 기록을 다시 확인할 수 있게 한다.",
     "propagation": "운영지원 야근 표에서 평일 예정 퇴근을 넘긴 시간을 월별로 표시한다. 야근 신청 이력 및 승인 외근 날짜, 주말·공휴일, 자동 종료, 기준 미설정, 관리 시작 전 기록을 제외한다. 직원별 내역은 예정 퇴근과 실제 퇴근을 함께 표시한다.",
     "copies": "선택한 월의 조회 결과와 화면 계산만 사용한다. 새 저장 행은 만들지 않는다.",
     "reason": "이미 기록된 늦은 퇴근을 별도로 확인할 수 있게 하고 승인 야근, 약정 초과 및 휴일 보상에 중복 산입되는 것을 막는다.",
@@ -259,6 +326,7 @@
     ],
     "evidence": [
       "src/features/operations-support/AttendanceOvertimePanel.tsx",
+      "src/features/operations-support/CompanyHoursPanel.tsx",
       "src/features/operations-support/unrequested-overtime.ts",
       "src/lib/supabase/attendance-clocks.ts"
     ]
@@ -267,19 +335,30 @@
     "id": "work-requests",
     "label": "부서 업무 요청, 자체 업무, 배정, 댓글, 처리 시간",
     "origin": "work_requests가 요청/자체 업무와 진행 상태의 기준이다. 댓글·첨부·타이머는 같은 업무 ID에 연결된다.",
-    "write": "부서/내 업무의 저장·배정·확인·취소 RPC를 사용한다. 자체 업무는 초기 배정 흐름이 다르다.",
-    "propagation": "부서 목록, 담당자 내 업무와 상세는 공동 상태를 조회한다. Visual 분류 담당과 해당 분류의 내역은 기존 업무에 연결된다.",
+    "write": "부서/내 업무의 저장·배정·확인·취소 RPC를 사용한다. 자체 업무는 초기 배정 흐름이 다르다. 내 업무 저장, 분류 담당자 배정, 업무 취소 결과가 불확실하면 기존 목록을 다시 조회해 상태를 확인하도록 안내한다.",
+    "propagation": "부서 목록, 담당자 내 업무와 상세는 공동 상태를 조회한다. Visual 분류 담당과 해당 분류의 내역은 기존 업무에 연결된다. My home 내 업무 하단은 list_my_home_related_work로 개인 카드와 4개 부서의 현재 검토·결과 확인 대기 및 본인이 요청·배정한 업무를 업무 ID별로 모은다. 지시한 업무는 완료·취소·반려도 포함하며 본인만 수행하는 개인 할 일과 초안·삭제는 제외한다. 활성 화면의 30초 조회와 기존 업무·알림 캐시 변경으로 갱신하고, 최근 활동 시각과 출처별 ID 커서로 20건씩 조회한다. 2026-11-30 공유 DB 적용과 기존 권한 범위 검증을 완료했다(20261130040428).",
     "copies": "댓글·첨부·작업 시간과 상태/분류 진행 이력을 업무와 연결해 저장한다.",
     "reason": "한 요청에 여러 사람과 분류가 참여하며 진행과 과거 처리 내용의 조회 권한을 유지하기 위해서다.",
     "resources": [
       "table:public.work_requests",
       "table:public.work_request_messages",
       "table:public.work_request_files",
-      "table:public.work_request_time_entries"
+      "table:public.work_request_time_entries",
+      "table:app.personal_work_cards",
+      "table:app.visual_workflow_entries",
+      "rpc:app.visual_workflow_targets",
+      "rpc:public.list_my_home_related_work"
     ],
     "evidence": [
       "docs/architecture/DEPARTMENT_WORK.md",
-      "docs/architecture/VISUAL_WORK_DETAIL.md"
+      "docs/architecture/VISUAL_WORK_DETAIL.md",
+      "docs/architecture/MY_HOME_RELATED_WORK.md",
+      "src/lib/supabase/my-home-related-work.ts",
+      "src/features/settings/MyHomeRelatedWork.tsx",
+      "src/features/settings/MyWorkBoard.tsx",
+      "src/features/work-requests/WorkRequestCancellation.tsx",
+      "src/features/work-requests/WorkRequestCategoryAssignments.tsx",
+      "supabase/migrations/20261126115127_my_home_related_work.sql"
     ]
   },
   {
@@ -287,7 +366,7 @@
     "label": "종합 알림, 읽음, 처리 대기, PC 알림",
     "origin": "서버 업무 이벤트와 본인 읽음 기록이 기준이다. 내 업무 피드백은 수신자별 최근 목록에서 표시할 값만 읽고, 본문과 회차 확인에 쓸 버전은 상세에서 조회한다. 읽음과 실제 승인·참석 응답·확인 처리는 독립 상태다.",
     "write": "권한 확인 후 상세 표시가 끝나면 정확한 이벤트 버전을 읽음 저장한다. 실제 처리는 각 업무 API를 사용한다.",
-    "propagation": "종합 알림과 각 탭은 같은 이벤트·읽음 상태를 공유한다. 주말근무 알림은 한 번의 조회 안에서 같은 직원·수신 역할의 권한 판정을 재사용하며 다음 조회 때 다시 확인한다. 회의 초대와 시작 안내는 본인 계정의 공통 조회 결과를 사용한다. 브라우저 PC 알림은 같은 조회의 현재 미확인 이벤트를 사용한다.",
+    "propagation": "종합 알림과 각 탭은 같은 이벤트·읽음 상태를 공유한다. 주말근무 알림은 한 번의 조회 안에서 같은 직원·수신 역할의 권한 판정을 재사용하며 다음 조회 때 다시 확인한다. 회의 초대와 시작 안내는 본인 계정의 공통 조회 결과를 사용한다. 브라우저 PC 알림은 같은 조회의 현재 미확인 이벤트를 사용한다. 내 업무 하단의 피드백 목록은 현재 카드·검토 단계에서 처리 대기를 판정하며 읽음으로 제거하지 않는다. 개인 카드 상세는 현재 revision에 대응하는 기존 피드백 알림 ID를 열고, Visual 분류는 기존 상세와 읽음 API를 사용한다. 요약 조회로 읽음·업무 상태를 수정하지 않는다.",
     "copies": "서버에는 결과 이벤트의 당시 내용과 읽음을 남긴다. 브라우저는 전달 중복을 막는 식별자와 시각을 IndexedDB에 보관한다.",
     "reason": "업무 진행과 열람을 구분하고 여러 탭의 동일 시스템 알림을 한 번만 표시한다.",
     "resources": [
@@ -309,11 +388,29 @@
     ]
   },
   {
+    "id": "company-notices",
+    "label": "회사·부서 공지",
+    "origin": "company_notices의 공지 ID와 적용 범위가 게시 내용의 기준이다.",
+    "write": "기존 회사 공지 저장·삭제 API가 권한을 검증해 기록을 반영한다.",
+    "propagation": "공지 관리와 사용자 화면은 기존 권한 범위의 공지를 읽는다. 관리 화면에서 첫 조회에 실패하면 사용자가 해당 목록을 다시 조회할 수 있다.",
+    "copies": "편집 중인 입력값은 화면 상태에 있고 게시된 공지는 서버 기록을 읽는다.",
+    "reason": "회사·부서 범위의 게시 내용을 한 곳에서 관리하고 실패한 저장을 자동으로 재전송하지 않는다.",
+    "resources": [
+      "table:public.company_notices",
+      "rpc:public.save_company_notice",
+      "rpc:public.delete_company_notice"
+    ],
+    "evidence": [
+      "src/features/operations-support/CompanyNoticesPanel.tsx",
+      "src/lib/supabase/company-notices.ts"
+    ]
+  },
+  {
     "id": "meetings",
     "label": "회의 회차, 참석자, 공유 결과, 회의 채팅",
-    "origin": "회의의 유효 회차와 역할·초대·일정 버전이 참석·응답 조회의 기준이다. 결과 초안과 공개 결과의 수신 범위가 구분된다.",
-    "write": "호스트가 회차 명단·일정을 변경하고 결과 초안을 저장하거나 공개한다. 참석자의 응답은 해당 회차·버전에 연결된다.",
-    "propagation": "회의 상세와 캘린더는 회의 목록을 사용한다. 종합 알림과 회의 시작 안내는 같은 회차에서 알림에 필요한 항목을 30초 주기로 조회하고, 실시간 변경도 반영한다. 단체채팅은 가장 최근 공개한 회차의 참석자로 맞춘다.",
+    "origin": "회의의 유효 회차와 역할·초대·일정 버전이 참석·응답 조회의 기준이다. 결과 초안과 공개 결과의 수신 범위가 구분된다. 1회성 회의 자동 완료는 미삭제·공개·진행 중인 one_off의 확정 회차 starts_at과 해당 회차 duration_minutes를 합한 종료 시각에서 24시간 경과를 기준으로 한다.",
+    "write": "호스트가 회차 명단·일정을 변경하고 결과 초안을 저장하거나 공개한다. 참석자의 응답은 해당 회차·버전에 연결된다. 자동 완료 마이그레이션 적용 후 DB 전용 app.complete_expired_one_off_meetings가 매분 회사별 일정 잠금 안에서 대상의 status=done, revision+1, updated_at만 갱신한다. 일정 미정·미확정·24시간 미경과 유효 회차가 있으면 보류한다.",
+    "propagation": "회의 상세와 캘린더는 회의 목록을 사용한다. 자동 완료는 기존 누적 대상도 포함하며 My home 회의의 진행중/완료 분류에 기존 활성 목록 재조회(15초)로 반영된다. 종합 알림과 회의 시작 안내는 같은 회차에서 알림에 필요한 항목을 30초 주기로 조회하고, 실시간 변경도 반영한다. 단체채팅은 가장 최근 공개한 회차의 참석자로 맞춘다. 2026-11-26 승인 후 공유 DB 적용(서버 이력 20261126115231)과 첫 예약 실행 성공, 기존 대상 16건 완료를 확인했다.",
     "copies": "후속 회차에 명단을 승계하고, 공개 결과는 버전·수신자와 함께 보관한다.",
     "reason": "과거 회차와 이미 공유받은 내용에 이후 명단·초안 변경이 소급되지 않게 한다.",
     "resources": [
@@ -323,7 +420,8 @@
       "table:app.meeting_result_versions",
       "rpc:public.list_company_meetings",
       "rpc:public.list_my_meeting_notice_context",
-      "rpc:app.meeting_notice_context"
+      "rpc:app.meeting_notice_context",
+      "rpc:app.complete_expired_one_off_meetings"
     ],
     "evidence": [
       "docs/architecture/MEETING_ROUND_PEOPLE.md",
@@ -334,14 +432,16 @@
       "src/features/meetings/use-meeting-notices.ts",
       "src/features/meetings/use-meeting-realtime.ts",
       "src/features/meetings/use-read-meeting-round-notices.ts",
-      "supabase/migrations/20261126062000_meeting_notice_context.sql"
+      "supabase/migrations/20261126062000_meeting_notice_context.sql",
+      "supabase/migrations/20261126113556_auto_complete_one_off_meetings.sql",
+      "scripts/meeting-auto-completion-db.mjs"
     ]
   },
   {
     "id": "chat",
     "label": "사내 채팅, 메시지, 첨부, 반응",
     "origin": "같은 회사 채팅방의 서버 메시지와 사용자·방 접근 기준을 사용한다.",
-    "write": "채팅 전송·수정, 반응 저장과 파일 등록은 채팅 전용 경로를 사용한다.",
+    "write": "채팅 전송·수정, 반응 저장과 파일 등록은 채팅 전용 경로를 사용한다. 전송·삭제 결과를 확인할 수 없으면 해당 대화를 다시 조회하도록 안내한다.",
     "propagation": "방·읽지 않은 메시지·관련 업무 화면은 해당 방 또는 업무 대화의 원본을 불러온다.",
     "copies": "메시지/첨부의 서버 행과 실제 Storage 객체를 참조로 연결한다.",
     "reason": "메시지와 대용량 파일의 수명·업로드 처리 및 접근을 관리한다.",
@@ -351,6 +451,7 @@
     ],
     "evidence": [
       "docs/architecture/SUPABASE.md",
+      "src/features/chat/use-chat-sending.ts",
       "src/lib/supabase/chat.ts"
     ]
   },

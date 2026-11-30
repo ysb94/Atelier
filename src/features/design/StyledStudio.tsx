@@ -15,6 +15,7 @@ import { buildStudioGenerationRequest, generationAssetIds } from '../../lib/desi
 import { timeStudioWork } from '../../lib/design/studio-timing'
 import { applyDirectorPlan } from '../../../supabase/functions/_shared/styled-director'
 import { StudioGenerationProgress } from './StudioGenerationProgress'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 
 const ACTIONS = {
   create: { title: '새로운 연출 만들기', tool: 'Nano Banana Pro', description: '제품 사진과 레퍼런스로 새로운 장면을 구성하는 작업', keep: '체크한 사진과 이번 요청을 기준으로 작업' },
@@ -45,6 +46,9 @@ export function StyledStudio({ api }: { api?: StudioImageApi }) {
   const [saveStatus, setSaveStatus] = useState('불러오는 중')
   const [request, setRequest] = useState('')
   const [notice, setNotice] = useState('')
+  const [restoreError, setRestoreError] = useState('')
+  const [catalogError, setCatalogError] = useState('')
+  const [generationError, setGenerationError] = useState('')
   const [busy, setBusy] = useState(false)
   const [continueSelected, setContinueSelected] = useState(false)
   const [count, setCount] = useState(api ? '1' : '2')
@@ -89,7 +93,10 @@ export function StyledStudio({ api }: { api?: StudioImageApi }) {
     }
     loadStudio().then((saved) => { if (!cancelled && saved) setState(normalizeLibrary(saved)) }).catch((error) => {
       console.warn('[styled-studio] 작업 복원 실패', { path: location.pathname, error })
-      if (!cancelled) { setStorageEnabled(false); setNotice('저장된 작업을 불러오지 못했습니다. 기존 저장 내용은 덮어쓰지 않습니다.'); setSaveStatus('자동 저장 중지') }
+      if (!cancelled) {
+        const message = '저장된 작업을 불러오지 못했습니다. 기존 저장 내용은 덮어쓰지 않습니다.'
+        setStorageEnabled(false); setNotice(message); setRestoreError(message); setSaveStatus('자동 저장 중지')
+      }
     }).finally(() => { if (!cancelled) setReady(true) })
     return () => { cancelled = true; alive.current = false }
   }, [api])
@@ -120,7 +127,10 @@ export function StyledStudio({ api }: { api?: StudioImageApi }) {
       if (!cancelled) applyCatalog(catalog)
     }).catch((error) => {
       console.warn('[styled-image] 모델 조회 실패', { path: location.pathname, error })
-      if (!cancelled) { setAvailability([]); setDirectors([]); setModelStatus(error instanceof Error ? error.message : '모델 조회 실패') }
+      if (!cancelled) {
+        setAvailability([]); setDirectors([]); setModelStatus(error instanceof Error ? error.message : '모델 조회 실패')
+        setCatalogError('사용할 이미지 모델을 불러오지 못했습니다. 연결을 다시 확인해 주세요.')
+      }
     }).finally(() => { if (!cancelled) setCheckingModels(false) })
     return () => { cancelled = true }
   }, [api, applyCatalog])
@@ -336,11 +346,13 @@ export function StyledStudio({ api }: { api?: StudioImageApi }) {
   }
   async function refreshModels() {
     if (!api || checkingModels) return
+    setCatalogError('')
     setCheckingModels(true)
     try { applyCatalog(await api.models()) }
     catch (error) {
       console.warn('[styled-image] 모델 다시 확인 실패', { path: location.pathname, error })
       setAvailability([]); setDirectors([]); setModelStatus(error instanceof Error ? error.message : '모델 조회 실패')
+      setCatalogError('사용할 이미지 모델을 불러오지 못했습니다. 연결을 다시 확인해 주세요.')
     } finally { setCheckingModels(false) }
   }
   async function executeBatch(batch: StudioBatch, mode: 'generate' | 'resume', selectResults = false) {
@@ -374,18 +386,24 @@ export function StyledStudio({ api }: { api?: StudioImageApi }) {
     })
     setState(prev => ({ ...prev, conversationUi: { ...conversation(prev), turns: conversation(prev).turns.map(turn => turn.id === turnId ? { ...turn, status: complete ? 'complete' : next.error ? 'failed' : 'paused', error: complete ? undefined : message } : turn) } }))
     setNotice(message)
+    if (!complete && next.error) setGenerationError(next.pendingJob
+      ? '접수된 이미지의 결과를 확인하지 못했습니다. 진행 중인 이미지 결과 확인으로 기존 작업을 조회해 주세요.'
+      : '이미지 작업이 중단됐습니다. 기존 결과와 제공자 처리 상태를 확인한 뒤 남은 이미지 작업을 진행해 주세요.')
     return complete
   }
   async function continueBatch(turnId: string, mode: 'generate' | 'resume') {
     const batch = batches[turnId]
     if (!api || !batch || busy || generationLock.current) return
     generationLock.current = true
-    setBusy(true); setNotice(''); setProgress(mode === 'resume' ? '접수된 이미지 결과 확인 중…' : '남은 이미지 생성 중…')
+    setBusy(true); setNotice(''); setGenerationError(''); setProgress(mode === 'resume' ? '접수된 이미지 결과 확인 중…' : '남은 이미지 생성 중…')
     const started = performance.now()
     try { await executeBatch(batch, mode) }
     catch (error) {
       console.warn('[styled-image] 작업 이어가기 실패', { path: location.pathname, lastInput: '이미지 작업 이어가기', turnId, error })
-      if (alive.current) setNotice(error instanceof Error ? error.message : '작업을 이어가지 못했습니다.')
+      if (alive.current) {
+        setNotice(error instanceof Error ? error.message : '작업을 이어가지 못했습니다.')
+        setGenerationError('작업 결과를 확인하지 못했습니다. 기존 결과와 제공자 처리 상태를 확인해 주세요.')
+      }
     } finally {
       console.info('[styled-image] 작업 이어가기 종료', { path: location.pathname, lastInput: '이미지 작업 이어가기', turnId, elapsedMs: Math.round(performance.now() - started) })
       generationLock.current = false
@@ -410,7 +428,7 @@ export function StyledStudio({ api }: { api?: StudioImageApi }) {
     }
     collapseComposer()
     generationLock.current = true
-    setBusy(true); setProgress('참고자료 준비 중…'); setNotice('')
+    setBusy(true); setProgress('참고자료 준비 중…'); setNotice(''); setGenerationError('')
     const started = performance.now()
     const turnId = crypto.randomUUID()
     let stage: 'prepare' | 'direct' | 'generate' = 'prepare'
@@ -452,6 +470,9 @@ export function StyledStudio({ api }: { api?: StudioImageApi }) {
       if (alive.current) {
         setDirector(prev => prev?.key === directorKey ? { ...prev, failure: message } : prev)
         setNotice(message)
+        if (stage !== 'prepare') setGenerationError(stage === 'direct'
+          ? '디렉터의 연출 지시문을 받지 못했습니다. 연결 상태를 확인해 주세요.'
+          : '이미지 생성 결과를 확인하지 못했습니다. 기존 결과와 제공자 처리 상태를 확인해 주세요.')
       }
     } finally {
       console.info('[styled-image] 생성 작업 종료', { path: location.pathname, input: '이미지 생성', modelId, elapsedMs: Math.round(performance.now() - started) })
@@ -498,8 +519,13 @@ export function StyledStudio({ api }: { api?: StudioImageApi }) {
       <p className="cs-composer-note">{invalidNumbers ? '연결된 제품의 크기를 양수로 입력하거나 비워 주세요.' : editSelectionEmpty ? '사진을 끌어다 놓거나 사진 추가로 첨부해 주세요. 큰 이미지는 고화질로 자동 최적화합니다. 보관함에서 고른 사진은 체크해야 합니다.' : api ? '사진과 요청을 OpenAI 디렉터와 선택한 이미지 제공자에 전송합니다. 여러 장은 한 장씩 생성하며 실패 시 자동 재시도하지 않습니다.' : '화면 체험용입니다. AI 호출·이미지 생성·요금 발생이 없습니다.'}</p>
     </fieldset>
   )
-  if (!ready) return <div className="conversation-studio cs-docked"><p role="status">저장된 작업을 불러오고 있습니다…</p></div>
+  if (!ready) return <div className="conversation-studio cs-docked"><WorkspaceFeedback loading="저장된 작업을 불러오는 중입니다." /><p role="status">저장된 작업을 불러오고 있습니다…</p></div>
   return <div className={'conversation-studio cs-docked' + (showWorkspace ? ' is-threaded' : ' is-empty') + (composerExpanded ? ' is-composer-open' : '') + (dropping ? ' is-dropping' : '')} style={{ ['--cs-composer-max' as string]: `${composerMaxPx}px` }} onPointerDown={(event) => { if (!composerExpanded) return; if ((event.target as HTMLElement | null)?.closest('.cs-composer')) return; collapseComposer() }} onDragEnter={onStudioDragEnter} onDragOver={onStudioDragOver} onDragLeave={onStudioDragLeave} onDrop={onStudioDrop}>
+    <WorkspaceFeedback
+      loading={checkingModels && '이미지 모델 연결을 확인하는 중입니다.'}
+      error={generationError || restoreError || catalogError}
+      onRetry={!generationError && !restoreError && catalogError ? () => { void refreshModels() } : undefined}
+    />
     <header className="cs-header"><div className="cs-brand"><span className="cs-logo"><Layers3 size={23} /></span><div><span className="cs-eyebrow">ATELIER CREATIVE</span><h1>연출컷 스튜디오</h1></div></div><div className="cs-header-right"><span className="cs-save" role="status">{saveStatus}</span>{api ? <div className={"cs-model-picker" + (pickerOpen ? " is-open" : "")}>
         <button type="button" className="cs-model-picker-toggle" aria-expanded={pickerOpen} onClick={() => setPickerOpen((value) => !value)}>
           <span>모델 · 출력 설정</span>

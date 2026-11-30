@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { useQuietReadFailure, workspaceWriteError } from '@/features/home/workspace-request-feedback'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { useAuth } from '@/lib/supabase/auth'
@@ -35,7 +37,22 @@ function PermissionSettingsContent({ manage, fullAccess, approvers }: { manage: 
   const [search, setSearch] = useState('')
   const [pending, setPending] = useState<PendingGrant | null>(null)
   const [message, setMessage] = useState('')
+  const [reading, setReading] = useState(false)
+  const [readAttempt, setReadAttempt] = useState(0)
+  const [manualFailureAt, setManualFailureAt] = useState(0)
   const directory = useQuery({ queryKey: ['permission-directory', profile?.id, profile?.companyId], queryFn: getPermissionDirectory, enabled: manage, retry: false })
+  const readKey = `permission-directory:${readAttempt}`
+  const readError = useQuietReadFailure(readKey,
+    !reading && directory.isError && (directory.isLoadingError || directory.errorUpdatedAt === manualFailureAt) && directory.error,
+    directory.isSuccess)
+  async function reloadDirectory() {
+    setReading(true)
+    setReadAttempt(attempt => attempt + 1)
+    try {
+      const result = await directory.refetch()
+      setManualFailureAt(result.isError ? result.errorUpdatedAt : 0)
+    } finally { setReading(false) }
+  }
   const grants = directory.data?.grants ?? emptyList<PermissionGrant>()
   const members = directory.data?.profiles ?? []
   const scopes = directory.data?.scopes ?? []
@@ -56,20 +73,26 @@ function PermissionSettingsContent({ manage, fullAccess, approvers }: { manage: 
     setPermission(next); setScopeKind(kinds.includes('department') ? 'department' : kinds[0]); setScopeId(''); setPending(null)
   }
   const disabled = mutation.isPending || directory.isFetching || Boolean(directory.error)
+  const saveError = mutation.error && workspaceWriteError(mutation.error, '권한 변경 내용을 저장하지 못했습니다.', '지정 내역을 새로 불러와 확인해 주세요.')
   return <div className="space-y-5">
+    {manage && view !== 'approvers' && <WorkspaceFeedback
+      loading={mutation.isPending ? '권한 변경 내용을 저장하는 중입니다.' : (reading || (directory.isLoading && !readError)) && '지정 내역을 불러오는 중입니다.'}
+      error={saveError || (Boolean(readError) && !reading && workspaceReadError(readError, '지정 내역을 불러오지 못했습니다.'))}
+      errorKey={saveError ? mutation.submittedAt : readKey}
+      onRetry={saveError ? undefined : reloadDirectory} />}
     <PageHeader title="권한·담당자 설정" description="직책·직급과 관계없이 사람과 대상 범위를 지정합니다."/>
     {view !== 'matrix' && directory.data?.activation==='pending' && <p role="status" className="rounded-lg border border-border bg-muted/40 p-3 text-sm">담당자 지정·저장·해제가 연결되었습니다. 저장한 새 지정은 실제 기능별 권한 전환 전까지 적용 대기 상태이며, 현재 이용 권한과 로그인·가입 승인·근태 승인자 내역은 유지됩니다.</p>}
     <div role="tablist" aria-label="권한 설정 보기" className="flex flex-wrap gap-2 border-b border-border pb-3">
       {fullAccess && <Button role="tab" aria-selected={view === 'matrix'} variant={view === 'matrix' ? 'default' : 'outline'} onClick={() => { setView('matrix'); setPending(null) }}>한눈에 보기</Button>}
       {manage && <><Button role="tab" aria-selected={view === 'features'} variant={view === 'features' ? 'default' : 'outline'} onClick={() => { setView('features'); setPending(null) }}>기능별 담당자</Button><Button role="tab" aria-selected={view === 'people'} variant={view === 'people' ? 'default' : 'outline'} onClick={() => { setView('people'); setPending(null) }}>직원별 권한</Button></>}
       {approvers && <Button role="tab" aria-selected={view === 'approvers'} variant={view === 'approvers' ? 'default' : 'outline'} onClick={() => { setView('approvers'); setPending(null) }}>야근·출퇴근 정정 승인자</Button>}
-      {manage && view !== 'matrix' && <Button variant="outline" disabled={directory.isFetching || mutation.isPending} onClick={() => { setPending(null); void directory.refetch() }}>지정 내역 새로 불러오기</Button>}
+      {manage && view !== 'matrix' && <Button variant="outline" disabled={directory.isFetching || mutation.isPending} onClick={() => { setPending(null); void reloadDirectory() }}>지정 내역 새로 불러오기</Button>}
     </div>
     {manage && view !== 'matrix' && <details ref={catalogRef} className="rounded-xl border border-border p-4"><summary className="cursor-pointer text-sm font-semibold">전체 승인·담당 업무 목록</summary><div className="mt-4"><PermissionAssignmentCatalog pendingActivation={directory.data?.activation==='pending'} delegated={!fullAccess} canEditApprovers={approvers} grants={grants} loading={directory.isPending} error={Boolean(directory.error)} onApprovers={()=>{setView('approvers');setPending(null);if(catalogRef.current)catalogRef.current.open=false}} onPermission={code=>{choosePermission(code);setView('features');if(catalogRef.current)catalogRef.current.open=false}}/></div></details>}
-    {view === 'matrix' && fullAccess ? <PermissionMatrix directory={directory.data} loading={directory.isPending} failed={Boolean(directory.error)} refreshing={directory.isFetching} onRefresh={() => { void directory.refetch() }}/>
+    {view === 'matrix' && fullAccess ? <PermissionMatrix directory={directory.data} loading={directory.isPending} failed={Boolean(directory.error)} refreshing={directory.isFetching} onRefresh={() => { void reloadDirectory() }}/>
     : view === 'approvers' ? <DepartmentApproversPanel/> : <>
       <p className="text-sm text-muted-foreground">권한이 있는 행동만 허용됩니다. 지정 승인자·대체 승인자는 담당 부서의 본인 야근·출퇴근 정정을 승인할 수 있습니다. 기존 검수·업무 단계는 유지됩니다.</p>
-      {directory.error && <div role="alert" className="rounded-xl border border-danger p-4">{directory.error.message}<Button className="ml-3" variant="outline" onClick={() => void directory.refetch()}>다시 불러오기</Button></div>}
+      {directory.error && <div role="alert" className="rounded-xl border border-danger p-4">{directory.error.message}<Button className="ml-3" variant="outline" onClick={() => void reloadDirectory()}>다시 불러오기</Button></div>}
       <section aria-label="담당 권한 지정" className="grid gap-4 rounded-xl border border-border bg-card p-5 sm:grid-cols-2 xl:grid-cols-4 shadow-sm">
         <label className="space-y-2 text-sm">기능·행동<Select aria-label="지정할 권한" value={permission} onChange={event => choosePermission(event.target.value as PermissionCode)}>{PERMISSION_CATALOG.filter(item => fullAccess || item[0] === 'partner.edit').map(([id,label,group]) => <option key={id} value={id}>{group} · {label}</option>)}</Select></label>
         <label className="space-y-2 text-sm">직원 검색<Input value={search} onChange={event => setSearch(event.target.value)} placeholder="이름·부서 검색" aria-label="권한 지정 직원 검색"/><Select aria-label="지정할 직원" value={person} onChange={event => { setPerson(event.target.value); setPending(null) }}><option value="">직원을 선택하세요</option>{members.filter(member => member.status === 'active' && `${member.name} ${member.department}`.includes(search)).map(member => <option key={member.id} value={member.id}>{member.name} · {member.department || '소속 없음'}{member.id === profile?.id ? ' · 본인(변경 불가)' : ''}</option>)}</Select></label>

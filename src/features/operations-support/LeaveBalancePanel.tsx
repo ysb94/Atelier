@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback, useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { Card } from '@/components/ui/card'
 import { FilterBar } from '@/components/ui/filter-bar'
 import { InfoNote } from '@/components/ui/info-note'
@@ -36,6 +38,10 @@ export function LeaveBalancePanel({ reviewOpen = false }: { reviewOpen?: boolean
     ? directory.members.find(member => member.id === advanceSelection.employeeId)
     : undefined
   const snapshot = useEmployeeRoster(canManage)
+  const { refresh, refreshing, refreshError } = useOperationRefresh('연차 현황을 다시 불러오지 못했습니다.')
+  const initialError = useInitialReadFailure(directory.initialError || (snapshot.isLoadingError && snapshot.error),
+    !directory.loading && !directory.error && snapshot.isSuccess)
+  function refreshBalance() { return refresh(() => Promise.all([directory.refetch(), snapshot.refetch(), advances.refetch()])) }
   const roster = { ...snapshot, data: snapshot.data?.rosters }
   const extras = { ...snapshot, data: snapshot.data?.extraLeave }
   // 부서 카드 건수를 위해 부서 조건 없이 먼저 모으고, 아래에서 부서 범위로 거른다.
@@ -62,6 +68,11 @@ export function LeaveBalancePanel({ reviewOpen = false }: { reviewOpen?: boolean
   const loading = directory.loading || roster.isPending
   const ready = !failed && !loading
   return <OpsPanelFrame>
+    {!reviewOpen && !advanceMember && <WorkspaceFeedback
+      loading={refreshing ? '연차 현황을 다시 불러오는 중…' : !initialError && !failed && loading && '연차 현황을 불러오는 중…'}
+      error={!refreshing && (refreshError || (Boolean(initialError) && workspaceReadError(initialError, '연차 현황을 불러오지 못했습니다.')))}
+      onRetry={refreshError || initialError ? () => void refreshBalance() : undefined}
+    />}
     <InfoNote label="연차 계산 기준">
     <p>조직도 직원 배치와 같은 현재 연차 값입니다. 입사일 기준 연차 기간에 따라 발생일수가 자동 갱신됩니다. 남은 연차를 수정해 저장하면 조직도에도 반영됩니다.</p>
     <p>{extras.data?.fefoReady ? '기본·추가 연차 중 기한이 빠른 순서로 사용합니다. 부여 취소로 부족해진 일수도 총 잔여에 반영되며, 만료와 재계산 기록은 이력에 남습니다.' : '기본·추가 연차 통합 기한순 차감·만료 이력·부여 취소 재계산은 서버 적용 승인 대기 중입니다. 현재는 기존 추가 연차 우선 차감 방식이 유지됩니다.'}</p>
@@ -70,7 +81,7 @@ export function LeaveBalancePanel({ reviewOpen = false }: { reviewOpen?: boolean
     <ScopeCards ariaLabel="연차 부서" value={departmentId} onChange={setDepartmentId} cards={deptCards} />
     <FilterBar>
       <Input aria-label="연차 직원 검색" placeholder="직원 이름 검색" value={search} onChange={event => setSearch(event.target.value)} className="sm:w-52"/>
-      <Button variant="outline" disabled={roster.isFetching || advances.isFetching} onClick={() => { directory.refetch(); void snapshot.refetch(); void advances.refetch() }}>새로고침</Button>
+      <Button variant="outline" disabled={roster.isFetching || advances.isFetching} onClick={() => void refreshBalance()}>새로고침</Button>
     </FilterBar>
     <p role="status" className="text-sm text-muted-foreground">{ready ? <>대상 직원 <strong className="text-foreground">{rows.length}명</strong> · 잔여 등록 {totals.registered}명 · 발생일수 합계 {totals.missingGrant ? '—' : `${totals.granted}일`} · 남은 연차 합계 <strong className="text-foreground">{totals.remaining}일</strong> <span className="text-xs">(등록된 값만 합산)</span></> : '직원과 연차를 확인하고 있습니다.'}</p>
     <Card className="overflow-hidden"><div className="overflow-x-auto">
@@ -136,6 +147,9 @@ function AdditionalLeaveInputs({ name, employeeId, entries, events, available, r
       <Button type="button" variant="outline" size="sm" className="size-8 p-0" aria-label={`${name} 추가 연차 추가`} aria-haspopup="dialog" aria-expanded={open} onClick={() => { dialog.current?.showModal(); setOpen(true) }}>+</Button>
     </div>
     <dialog ref={dialog} onClose={() => setOpen(false)} aria-label={`${name} 추가 연차 입력`} className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-md space-y-4 overflow-auto rounded-xl border border-border bg-card p-5 text-card-foreground shadow-lg backdrop:bg-black/40">
+      {open && <WorkspaceFeedback loading={mutation.isPending && '추가 연차를 처리하는 중…'}
+        error={mutation.isError && operationWriteFeedback(mutation.error, '추가 연차를 처리하지 못했습니다. 입력창의 안내를 확인해 주세요.')}
+        errorKey={mutation.submittedAt}/>}
       <h3 className="font-semibold">{name} · 추가 연차</h3>
       <form className="space-y-3" onSubmit={event => {
         event.preventDefault()

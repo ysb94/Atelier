@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback, useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -14,7 +16,11 @@ import { useAttendanceStartOptions } from './use-attendance-start-options'
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 
-export function CompanyHoursPanel() {
+export function CompanyHoursPanel({ attendance }: { attendance?: {
+  loading: boolean
+  initialError: unknown
+  retry: () => Promise<readonly unknown[]>
+} } = {}) {
   useRenderWatch('CompanyHoursPanel')
   const { profile } = useAuth()
   const { access } = useBasicWorkAccess()
@@ -27,6 +33,7 @@ export function CompanyHoursPanel() {
   const [lunchEnd, setLunchEnd] = useState('13:00')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [writeError, setWriteError] = useState<string | false>(false)
   const lunch = useQuery({ queryKey: ['company-work-hours'], queryFn: loadCompanyLunch })
   useEffect(() => {
     if (lunch.error) console.warn('[company-hours] 점심시간 불러오기 실패', lunch.error)
@@ -44,7 +51,7 @@ export function CompanyHoursPanel() {
       setMessage('점심시간을 저장했습니다.')
       await client.invalidateQueries({ queryKey: ['company-work-hours'] })
     },
-    onError: (caught) => setError(caught instanceof Error ? caught.message : '점심시간을 저장하지 못했습니다.'),
+    onError: (caught) => reportWriteError(caught, '점심시간을 저장하지 못했습니다.'),
   })
   const addOption = useMutation({
     mutationFn: (start: string) => addAttendanceStartOption(start),
@@ -54,26 +61,37 @@ export function CompanyHoursPanel() {
       setMessage('출근시간 선택지를 추가했습니다.')
       await client.invalidateQueries({ queryKey: ['attendance-start-options'] })
     },
-    onError: (caught) => setError(caught instanceof Error ? caught.message : '출근시간을 추가하지 못했습니다.'),
+    onError: (caught) => reportWriteError(caught, '출근시간을 추가하지 못했습니다.'),
   })
   const removeOption = useMutation({
     mutationFn: (start: string) => removeAttendanceStartOption(start),
+    onMutate: () => { setWriteError(false) },
     onSuccess: async () => {
       setError('')
       setMessage('출근시간 선택지를 목록에서 뺐습니다. 이미 지정된 직원 시간은 그대로입니다.')
       await client.invalidateQueries({ queryKey: ['attendance-start-options'] })
     },
-    onError: (caught) => setError(caught instanceof Error ? caught.message : '출근시간을 빼지 못했습니다.'),
+    onError: (caught) => reportWriteError(caught, '출근시간을 빼지 못했습니다.'),
   })
   const busy = saveLunch.isPending || addOption.isPending || removeOption.isPending
+  const { refresh, refreshing, refreshError } = useOperationRefresh('회사 운영시간을 다시 불러오지 못했습니다.')
+  const initialError = useInitialReadFailure((lunch.isLoadingError && lunch.error) || options.initialError || attendance?.initialError,
+    lunch.isSuccess && !options.loading && !options.error && !attendance?.loading && !attendance?.initialError)
+  function refreshHours() { return refresh(() => Promise.all([lunch.refetch(), options.refresh(), attendance?.retry()])) }
+  function reportWriteError(caught: unknown, fallback: string) {
+    setError(caught instanceof Error ? caught.message : fallback)
+    setWriteError(operationWriteFeedback(caught, fallback))
+  }
 
   function add() {
+    setWriteError(false)
     if (!TIME.test(draft)) { setError('출근시간을 입력해 주세요.'); return }
     if (options.options.includes(draft)) { setError('이미 있는 출근시간입니다.'); return }
     setError('')
     addOption.mutate(draft)
   }
   function saveBreak() {
+    setWriteError(false)
     if (!TIME.test(lunchStart) || !TIME.test(lunchEnd) || lunchEnd <= lunchStart) {
       setError('점심 종료는 시작보다 뒤여야 합니다.')
       return
@@ -83,6 +101,12 @@ export function CompanyHoursPanel() {
   }
 
   return <div className="space-y-5">
+    <WorkspaceFeedback
+      loading={busy ? '회사 운영시간을 저장하는 중…' : refreshing ? '회사 운영시간을 다시 불러오는 중…'
+        : !initialError && (lunch.isLoading || options.loading || Boolean(attendance?.loading)) && '회사 운영시간과 출근 기준을 불러오는 중…'}
+      error={!refreshing && (writeError || refreshError || (Boolean(initialError) && workspaceReadError(initialError, '회사 운영시간을 불러오지 못했습니다.')))}
+      onRetry={!writeError && (initialError || refreshError) ? () => void refreshHours() : undefined}
+    />
     <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
       <h2 className="text-base font-semibold">점심시간</h2>
       <p className="mt-1 text-sm text-muted-foreground">회사 공통 점심시간입니다.</p>

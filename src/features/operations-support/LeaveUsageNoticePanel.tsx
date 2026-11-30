@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { Card } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
 import { FilterBar } from '@/components/ui/filter-bar'
@@ -40,6 +42,10 @@ export function LeaveUsageNoticePanel() {
   const permitted = canEditOrgAssignment(profile)
   const active = useWorkspaceTabActivity()
   const query = useQuery({ queryKey: ['leave-notice-management', profile?.id], queryFn: getLeaveNoticeManagement, enabled: permitted, refetchInterval: permitted && active ? 30_000 : false })
+  const { refresh, refreshing, refreshError } = useOperationRefresh('연차 안내를 다시 불러오지 못했습니다.')
+  const initialError = useInitialReadFailure(directory.initialError || (query.isLoadingError && query.error),
+    !directory.loading && !directory.error && query.isSuccess)
+  function refreshNotices() { return refresh(() => Promise.all([query.refetch(), directory.initialError ? directory.refetch() : undefined])) }
   const [department, setDepartment] = useState('all')
   const [search, setSearch] = useState('')
   const [source, setSource] = useState<LeaveNoticeSource | 'all'>('all')
@@ -67,6 +73,11 @@ export function LeaveUsageNoticePanel() {
   const tableRows = visible.flatMap(({ employee, items }) => items.map(item => ({ employee, item })))
   const history = query.data?.notices.filter(n => groupIds.has(n.employee_id) && (source === 'all' || (n.notice_source ?? 'base') === source)) ?? []
   return <div className="space-y-4">
+    <WorkspaceFeedback
+      loading={refreshing ? '연차 안내를 다시 불러오는 중…' : !initialError && (query.isLoading || directory.loading) && '연차 안내를 불러오는 중…'}
+      error={!refreshing && (refreshError || (Boolean(initialError) && workspaceReadError(initialError, '연차 안내를 불러오지 못했습니다.')))}
+      onRetry={refreshError || initialError ? () => void refreshNotices() : undefined}
+    />
     <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
       <InfoNote label={query.data?.enabled ? '연차 등록·소진 안내 일정' : '자동 안내 준비 중'}>
         <p>기본·추가 연차는 만료 3개월·1개월·2주 전, 생일 반차는 만료 1주일 전에 안내합니다. 추가 연차 등록 안내는 저장할 때 전달하며 만료 안내는 매일 오전 9시에 확인합니다.</p>
@@ -79,7 +90,7 @@ export function LeaveUsageNoticePanel() {
     <FilterBar><Input aria-label="연차 안내 직원 검색" placeholder="직원 이름 검색" value={search} onChange={e => setSearch(e.target.value)} className="sm:w-44"/>
       <Select aria-label="연차 안내 종류" value={source} onChange={e => setSource(e.target.value as typeof source)} className="sm:w-40"><option value="all">전체 연차</option>{Object.entries(LEAVE_SOURCE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select>
       <FilterTabs<Filter> ariaLabel="연차 안내 상태" value={filter} onChange={next => { setFilter(next); setLimit(PAGE_SIZE) }} tabs={[{ value: 'all', label: '전체 직원', count: groups.length }, { value: 'pending', label: '본인 미확인', count: groups.filter(g => pending(g.items)).length }, { value: 'setup', label: '정보 확인 필요', count: groups.filter(g => needsSetup(g.items)).length }]}/>
-      <Button size="sm" variant="outline" onClick={() => void query.refetch()}>새로고침</Button>
+      <Button size="sm" variant="outline" onClick={() => void refreshNotices()}>새로고침</Button>
     </FilterBar>
     {query.error && <p role="alert" className="text-sm text-danger">{query.error.message}</p>}
     {query.isPending ? <Card className="p-6 text-center">불러오는 중…</Card> : visible.length === 0 ? <Card className="p-6 text-center text-muted-foreground">표시할 직원이 없습니다.</Card> : <Card className="overflow-hidden">

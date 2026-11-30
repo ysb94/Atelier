@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useQueryClient } from '@tanstack/react-query'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -28,6 +29,9 @@ export function WorkRequestCategoryAssignments({ request, members, canManage, bu
     } finally { setSaving(null) }
   }
   return <Card><CardContent className="space-y-3 p-5">
+    <WorkspaceFeedback loading={Boolean(saving) && '분류별 담당자를 저장하는 중입니다.'}
+      error={error && '배정 결과를 확인하지 못했습니다. 최신 업무를 조회해 담당자를 확인해 주세요.'}
+      onRetry={() => { setError(''); void client.invalidateQueries({ queryKey: ['work-requests'] }) }} />
     <h2 className="font-semibold">{categoryId ? '이 분류 중간 관리자 배정' : '분류별 중간 관리자'}</h2>
     {!categoryId && <p className="text-xs text-muted-foreground">공통 메인 내용을 함께 참고합니다. 기본 중간 관리자가 없는 작업은 관리자가 배정합니다.</p>}
     {assignments.map(item => <div key={item.categoryId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">

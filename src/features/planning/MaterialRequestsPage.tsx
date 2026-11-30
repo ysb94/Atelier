@@ -8,6 +8,7 @@ import { UNASSIGNED_DRAFT_BRAND, type DraftBrandScope } from '@/lib/drafts/compa
 import { PageHeader } from '@/components/layout/PageHeader'
 import { useReleaseAccess } from '@/components/layout/release-access-context'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { Card } from '@/components/ui/card'
@@ -202,6 +203,12 @@ function MaterialRequestsBoard({accountId, designerName, onShowReceived}: {accou
   }
   return (
     <div className="space-y-3">
+      <WorkspaceFeedback
+        loading={mutation.isPending ? '자재요청을 처리하는 중…' : loadingDetail ? '요청 내용을 불러오는 중…' : query.isLoading && '자재요청을 불러오는 중…'}
+        error={error || saveError || (query.isLoadingError && !query.isFetching
+          && workspaceReadError(query.error, '자재요청 목록을 불러오지 못했습니다.'))}
+        onRetry={!error && !saveError && query.isLoadingError ? () => { void query.refetch() } : undefined}
+      />
       <PageHeader title="자재요청" description="원단과 부자재 요청을 브랜드별로 확인합니다." />
       <DraftBrandScopeBar brandScope={brandScope} onSelect={setBrandScope}
         allScopeCounts={countRows(rows)}

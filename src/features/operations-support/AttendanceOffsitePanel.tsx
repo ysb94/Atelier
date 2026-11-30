@@ -13,6 +13,8 @@ import { InfoNote } from '@/components/ui/info-note'
 import { StatusPill } from '@/components/ui/status-pill'
 import { departmentScopeCards, inDepartmentScope } from '@/components/ui/scope-cards'
 import { MemberCell } from './OpsStat'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { requestStatusLabel } from '@/features/settings/personal-requests'
 import { useMonthlyWorkRequests } from './use-monthly-work-requests'
@@ -62,8 +64,14 @@ export function AttendanceOffsitePanel({ directory, schedules }: { directory: Re
     detail: { label: '후처리', count: scoped => scoped.filter(isPendingSettlement).length },
   }), [searchedRows, directory.departments, requests.isPending, requests.isError, isPendingSettlement])
   const loading = requests.isPending, failed = requests.isError
+  const { refresh, refreshing, refreshError } = useOperationRefresh('외근 목록을 다시 불러오지 못했습니다.')
+  const readError = useInitialReadFailure(requests.isLoadingError && requests.error, !loading && !failed, month)
+  function refreshOffsite() { return refresh(() => requests.refetch()) }
   const visible = rows.slice(0, limit)
   return <section className="space-y-4" aria-label="외근 관리">
+    {!selected && <WorkspaceFeedback loading={refreshing ? '외근 목록을 다시 불러오는 중…' : !readError && !failed && loading && '외근 목록을 불러오는 중…'}
+      error={!refreshing && (refreshError || (Boolean(readError) && workspaceReadError(readError, '외근 목록을 불러오지 못했습니다.')))}
+      errorKey={`attendance-offsite:${month}`} onRetry={readError || refreshError ? () => void refreshOffsite() : undefined}/>}
     <h2 className="sr-only">외근</h2>
     <InfoNote label="외근 후처리 기준"><p>외근 예정·진행 중·종료를 구분합니다. 추가 근무는 예상 시간이며, 종료 후 실제 근무분을 확인해 야근 누적 또는 추가 휴가 지급으로 확정합니다. 휴가 지급분은 야근에 누적하지 않습니다. 주말·공휴일이 포함된 외근은 평일분까지 주말·공휴일 근무 탭에서 처리합니다.</p></InfoNote>
     <WorkManagementFilters label="외근 관리" month={month} setMonth={value => { setMonth(value); setLimit(50) }} search={search} setSearch={value => { setSearch(value); setLimit(50) }} department={department} setDepartment={value => { setDepartment(value); setLimit(50) }} directory={directory} cards={deptCards} />
@@ -72,7 +80,7 @@ export function AttendanceOffsitePanel({ directory, schedules }: { directory: Re
     {settlements.error&&<p role="alert" className="text-warning">후처리 이력 조회 실패 <Button variant="outline" onClick={()=>void settlements.refetch()}>다시 불러오기</Button></p>}
     {selected&&requests.rows.some(row=>row.id===selected)&&<OffsiteSettlementEditor key={selected} request={requests.rows.find(row=>row.id===selected)!} onClose={()=>setSelected(null)}/>}
     <p role="status" className="text-sm text-muted-foreground">{loading || failed ? '외근 등록을 확인하고 있습니다.' : <>{monthLabel(month)} 외근 등록자 <strong className="text-foreground">{new Set(rows.filter(item => item.status === 'approved').map(item => item.employeeId)).size}명</strong> · 등록 외근 <strong className="text-foreground">{rows.filter(item => item.status === 'approved').length}건</strong> · 취소 {rows.filter(item => item.status === 'cancelled').length}건</>}</p>
-    {failed && <p role="alert" className="text-danger">외근을 불러오지 못했습니다. <Button size="sm" variant="outline" onClick={() => void requests.refetch()}>다시 불러오기</Button></p>}
+    {failed && <p role="alert" className="text-danger">외근을 불러오지 못했습니다. <Button size="sm" variant="outline" onClick={() => void refreshOffsite()}>다시 불러오기</Button></p>}
     {hoursFailed && <p role="alert" className="text-warning">근무 기준 조회 실패 · 추가 근무시간을 계산하지 못했습니다. <Button size="sm" variant="outline" onClick={() => { void schedules.refresh(); void lunch.refetch(); directory.refetch() }}>다시 불러오기</Button></p>}
     <Card className="overflow-x-auto"><table className="w-full min-w-[1100px] text-left text-sm"><caption className="sr-only">{monthLabel(month)} 외근 등록 목록</caption><thead className="bg-primary text-primary-foreground"><tr>{['직원', '부서', '외근 날짜', '외근 시간', '정규 근무시간', '평일 추가 근무(야근)', '장소', '사유', '진행', '후처리'].map(label => <th key={label} className="px-3 py-2">{label}</th>)}</tr></thead><tbody>
       {loading || failed || !visible.length ? <tr><td colSpan={10} className="p-8 text-center">{loading ? '불러오는 중…' : failed ? '조회 실패' : '해당하는 외근 등록이 없습니다.'}</td></tr> : visible.map(item => {

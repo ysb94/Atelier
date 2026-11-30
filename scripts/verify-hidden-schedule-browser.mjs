@@ -64,6 +64,7 @@ const holidayRow={id:'holiday-a',employeeId:'employee-a',employeeName:'일반 �
   intervals:[],plannedIntervals:[],reason:'',remainingUnits:0,legacySettled:false,source:{offsites:[{id:'offsite-a'}],clocks:[]},canSubmit:true,settlements:[]};
 window.__holidayRows=[holidayRow];
 export const listHolidayWork=async month=>{hit('holiday-work');return{ready:true,rows:window.__employeeId==='employee-a'?window.__holidayRows.filter(row=>row.date.startsWith(month)).map(row=>({...row})):EMPTY,isOperations:false,policy:null}};
+export const listHolidayOvertimeCredits=async()=>{hit('holiday-credits');return EMPTY};
 export const changeHolidayWork=async(action,payload)=>{
   if(action!=='plan')throw Error('Unexpected holiday write');
   window.__writes.push({action,payload});
@@ -155,7 +156,7 @@ try{
   const beforeHiddenPoll=await counts();await page.clock.runFor(31_000)
   await page.evaluate(async()=>{window.__revision=1;await window.__cache.invalidateQueries({queryKey:['personal-schedule-todos']})})
   const afterHiddenPoll=await counts()
-  for(const key of ['month-clocks','members','advances','todos','meetings','offsite-groups','holiday-work'])assert.equal(afterHiddenPoll[key],beforeHiddenPoll[key],key+' stays paused')
+  for(const key of ['month-clocks','members','advances','todos','meetings','offsite-groups','holiday-work','holiday-credits'])assert.equal(afterHiddenPoll[key],beforeHiddenPoll[key],key+' stays paused')
   assert.ok(afterHiddenPoll['global-clocks']>beforeHiddenPoll['global-clocks'])
   await page.getByRole('tab',{name:'My Schedule',exact:true}).click()
   await page.getByRole('dialog',{name:'Todo',exact:true}).waitFor()
@@ -237,7 +238,7 @@ try{
   await page.waitForFunction(()=>window.__cache.isFetching()===0)
   // Parent workspace inactivity also disables the nested panel; errors recover on re-entry.
   await page.evaluate(()=>window.__workspace(false));const background=await counts();await page.clock.runFor(31_000)
-  for(const key of ['month-clocks','members','advances','todos','meetings','offsite-groups','holiday-work'])assert.equal((await counts())[key],background[key])
+  for(const key of ['month-clocks','members','advances','todos','meetings','offsite-groups','holiday-work','holiday-credits'])assert.equal((await counts())[key],background[key])
   await page.evaluate(()=>{window.__failMonth=true;window.__failMembers=true;window.__workspace(true)})
   await page.getByRole('alert').filter({hasText:'2026년 11월 출퇴근 기록'}).waitFor()
   await page.waitForFunction(()=>window.__cache.getQueryState(['orgChartMembers','employee-b','company'])?.status==='error')

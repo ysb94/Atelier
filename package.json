@@ -107,6 +107,7 @@
     "verify:offsite-overnight": "node --experimental-strip-types src/features/settings/offsite-form.verify.ts && node --experimental-strip-types src/features/settings/personal-requests.verify.ts && node --experimental-strip-types src/features/home/attendance-guidance.verify.ts && node scripts/verify-offsite-attendance-db.mjs && node scripts/verify-offsite-overnight-browser.mjs",
     "verify:roster-choices": "tsx src/lib/company/roster-choices.verify.ts && node scripts/verify-roster-choices-db.mjs && node scripts/verify-roster-choices-browser.mjs",
     "verify:my-home-notifications": "tsx src/lib/inbox/my-home-notifications.verify.ts && node scripts/verify-my-home-notifications-db.mjs && node scripts/verify-my-home-notifications-browser.mjs",
+    "verify:my-home-related-work": "node scripts/verify-my-home-related-work-db.mjs && node scripts/verify-my-home-related-work-browser.mjs",
     "verify:my-attendance": "node --experimental-strip-types src/features/settings/my-attendance.verify.ts",
     "verify:attendance-presence": "node scripts/verify-attendance-presence-db.mjs",
     "verify:attendance-locks": "node scripts/verify-attendance-lock-contention-db.mjs",
@@ -163,6 +164,7 @@
     "verify:browser-images": "node dev-tools/ai-workflow/browser-check.mjs images",
     "verify:browser-deadline": "node dev-tools/ai-workflow/browser-check.mjs deadline",
     "verify:browser-attendance": "node dev-tools/ai-workflow/browser-check.mjs attendance",
+    "verify:company-departments": "node dev-tools/ai-workflow/browser-check.mjs members-department",
     "verify:usage-headers": "tsx --tsconfig tsconfig.app.json src/lib/codes/usage-code-columns.verify.ts && tsx --tsconfig tsconfig.app.json src/lib/codes/usage-partner-import.verify.ts",
     "verify:usage-headers-db": "node scripts/verify-usage-partner-db.mjs",
     "verify:usage-headers-browser": "node scripts/verify-usage-headers-browser.mjs"

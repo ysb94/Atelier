@@ -26,6 +26,13 @@ export async function verifyMeetings(page,origin){
  const open=async()=>{await row().getByRole('button',{name:/1차/}).click();await page.getByRole('dialog',{name:'회의 저장 검증'}).waitFor()}
  const dialog=()=>page.getByRole('dialog',{name:'회의 저장 검증'})
  const close=async target=>target.getByRole('button',{name:'닫기',exact:true}).filter({hasText:/^닫기$/}).click()
+ const dismissSaveError=async()=>{
+   const error=page.getByRole('alertdialog')
+   await error.getByText(/회의를 저장하지 못했습니다|회의 작업에 실패했습니다/).waitFor()
+   assert.equal(await error.getByRole('button',{name:'다시 조회',exact:true}).count(),0,'쓰기 오류에 조회 재시도 버튼을 표시하지 않음')
+   await error.getByRole('button',{name:'확인',exact:true}).click()
+   await error.waitFor({state:'detached'})
+ }
  await open()
  await page.getByLabel('회의 내용',{exact:true}).fill('저장 후 새로고침 검증 회의록')
  await close(dialog())
@@ -45,6 +52,7 @@ export async function verifyMeetings(page,origin){
  await page.evaluate(()=>{const s=JSON.parse(sessionStorage.getItem('atelier:meeting-fixture'));s.failNext=true;sessionStorage.setItem('atelier:meeting-fixture',JSON.stringify(s))})
  await page.getByLabel('회의 내용',{exact:true}).fill('실패해도 유지할 입력')
  await close(dialog())
+ await dismissSaveError()
  await dialog().getByRole('alert').getByText('검증용 저장 실패',{exact:false}).waitFor()
  assert.equal(await page.getByLabel('회의 내용',{exact:true}).inputValue(),'실패해도 유지할 입력')
  await close(dialog());await dialog().waitFor({state:'hidden'})
@@ -108,6 +116,7 @@ export async function verifyMeetings(page,origin){
  await page.screenshot({path:'.tmp/meeting-schedule-dialog-browser.png'})
  await page.evaluate(()=>{const s=JSON.parse(sessionStorage.getItem('atelier:meeting-fixture'));s.failNext=true;sessionStorage.setItem('atelier:meeting-fixture',JSON.stringify(s))})
  await confirmSchedule()
+ await dismissSaveError()
  await scheduleDialog().getByRole('alert').getByText('검증용 저장 실패',{exact:false}).waitFor()
  assert.equal(await scheduleDialog().getByRole('button',{name:'대회의실 10:00 시작',exact:true}).getAttribute('aria-pressed'),'true','저장 실패에도 선택 유지')
  await confirmSchedule()
@@ -137,6 +146,7 @@ export async function verifyMeetings(page,origin){
  await page.screenshot({path:'.tmp/meeting-list-response-browser.png'})
  await page.evaluate(()=>{const s=JSON.parse(sessionStorage.getItem('atelier:meeting-fixture'));s.failNext=true;sessionStorage.setItem('atelier:meeting-fixture',JSON.stringify(s))})
  await listResponse().getByRole('button',{name:'참석 가능',exact:true}).click()
+ await dismissSaveError()
  await page.getByRole('alert').getByText('검증용 저장 실패',{exact:false}).waitFor()
  await listResponse().getByText('내 응답 필요',{exact:true}).waitFor()
  assert.equal(await listResponse().getByRole('button',{name:'참석 가능',exact:true}).getAttribute('aria-pressed'),'false','저장 실패를 응답 완료로 표시하지 않음')

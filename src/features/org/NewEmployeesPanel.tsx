@@ -17,6 +17,8 @@ import { NewEmployeeCompanyInformation, type CompanyInformation } from './NewEmp
 import { NewEmployeeDocumentPreview } from './NewEmployeeDocumentPreview'
 import { SIGNATURE_DOCUMENTS, type SignatureDocument } from './new-employee-document-templates'
 import { OnboardingFiles } from './OnboardingFiles'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback, useInitialReadFailure } from '@/features/operations-support/operation-feedback'
 
 type Props={departments:{id:string;name:string}[];duties:string[];grades:string[]}
 export function NewEmployeesPanel(props:Props){
@@ -35,12 +37,50 @@ function NewEmployeesContent({departments,duties,grades}:Props){
   const [view,setView]=useState<NewEmployeeView>('active'),[selected,setSelected]=useState<OnboardingEmployee|null>(null),[record,setRecord]=useState<OnboardingRecord|null>(null)
   const [review,setReview]=useState<Profile|null>(null)
   const [part,setPart]=useState<'information'|'company'|'documents'|'complete'|null>(null),[document,setDocument]=useState<SignatureDocument|null>(null)
-  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  const [operation,setOperation]=useState<string | false>(false),[error,setError]=useState('')
+  const [feedbackError,setFeedbackError]=useState<string | false>(false)
+  const busy=Boolean(operation)
   const [reveal,setReveal]=useState(false)
-  useEffect(()=>{setSelected(null);setRecord(null);setPart(null);setDocument(null);setReview(null);setError('')},[actor?.id,session?.user.id,allowed,canReview,sessionMatches])
+  useEffect(()=>{setSelected(null);setRecord(null);setPart(null);setDocument(null);setReview(null);setError('');setFeedbackError(false)},[actor?.id,session?.user.id,allowed,canReview,sessionMatches])
   async function refresh(){await Promise.all([client.invalidateQueries({queryKey:[EMPLOYEE_ACCESS_QUERY]},{throwOnError:true}),client.invalidateQueries({queryKey:[ONBOARDING_QUERY]},{throwOnError:true}),client.invalidateQueries({queryKey:['orgChartMembers']}),client.invalidateQueries({queryKey:['employee-roster']}),client.invalidateQueries({queryKey:['onboarding-company-information']}),client.invalidateQueries({queryKey:['manageable-profiles']})])}
-  async function open(person:OnboardingEmployee,next:typeof part){setBusy(true);setError('');setReveal(false);try{const data=await getOnboarding(person.id);setSelected(person);setRecord(data);setPart(next)}catch(caught){setError(caught instanceof Error?caught.message:'조회에 실패했습니다.')}finally{setBusy(false)}}
-  async function run(action:()=>Promise<void>){setBusy(true);setError('');try{await action();await refresh()}catch(caught){setError(caught instanceof Error?caught.message:'처리하지 못했습니다.')}finally{setBusy(false)}}
+  function begin(message:string) {
+    setOperation(message)
+    setError('')
+    setFeedbackError(false)
+  }
+  async function refreshList() {
+    begin('신규 직원 목록을 다시 불러오는 중…')
+    try { await refresh() }
+    catch {
+      const message='목록을 새로고침하지 못했습니다. 다시 시도해 주세요.'
+      setError(message)
+      setFeedbackError(message)
+    } finally { setOperation(false) }
+  }
+  async function open(person:OnboardingEmployee,next:typeof part) {
+    begin('신규 직원 정보를 불러오는 중…')
+    setReveal(false)
+    try { const data=await getOnboarding(person.id);setSelected(person);setRecord(data);setPart(next) }
+    catch(caught) {
+      setError(caught instanceof Error?caught.message:'조회에 실패했습니다.')
+      setFeedbackError('신규 직원 정보를 불러오지 못했습니다.')
+    } finally { setOperation(false) }
+  }
+  async function run(action:()=>Promise<void>) {
+    begin('신규 직원 정보를 저장하는 중…')
+    let saved=false
+    try { await action();saved=true;await refresh() }
+    catch(caught) {
+      if(saved) {
+        const message='처리는 저장됐습니다. 목록 새로고침으로 반영 상태를 확인해 주세요.'
+        setError(message)
+        setFeedbackError(message)
+      } else {
+        setError(caught instanceof Error?caught.message:'처리하지 못했습니다.')
+        setFeedbackError(operationWriteFeedback(caught,'신규 직원 정보를 처리하지 못했습니다. 화면의 안내를 확인해 주세요.'))
+      }
+    } finally { setOperation(false) }
+  }
   async function saveCompany(value:CompanyInformation){if(!record||!selected)return;await run(async()=>{
     const saved=await saveOnboarding(record,'company',value);setRecord(saved)
     setPart(null);setRecord(null)
@@ -48,19 +88,24 @@ function NewEmployeesContent({departments,duties,grades}:Props){
   async function openReview(person:NewEmployeeRow){
     const profile=requests.data?.find(item=>item.id===person.profileId)
     if(!profile||!active||!sessionMatches||!canReviewMember(actor,profile.status))return
-    setBusy(true);setError('')
+    begin('가입 승인 정보를 불러오는 중…')
     try{
       const saved=allowed&&person.connected&&person.companySaved?await getOnboarding(person.id):null
       const company=saved?.company
       setReview(company?{...profile,departmentId:company.departmentId??profile.departmentId,position:company.position??profile.position,jobGrade:company.jobGrade??profile.jobGrade,hireDate:company.hireDate??profile.hireDate}:profile)
-    }catch(caught){console.warn('[employee-access] 승인 정보 조회 실패');setError(caught instanceof Error?caught.message:'승인 정보를 불러오지 못했습니다.')}
-    finally{setBusy(false)}
+    }catch(caught){console.warn('[employee-access] 승인 정보 조회 실패');setError(caught instanceof Error?caught.message:'승인 정보를 불러오지 못했습니다.');setFeedbackError('가입 승인 정보를 불러오지 못했습니다.')}
+    finally{setOperation(false)}
   }
   const rows=useMemo(()=>newEmployeeRows(allowed?query.data?.items??emptyList<OnboardingEmployee>():emptyList<OnboardingEmployee>(),requests.data??emptyList<Profile>()).filter(person=>inNewEmployeeView(person,view)),[allowed,query.data?.items,requests.data,view])
+  const initialError=useInitialReadFailure(active && ((requests.isLoadingError && requests.error) || (allowed && query.isLoadingError && query.error)),
+    active && requests.isSuccess && (!allowed || query.isSuccess))
   if(!allowed&&!canReview)return <p className="text-sm text-muted-foreground">운영지원 부서와 지정된 담당자만 가입 신청을 관리할 수 있습니다.</p>
   if(!sessionMatches)return <p role="status" className="text-sm text-warning">미리보기 또는 계정 전환 중에는 가입 신청을 조회·처리할 수 없습니다.</p>
   return <section className="space-y-4" aria-label="신규 직원"><div className="rounded-xl border border-border bg-card px-5 py-4 shadow-sm"><h2 className="text-base font-semibold">신규 직원</h2><p className="mt-1 text-sm text-muted-foreground">승인여부의 관리 버튼에서 가입을 승인·거절합니다. 승인·부서 배치 후에도 서류 완료 처리 전까지 목록에 남습니다.</p></div>
-    <div className="flex flex-wrap items-center gap-2"><FilterTabs<NewEmployeeView> ariaLabel="신규직원 상태" value={view} onChange={setView} tabs={[{value:'active',label:'진행 중'},{value:'complete',label:'완료 목록'},{value:'rejected',label:'거절 목록'}]}/><Button variant="outline" size="sm" disabled={busy} onClick={()=>void refresh().catch(()=>setError('목록을 새로고침하지 못했습니다. 다시 시도해 주세요.'))}>새로고침</Button></div>
+    <WorkspaceFeedback loading={operation || (!initialError && active && (requests.isLoading || allowed && query.isLoading) && '신규 직원 목록을 불러오는 중…')}
+      error={!operation && (feedbackError || (Boolean(initialError) && workspaceReadError(initialError, '신규 직원 목록을 불러오지 못했습니다.')))}
+      errorKey={feedbackError ? undefined : 'onboarding-list'} onRetry={!feedbackError && initialError ? () => void refreshList() : undefined}/>
+    <div className="flex flex-wrap items-center gap-2"><FilterTabs<NewEmployeeView> ariaLabel="신규직원 상태" value={view} onChange={setView} tabs={[{value:'active',label:'진행 중'},{value:'complete',label:'완료 목록'},{value:'rejected',label:'거절 목록'}]}/><Button variant="outline" size="sm" disabled={busy} onClick={()=>void refreshList()}>새로고침</Button></div>
     {query.data&&!query.data.ready?<p role="status" className="text-sm text-warning">신규 직원 저장 기능은 공유 DB 적용 대기 중입니다. 기존 로그인·승인 상태는 유지됩니다.</p>:null}
     {error||query.isError||requests.isError?<p role="alert" className="text-sm text-danger">{error||(requests.isError?'가입 대기 목록을 확인하지 못했습니다. 새로고침해 주세요.':'신규 직원 목록 조회에 실패했습니다. 새로고침해 주세요.')}</p>:null}
     <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm"><table className="w-full min-w-[1100px] text-left text-sm"><thead className="bg-primary text-primary-foreground"><tr>{['이름','이메일','신청일','승인여부','필수정보','회사 입력정보','필수서류','완료'].map(label=><th key={label} className="whitespace-nowrap px-4 py-2.5 font-medium">{label}</th>)}</tr></thead><tbody>

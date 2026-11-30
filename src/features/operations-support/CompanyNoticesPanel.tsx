@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback, useOperationRefresh } from './operation-feedback'
 import { Button } from '@/components/ui/button'
 import { Input, Select, Textarea } from '@/components/ui/input'
 import { useAuth } from '@/lib/supabase/auth'
@@ -75,6 +77,7 @@ export function CompanyNoticesPanel() {
     target.slot === 'department' ? 'department' : 'company', target.departmentId || profile?.companyId)
   const canEdit = draft ? canWriteNotice(draft) : basicOperations || hasPermission(profile, slot === 'department' ? 'notice.department.write' : 'notice.company.write')
   const [formError, setFormError] = useState('')
+  const [writeFailure, setWriteFailure] = useState<{ action: 'save' | 'remove'; message: string } | null>(null)
   const noticesQuery = useQuery({
     queryKey: ['company-notices'],
     queryFn: () => listCompanyNotices(),
@@ -103,6 +106,7 @@ export function CompanyNoticesPanel() {
     onError: (error) => {
       console.warn('[company-notices] 공지 저장 실패', error)
       setFormError(error instanceof Error ? error.message : '공지를 저장하지 못했습니다.')
+      setWriteFailure({ action:'save', message:operationWriteFeedback(error, '공지를 저장하지 못했습니다.') })
     },
   })
   const remove = useMutation({
@@ -120,12 +124,17 @@ export function CompanyNoticesPanel() {
     onError: (error) => {
       console.warn('[company-notices] 공지 삭제 실패', error)
       setFormError(error instanceof Error ? error.message : '공지를 삭제하지 못했습니다.')
+      setWriteFailure({ action:'remove', message:operationWriteFeedback(error, '공지를 삭제하지 못했습니다.') })
     },
   })
   const busy = save.isPending || remove.isPending
+  const writeError = !busy && formError && writeFailure
+  const { refresh, refreshing, refreshError } = useOperationRefresh('공지를 다시 불러오지 못했습니다.')
+  function refreshNotices() { return refresh(() => noticesQuery.refetch()) }
 
   function submit() {
     if (!draft || busy || !canEdit) return
+    setWriteFailure(null)
     const title = draft.title.trim()
     const body = draft.body.trim()
     if (!title || title.length > 80) {
@@ -159,6 +168,14 @@ export function CompanyNoticesPanel() {
 
   return (
     <OpsPanelFrame>
+      <WorkspaceFeedback
+        loading={save.isPending ? '공지를 저장하는 중…' : remove.isPending ? '공지를 삭제하는 중…'
+          : refreshing ? '공지를 다시 불러오는 중…' : noticesQuery.isLoading && '회사 공지를 불러오는 중…'}
+        error={!refreshing && (writeError ? writeError.message
+          : refreshError || (noticesQuery.isLoadingError && workspaceReadError(noticesQuery.error, '회사 공지를 불러오지 못했습니다.')))}
+        errorKey={writeError ? `notice-${writeError.action}:${writeError.action === 'save' ? save.submittedAt : remove.submittedAt}` : 'company-notices'}
+        onRetry={!writeError && (noticesQuery.isLoadingError || refreshError) ? () => void refreshNotices() : undefined}
+      />
       <header>
         <h2 className="text-base font-semibold">회사 공지</h2>
         <p className="mt-1 text-sm text-muted-foreground">

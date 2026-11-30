@@ -4,6 +4,8 @@ import { ChinaAssignmentWarning } from './ChinaAssignmentWarning'
 import { Check, SquareArrowOutUpRight, X } from 'lucide-react'
 import { BrandAvatar } from '@/components/brand/BrandAvatar'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
+import { useFeedbackRead } from '@/features/work-requests/use-feedback-read'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { FilterTabs } from '@/components/ui/filter-tabs'
 import { Badge } from '@/components/ui/badge'
@@ -34,6 +36,8 @@ export function ChinaMaterialRequests(props: Props) {
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [error, setError] = useState('')
   const [detailError, setDetailError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const listRead = useFeedbackRead()
   const writing = useRef(false)
   const [warning, setWarning] = useState<{ heading?: string; messages: string[] } | null>(null)
   const [now, setNow] = useState(Date.now)
@@ -42,6 +46,11 @@ export function ChinaMaterialRequests(props: Props) {
   const currentScope = 'assignees' in props ? props.selectedAssigneeId : null
   const showHistory = 'assignees' in props && Boolean(props.showHistory)
   const activeAssigneeIds = 'assignees' in props ? props.activeAssigneeIds : null
+  const refreshList = () => {
+    setActionError('')
+    void listRead.run(() => query.refetch())
+    if (assignees) void cache.invalidateQueries({ queryKey: ['china-work-screen'] })
+  }
   const registeredIds = new Set(assignees?.map(person => person.id))
   const eligible = assignees?.filter(person => activeAssigneeIds?.has(person.id)) ?? []
   const rowGroups = accountId ? workerMaterialGroups(requests, accountId)
@@ -69,6 +78,7 @@ export function ChinaMaterialRequests(props: Props) {
     const token = ++detailToken.current
     setError('')
     setDetailError('')
+    setActionError('')
     setLoadingDetail(true)
     try {
       const loaded = await readMaterialDetail('china', listRequest.id, number)
@@ -88,7 +98,9 @@ export function ChinaMaterialRequests(props: Props) {
       })
     } catch (cause) {
       if (token !== detailToken.current) return
-      setError(materialRequestError(cause, '요청 내용을 불러오지 못했습니다. 다시 열어 주세요.'))
+      const message = materialRequestError(cause, '요청 내용을 불러오지 못했습니다. 다시 열어 주세요.')
+      setError(message)
+      setActionError(message)
       void query.refetch()
     } finally {
       if (token === detailToken.current) setLoadingDetail(false)
@@ -105,26 +117,33 @@ export function ChinaMaterialRequests(props: Props) {
     writing.current = true
     setError('')
     setDetailError('')
+    setActionError('')
     try {
       await mutation.mutateAsync({ action, request, round: round.number, assignee })
       if (inDetail) setDetail(null)
       setNow(Date.now())
     } catch (cause) {
-      const message = materialRequestError(cause, '저장하지 못했습니다. 요청 상태를 확인하고 다시 시도해 주세요.')
+      const message = materialRequestError(cause, '저장 결과를 확인하지 못했습니다. 다시 조회해 반영 여부를 확인해 주세요.')
       if (inDetail) setDetailError(message)
       else if (action === 'ship') setWarning({ heading: '한국 발송 전 확인', messages: [message] })
       else setError(message)
+      if (action !== 'ship') setActionError(message)
     } finally { writing.current = false }
   }
 
   return (
     <div className="space-y-3">
+      <WorkspaceFeedback
+        loading={mutation.isPending ? '자재요청을 처리하는 중입니다.' : loadingDetail ? '요청 내용을 불러오는 중입니다.' :
+          (query.isLoading || listRead.pending) && '자재요청을 불러오는 중입니다.'}
+        error={!warning && (actionError || (!listRead.pending && (query.isLoadingError || (query.isError && listRead.failedAt === query.errorUpdatedAt)) &&
+          '자재요청 목록을 불러오지 못했습니다. 다시 조회해 주세요.'))}
+        errorKey={listRead.attempt}
+        onRetry={actionError ? undefined : refreshList}
+      />
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground" role="status">{loadingDetail ? '요청 내용을 불러오는 중…' : query.isPending ? '자재요청을 불러오는 중…' : ''}</p>
-        <Button type="button" size="sm" variant="outline" disabled={query.isFetching || mutation.isPending} onClick={() => {
-          void query.refetch()
-          if (assignees) void cache.invalidateQueries({ queryKey: ['china-work-screen'] })
-        }}>새로 조회</Button>
+        <Button type="button" size="sm" variant="outline" disabled={query.isFetching || mutation.isPending} onClick={refreshList}>새로 조회</Button>
       </div>
       {(error || query.isError) && <p role="alert" className="text-sm text-danger">{error || materialRequestError(query.error, '자재요청 목록을 불러오지 못했습니다.')}</p>}
       <Card className="overflow-hidden">

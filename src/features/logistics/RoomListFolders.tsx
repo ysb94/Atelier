@@ -2,6 +2,7 @@ import { useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Folder, Plus } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
@@ -208,6 +209,10 @@ export function RoomListFolders({ userId, onOpen }: { userId: string; onOpen: (r
         ? '폴더 삭제 권한이 없거나 서버의 삭제 설정이 아직 적용되지 않았습니다.'
         : '폴더를 삭제하지 못했습니다. 목록을 확인한 뒤 다시 시도해 주세요.'
       : null
+  const folderListFailed = folders.isError && !folders.isFetching && folders.data === undefined
+  function refreshFolders() {
+    void (brandsError ? cache.invalidateQueries({ queryKey: ['brands'] }) : folders.refetch())
+  }
 
   function selectFolders(targets: WarehouseRoomListFolder[], checked: boolean) {
     setSelected(current => {
@@ -278,6 +283,14 @@ export function RoomListFolders({ userId, onOpen }: { userId: string; onOpen: (r
   return (
     <>
       <PageHeader title="방별리스트" description="저장한 폴더를 선택하면 상품과 수량을 합쳐 볼 수 있습니다." />
+      <WorkspaceFeedback
+        loading={open.isPending ? '선택한 폴더를 여는 중입니다.'
+          : (folders.isLoading || brandsLoading) && '폴더를 불러오는 중입니다.'}
+        error={open.isError ? '선택한 폴더를 열지 못했습니다.'
+          : (brandsError || folderListFailed) && '폴더 목록을 불러오지 못했습니다.'}
+        errorKey={open.isError ? `folder-open:${open.submittedAt}` : `folder-list:${folders.errorUpdatedAt}`}
+        onRetry={!open.isError && (brandsError || folderListFailed) ? refreshFolders : undefined}
+      />
       <div className="mb-5 flex justify-center">
         {draft ? (
           <Card className="w-full max-w-2xl p-4 sm:p-5">
@@ -334,7 +347,7 @@ export function RoomListFolders({ userId, onOpen }: { userId: string; onOpen: (r
         <p role="alert" className="mb-3 text-sm text-danger">
           폴더 목록을 불러오지 못했습니다.
           <Button type="button" variant="outline" size="sm" className="ml-2"
-            onClick={() => void (brandsError ? cache.invalidateQueries({ queryKey: ['brands'] }) : folders.refetch())}>다시 조회</Button>
+            onClick={refreshFolders}>다시 조회</Button>
         </p>
       ) : null}
       {folders.isLoading || brandsLoading ? <p role="status" className="text-sm text-muted-foreground">폴더를 불러오는 중…</p> : null}

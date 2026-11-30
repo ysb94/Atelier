@@ -1,3 +1,5 @@
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
+import { useFeedbackRead } from '@/features/work-requests/use-feedback-read'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
@@ -177,6 +179,8 @@ export function CompanySampleWorkOrderPage() {
     enabled,
     refetchInterval: readPollInterval(30_000, active && enabled),
   })
+  const screenRead = useFeedbackRead()
+  const retryScreen = () => { void screenRead.run(() => screen.refetch()) }
   if (enabled && !screen.isError && screen.data?.role === 'manager') return <ChinaManagedWorkOrders key={accountId}
     revision={screen.data.revision} workloads={screen.data.workloads} />
   if (enabled && !screen.isError && accountId && screen.data?.role === 'worker') {
@@ -184,9 +188,14 @@ export function CompanySampleWorkOrderPage() {
   }
   return <div>
     <PageHeader title="중국 업무" />
+    <WorkspaceFeedback
+      loading={enabled && (screen.isLoading || screenRead.pending) && '중국 업무를 불러오는 중입니다.'}
+      error={enabled && !screenRead.pending && (screen.isLoadingError || (screen.isError && screenRead.failedAt === screen.errorUpdatedAt)) && '중국 업무를 불러오지 못했습니다. 다시 조회해 주세요.'}
+      errorKey={screenRead.attempt} onRetry={retryScreen}
+    />
     {screen.isError ? <p role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger">
       중국 업무를 불러오지 못했습니다.
-      <Button type="button" size="sm" variant="outline" onClick={() => void screen.refetch()}>다시 조회</Button>
+      <Button type="button" size="sm" variant="outline" onClick={retryScreen}>다시 조회</Button>
     </p> : <p role="status" className="text-sm text-muted-foreground">{screen.data?.role === 'denied' ? '중국 업무를 볼 수 있는 계정이 아닙니다.' : '중국 업무를 불러오는 중입니다.'}</p>}
   </div>
 }
@@ -210,6 +219,11 @@ function ChinaManagedWorkOrders({ revision, workloads }: { revision?: string | n
     queryKey: ['product-drafts', 'company', companyId],
     queryFn: () => getCompanyProductDrafts(companyId),
   })
+  const workOrdersRead = useFeedbackRead()
+  const refreshWorkOrders = () => {
+    void workOrdersRead.run(() => draftsQuery.refetch())
+    void cache.invalidateQueries({ queryKey: ['china-work-screen'] })
+  }
   const workOrderGroups = useMemo(() => groupWorkOrders(
     (draftsQuery.data ?? emptyList<ProductDraft>())
       .filter(draftHasSampleWorkOrder).flatMap(flattenDraftWorkOrders),
@@ -265,10 +279,7 @@ function ChinaManagedWorkOrders({ revision, workloads }: { revision?: string | n
         <div className="text-sm text-muted-foreground sm:ml-auto">
           {formatNumber(scopedGroups.length)}상품 · {formatNumber(scopedRounds)}회차
         </div>
-        <Button type="button" variant="outline" size="sm" disabled={draftsQuery.isFetching} onClick={() => {
-          void draftsQuery.refetch()
-          void cache.invalidateQueries({ queryKey: ['china-work-screen'] })
-        }}>새로고침</Button>
+        <Button type="button" variant="outline" size="sm" disabled={draftsQuery.isFetching} onClick={refreshWorkOrders}>새로고침</Button>
       </FilterBar>
 
       {draftsQuery.isError ? (
@@ -276,7 +287,10 @@ function ChinaManagedWorkOrders({ revision, workloads }: { revision?: string | n
           작업 지시서를 불러오지 못했습니다.
         </p>
       ) : null}
-      <ChinaWorkOrderBoard groups={scopedGroups} brandById={brandById} emptyMessage={
+      <ChinaWorkOrderBoard groups={scopedGroups} brandById={brandById}
+        listLoading={draftsQuery.isLoading || workOrdersRead.pending}
+        listError={!workOrdersRead.pending && (draftsQuery.isLoadingError || (draftsQuery.isError && workOrdersRead.failedAt === draftsQuery.errorUpdatedAt))}
+        listAttempt={workOrdersRead.attempt} retryList={refreshWorkOrders} emptyMessage={
         draftsQuery.isLoading ? '불러오는 중...' : draftsQuery.isError ? '작업 지시서를 불러오지 못했습니다.' : search.trim() ? '조건에 맞는 상품이 없습니다.' : assigneeId ? '이 담당자에게 배정된 작업 지시서가 없습니다.' : '기획안에 등록된 작업 지시서가 여기에 상품별로 나타납니다.'
       } />
       </>
