@@ -8,7 +8,7 @@ import { useRenderWatch } from '@/lib/diagnostics'
 import { cn, formatNumber } from '@/lib/utils'
 
 type SourceDepartment = { id: string; name: string; isActive: boolean }
-type WorkPart = { id: string; name: string; english?: string; isActive: boolean }
+type WorkPart = { id: string; name: string; isActive: boolean }
 type PreviewDepartment = SourceDepartment & { parts: WorkPart[] }
 type PartEditor = { departmentId: string; partId?: string }
 
@@ -28,7 +28,7 @@ function initialDepartments(source: SourceDepartment[]): PreviewDepartment[] {
         isActive: planning.some(item => item.isActive),
         parts: [
           { id: 'preview-bag', name: 'BAG', isActive: planning.find(item => item.name.trim() === '기획팀_[BAG]')?.isActive ?? true },
-          { id: 'preview-apparel', name: '어패럴', english: 'APPAREL', isActive: planning.find(item => item.name.trim() === '기획팀_[APPAREL]')?.isActive ?? true },
+          { id: 'preview-apparel', name: 'APPAREL', isActive: planning.find(item => item.name.trim() === '기획팀_[APPAREL]')?.isActive ?? true },
         ],
       }]
     }
@@ -166,7 +166,6 @@ export function CompanyDepartmentWorkspace({ departments: source }: { department
                     <div key={part.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className="break-words text-sm">{part.name}</span>
-                        {part.english && <span className="text-xs text-muted-foreground">{part.english}</span>}
                         {!part.isActive && <Badge variant="muted">중지</Badge>}
                       </div>
                       <div className="ml-auto flex shrink-0 gap-1">
