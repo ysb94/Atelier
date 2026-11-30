@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -39,6 +40,13 @@ export function WorkRequestCancellation({request, canManage=false, disabled=fals
   }
   if(!own && !pending)return null
   return <div className="flex flex-wrap items-center gap-2">
+    <WorkspaceFeedback loading={busy && '취소 요청을 처리하는 중입니다.'}
+      error={error && '취소 처리 결과를 확인하지 못했습니다. 업무 목록을 다시 조회해 현재 상태를 확인해 주세요.'}
+      onRetry={() => {
+        setError('')
+        void client.invalidateQueries({ queryKey: ['work-requests', actor] })
+        void client.invalidateQueries({ queryKey: ['department-work', actor] })
+      }} />
     {pending ? <><Badge variant="warning">취소 요청 중</Badge>{canManage ? <><Button size="sm" disabled={busy||disabled} onClick={()=>void act('approve')}>취소 수락</Button><Button size="sm" variant="outline" disabled={busy||disabled} onClick={()=>void act('reject')}>취소 반려</Button></> : null}</> : own&&!closed ? <Button size="sm" variant="outline" disabled={busy||disabled} onClick={()=>void act('request')}>{busy?'처리 중...':immediate?'취소':'취소 요청'}</Button> : null}
     {own&&request.cancellation?.state==='rejected'&&!closed ? <span className="text-xs text-muted-foreground">취소 요청 반려 · 기존 업무 유지</span> : null}
     {error ? <p role="alert" className="basis-full text-xs text-danger">{error}</p> : null}

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback, WorkspaceQueryFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { workspaceWriteError } from '@/features/home/workspace-request-feedback'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { useAuth } from '@/lib/supabase/auth'
@@ -28,6 +30,7 @@ export function AccessIpRecordsPage() {
   useEffect(() => { if (permission.error) console.warn('[access-ip] 조회 권한 확인 실패', permission.error) }, [permission.error])
   return <>
     <PageHeader title="접속·출근 IP 기록" description="로그인과 출근 요청을 관찰하는 본인 전용 화면입니다. IP에 따른 출근 차단은 하지 않습니다." />
+    {userId && <WorkspaceQueryFeedback queries={[permission]} loadingMessage="조회 권한을 확인하는 중입니다." errorMessage="조회 권한을 확인하지 못했습니다." />}
     {permission.isPending ? <p role="status">조회 권한을 확인하고 있습니다.</p>
       : permission.error ? <div role="alert"><p>{permission.error.message}</p><Button onClick={() => void permission.refetch()}>다시 확인</Button></div>
       : !permission.data ? <p role="alert" className="text-sm text-muted-foreground">이 화면은 지정된 본인 계정에서만 볼 수 있습니다.</p>
@@ -64,8 +67,16 @@ function AccessIpRecordsContent({ userId }: { userId: string }) {
   useEffect(() => { if (save.error) console.warn('[access-ip] 회사 IP 표시 저장 실패', save.error) }, [save.error])
   function filter(action: () => void) { action(); setPage(0); setEditing(null); setNotice('') }
   function submit(event: FormEvent) { event.preventDefault(); if (editing && !save.isPending) save.mutate(editing) }
+  function reloadRecords() { void events.refetch(); void reviews.refetch() }
+  const readError = (events.isError && !events.isFetching && events.error) || (reviews.isError && !reviews.isFetching && reviews.error)
+  const writeError = save.error && workspaceWriteError(save.error, 'IP 확인 표시를 저장하지 못했습니다.', '기록을 새로고침해 확인 표시를 확인해 주세요.')
 
   return <div className="space-y-4">
+    <WorkspaceFeedback
+      loading={save.isPending ? 'IP 확인 표시를 저장하는 중입니다.' : (events.isFetching || reviews.isLoading) && 'IP 기록을 불러오는 중입니다.'}
+      error={writeError || (Boolean(readError) && workspaceReadError(readError, 'IP 기록을 불러오지 못했습니다.'))}
+      errorKey={writeError ? save.submittedAt : `${events.errorUpdatedAt}:${reviews.errorUpdatedAt}`}
+      onRetry={writeError || !validRange ? undefined : reloadRecords} />
     <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
       <p>기록을 보고 회사에서 접속한 IP를 직접 확인해 주세요. 회사 확인 표시는 자동으로 붙지 않습니다.</p>
       <p>회사 IP도 바뀔 수 있으므로 확인 시각을 함께 보세요. 출근 요청 기록은 실제 출근 저장 성공을 뜻하지 않습니다.</p>
@@ -76,7 +87,7 @@ function AccessIpRecordsContent({ userId }: { userId: string }) {
       <label className="text-sm">행동<Select aria-label="기록 행동" value={kind} onChange={e => filter(() => setKind(e.target.value))}>
         <option value="">전체</option><option value="login">로그인</option><option value="clock_in_request">출근 요청</option>
       </Select></label>
-      <Button variant="outline" onClick={() => { void events.refetch(); void reviews.refetch() }} disabled={!validRange || events.isFetching}>새로고침</Button>
+      <Button variant="outline" onClick={reloadRecords} disabled={!validRange || events.isFetching}>새로고침</Button>
     </div>
     {!validRange && <p role="alert">시작일과 종료일을 확인해 주세요.</p>}
     {notice && <p role="status" className="text-sm">{notice}</p>}

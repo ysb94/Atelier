@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useBrand } from '@/components/layout/brand-context'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceQueryFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { FilterTabs } from '@/components/ui/filter-tabs'
@@ -129,6 +130,12 @@ export function DataUploadPage() {
 
   return (
     <div>
+      <WorkspaceQueryFeedback
+        queries={kind === 'usage' ? [targetsQuery, codesQuery, assignmentsQuery, usageColumnsQuery]
+          : kind === 'barcodes' ? [stylesQuery, allCodesQuery, fieldsQuery] : []}
+        loadingMessage="업로드 기준 정보를 불러오는 중…"
+        errorMessage="업로드에 필요한 기준 정보를 불러오지 못했습니다."
+      />
       <PageHeader
         title="일괄 업로드"
         description={`${brand.name} 데이터 영역의 상품·코드를 파일로 한 번에 올립니다.`}

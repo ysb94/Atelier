@@ -7,6 +7,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { useQuietReadFailure } from '@/features/home/workspace-request-feedback'
 import { openDirectChat } from '@/lib/supabase/chat'
 import { openConversation } from '@/lib/chat/open-conversation'
 import { chatKeys } from '@/features/chat/use-chat'
@@ -214,6 +216,10 @@ function MeetingScreen({ showHeading }: { showHeading: boolean }) {
   const days = useMemo(() => listMeetingDays(fromKey, visibleDays, todayKey),[fromKey,todayKey,visibleDays])
   const meetings=useCompanyMeetings(days[0]?.key ?? todayKey,days[days.length-1]?.key ?? todayKey)
   const {series,setSeries,rooms,saving,simulating}=meetings
+  const [retryingMeetings, setRetryingMeetings] = useState(false)
+  const [meetingReadAttempt, setMeetingReadAttempt] = useState(0)
+  const meetingReadKey = `meetings:${fromKey}:${visibleDays}:${meetingReadAttempt}`
+  const meetingReadError = useQuietReadFailure(meetingReadKey, !retryingMeetings && meetings.initialError, meetings.readReady)
   const kindInfos = useMemo(() => Object.fromEntries(series.map(item => [item.id, { kind: item.kind ?? 'project' }])), [series])
   const previewSeries = useRef(series); previewSeries.current = series
   useEffect(() => () => {
@@ -527,10 +533,28 @@ function MeetingScreen({ showHeading }: { showHeading: boolean }) {
     setDeleteSeriesId(null)
   }
 
-  if(meetings.loading) return <p role="status" className="p-4 text-sm text-muted-foreground">회의를 불러오는 중입니다.</p>
-  if(!rooms.length) return <div role="alert" className="space-y-2 p-4 text-sm"><p>{meetings.error ?? '등록된 회의실이 없습니다.'}</p><Button onClick={()=>void meetings.refresh()}>다시 불러오기</Button></div>
+  async function retryMeetings() {
+    setRetryingMeetings(true)
+    setMeetingReadAttempt(attempt => attempt + 1)
+    try { await meetings.refresh() } finally { setRetryingMeetings(false) }
+  }
+  const feedback = <WorkspaceFeedback
+    loading={saving ? '회의에 반영하는 중입니다.' : ((meetings.initialLoading && !meetingReadError) || retryingMeetings) && '회의를 불러오는 중입니다.'}
+    error={!saving && !retryingMeetings && (meetings.actionFeedback?.message || (Boolean(meetingReadError) && workspaceReadError(meetingReadError, '회의를 불러오지 못했습니다.')))}
+    errorKey={meetings.actionFeedback ? `meeting-action:${meetings.actionFeedback.key}` : meetingReadKey}
+    onRetry={meetings.actionFeedback ? undefined : retryMeetings} />
+  const placeholder = meetings.loading
+    ? <p role="status" className="p-4 text-sm text-muted-foreground">회의를 불러오는 중입니다.</p>
+    : !rooms.length
+      ? <div role="alert" className="space-y-2 p-4 text-sm">
+          <p>{meetings.error ?? '등록된 회의실이 없습니다.'}</p>
+          <Button onClick={() => void retryMeetings()}>다시 불러오기</Button>
+        </div>
+      : null
   return (
-    <fieldset disabled={saving} className="min-w-0 space-y-4" aria-busy={saving}>
+    <>
+    {feedback}
+    {placeholder ?? <fieldset disabled={saving} className="min-w-0 space-y-4" aria-busy={saving}>
       {showHeading ? <PageHeader title="회의" /> : null}
       {simulating ? <p role="status" className="text-xs text-amber-800">화면 테스트 중입니다. 변경 내용은 실제 회의에 저장되지 않습니다.</p> : <p role="status" className="text-xs text-muted-foreground">{saving?'회의를 저장하는 중입니다.':'준비 회의는 비공개입니다. 일정을 확정하면 멤버에게 참석 요청과 내용을 공유합니다.'}</p>}
       {meetings.error ? <p role="alert" className="rounded-lg border border-danger/30 p-3 text-sm text-danger">{meetings.error}</p> : null}
@@ -1031,7 +1055,8 @@ function MeetingScreen({ showHeading }: { showHeading: boolean }) {
           onConfirm={() => deleteSeriesForever(deleteSeries)}
         />
       ) : null}
-    </fieldset>
+    </fieldset>}
+    </>
   )
 }
 

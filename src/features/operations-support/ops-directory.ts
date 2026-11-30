@@ -87,12 +87,16 @@ export function useOpsDirectory(scope: 'all' | 'head-office' | 'personnel' = 'al
     departmentName,
     loading: allowed && (departmentsQuery.isPending || membersQuery.isPending || (needsEnrollment && enrollmentQuery.isPending) || (scope !== 'all' && Boolean(workforce?.loading))),
     error: departmentsQuery.error || membersQuery.error || enrollmentError || (scope !== 'all' ? workforce?.error : null),
+    initialError: (departmentsQuery.isLoadingError ? departmentsQuery.error : null)
+      || (membersQuery.isLoadingError ? membersQuery.error : null)
+      || (needsEnrollment && enrollmentQuery.isLoadingError ? enrollmentQuery.error : null),
     refetch: () => {
       if (!enabled) return
-      void departmentsQuery.refetch()
-      void membersQuery.refetch()
-      if (scope !== 'all') void workforce?.refresh()
-      if (needsEnrollment) void enrollmentQuery.refetch()
+      return Promise.all([
+        departmentsQuery.refetch(), membersQuery.refetch(),
+        scope !== 'all' ? workforce?.refresh() : undefined,
+        needsEnrollment ? enrollmentQuery.refetch() : undefined,
+      ])
     },
   }
 }

@@ -486,8 +486,13 @@ try {
   assert.equal(await blackPrice.inputValue(),'17.50')
   failPriceReply = true
   await firstPriceRow.getByRole('button',{name:'단가 전송',exact:true}).click()
+  const priceFailure = priceManager.getByRole('alertdialog',{name:'오류가 발생했습니다'})
+  await priceFailure.getByText('단가 회신 결과를 확인하지 못했습니다.',{exact:false}).waitFor()
   await firstPriceRow.getByRole('alert').filter({hasText:'단가를 전송하지 못했습니다.'}).waitFor()
   assert.equal(await managerPricesTab.getByTitle('미확인 건수').textContent(),'1')
+  await priceFailure.getByRole('button',{name:'다시 조회',exact:true}).click()
+  await priceFailure.waitFor({state:'hidden'})
+  assert.equal(await blackPrice.inputValue(),'17.50')
   await firstPriceRow.getByRole('button',{name:'단가 전송',exact:true}).click()
   await firstPriceRow.getByText('전송 완료',{exact:true}).waitFor()
   assert.match(await firstPriceRow.getByText(/^\d+ days$/).getAttribute('class'),/\btext-foreground\b/)

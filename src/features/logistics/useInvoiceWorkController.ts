@@ -167,6 +167,7 @@ export function useInvoiceWorkController() {
     useState<UploadAiProgress>(IDLE_UPLOAD_AI)
   const [isDragging, setIsDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [operationFailure, setOperationFailure] = useState<{ key: string; message: string } | null>(null)
   const [productSaveBlockCount, setProductSaveBlockCount] = useState(0)
   const [productCriteriaRetrying, setProductCriteriaRetrying] = useState(false)
   const [itemCriteriaRetrying, setItemCriteriaRetrying] = useState(false)
@@ -1654,6 +1655,7 @@ export function useInvoiceWorkController() {
     setInspection(null)
     setFileName('')
     setError(null)
+    setOperationFailure(null)
     setProductSaveBlockCount(0)
     setProductCriteriaRetrying(false)
     setItemCriteriaRetrying(false)
@@ -1667,6 +1669,7 @@ export function useInvoiceWorkController() {
   }
   async function handleFile(file: File | undefined) {
     if (!file) return
+    setOperationFailure(null)
     if (!/\.(xlsx|xls|xlsm)$/i.test(file.name)) {
       setError('사방넷에서 내려받은 엑셀 파일(.xlsx, .xls)을 선택해주세요.')
       return
@@ -1728,6 +1731,10 @@ export function useInvoiceWorkController() {
       setUploadPipeline(false)
       setProductAiPipeline(IDLE_UPLOAD_AI)
       workJobRef.current = null
+      setOperationFailure({
+        key: `invoice-file:${generation}`,
+        message: '송장 파일을 읽지 못했습니다. 사방넷 원본 엑셀인지 확인해 주세요.',
+      })
       setError(
         reason instanceof Error
           ? reason.message
@@ -1792,6 +1799,7 @@ export function useInvoiceWorkController() {
     ) {
       return
     }
+    setOperationFailure(null)
     if (!outboundReflectLedger.ok) {
       setOutboundBackupIsError(true)
       setOutboundBackupMessage(
@@ -1849,6 +1857,10 @@ export function useInvoiceWorkController() {
       )
     } catch (reason) {
       setOutboundBackupIsError(true)
+      setOperationFailure({
+        key: `invoice-backup:${Date.now()}`,
+        message: '출고 데이터 반영을 확인하지 못했습니다. 다시 반영하기 전에 출고 기록을 조회해 결과를 확인해 주세요.',
+      })
       setOutboundBackupMessage(
         reason instanceof Error
           ? reason.message
@@ -2065,6 +2077,7 @@ export function useInvoiceWorkController() {
   return {
     workspaceActive,
     todayStepBusyLabel,
+    operationFailure,
     uploadPipeline,
     isParsing,
     brand,

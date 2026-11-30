@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useBrand } from '@/components/layout/brand-context'
 import { SingleBrandOrList } from '@/components/layout/SingleBrandOrList'
 import { CompanyOutboundList } from '@/features/workspace/company-operation-lists'
@@ -1522,13 +1523,7 @@ function measurePageScrollBox() {
   }
 }
 
-function OutboundBusyOverlay({
-  label,
-  hint,
-}: {
-  label: string
-  hint?: string
-}) {
+function OutboundBusyOverlay() {
   const [box, setBox] = useState(measurePageScrollBox)
 
   useLayoutEffect(() => {
@@ -1552,26 +1547,15 @@ function OutboundBusyOverlay({
   if (!box) return null
   return createPortal(
     <div
-      role="status"
-      aria-live="polite"
-      aria-busy="true"
-      className="fixed z-[80] flex flex-col items-center justify-center gap-3 bg-background/80 backdrop-blur-sm"
+      aria-hidden="true"
+      className="fixed z-[80]"
       style={{
         top: box.top,
         left: box.left,
         width: box.width,
         height: box.height,
       }}
-    >
-      <Loader2 className="size-10 animate-spin text-foreground" />
-      <p className="text-2xl font-semibold tracking-wide">불러오는 중</p>
-      <p className="text-sm text-muted-foreground">{label}</p>
-      {hint ? (
-        <p className="max-w-md px-6 text-center text-xs text-muted-foreground/80">
-          {hint}
-        </p>
-      ) : null}
-    </div>,
+    />,
     document.body,
   )
 }
@@ -1781,6 +1765,8 @@ export function OutboundDataPage() {
       (!shipmentsQuery.data && shipmentsQuery.isFetching))
   const refreshingShipments =
     hasSearched && shipmentsQuery.isFetching && Boolean(shipmentsQuery.data)
+  const shipmentSearchFailed = hasSearched && shipmentsQuery.isError &&
+    !shipmentsQuery.isFetching && shipmentsQuery.data === undefined
   const [readyBrandId, setReadyBrandId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -2139,16 +2125,15 @@ export function OutboundDataPage() {
     <div>
       {showLoadingOverlay ? (
         <WorkspaceTabOverlay>
-          <OutboundBusyOverlay
-            label={
-              loadingShipments
-                ? '출고 원장을 불러오는 중'
-                : '출고 현황을 집계하는 중'
-            }
-            hint="건수가 많으면 몇 초 걸릴 수 있습니다. 멈춘 것이 아닙니다."
-          />
+          <OutboundBusyOverlay />
         </WorkspaceTabOverlay>
       ) : null}
+      <WorkspaceFeedback
+        loading={showLoadingOverlay && (loadingShipments ? '출고 원장을 불러오는 중입니다.' : '출고 현황을 집계하는 중입니다.')}
+        error={shipmentSearchFailed && '출고 원장을 불러오지 못했습니다.'}
+        errorKey={shipmentsQuery.errorUpdatedAt}
+        onRetry={shipmentSearchFailed ? () => { void shipmentsQuery.refetch() } : undefined}
+      />
       <PageHeader
         title="운영 현황"
         description="출고 수량은 DB 원장입니다. 손익 금액은 테스트용이며 저장하지 않습니다."

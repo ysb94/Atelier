@@ -10,6 +10,7 @@ import {
   Upload,
 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 
 import { Badge } from '@/components/ui/badge'
 
@@ -64,6 +65,7 @@ export function InvoiceWorkView({ model }: { model: InvoiceWorkModel }) {
     workspaceActive,
     todayStepBusyLabel,
     uploadPipeline,
+    operationFailure,
     isParsing,
     brand,
     activeView,
@@ -211,18 +213,20 @@ export function InvoiceWorkView({ model }: { model: InvoiceWorkModel }) {
     applyGiftSourceSession,
     applyGiftSourcePersist,
   } = model
+  const failedFileChecks = uploadPipeline
+    ? [backedUpLookupQuery, productNameExclusionsQuery].filter(query => query.isError && !query.isFetching)
+    : []
+  const fileChecksFailed = failedFileChecks.length > 0
   return (
     <div>
-      {workspaceActive && todayStepBusyLabel ? (
-        <TodayStepBusyOverlay
-          label={todayStepBusyLabel}
-          hint={
-            uploadPipeline || isParsing
-              ? '전 단계 계산과 AI 추천이 끝날 때까지 이 화면을 유지합니다. 자리를 비워도 됩니다.'
-              : undefined
-          }
-        />
-      ) : null}
+      {workspaceActive && todayStepBusyLabel && !fileChecksFailed ? <TodayStepBusyOverlay /> : null}
+      <WorkspaceFeedback
+        loading={workspaceActive && activeView === 'today' && !fileChecksFailed && (outboundBackupBusy ? '출고 데이터에 반영하는 중입니다.' : todayStepBusyLabel)}
+        error={activeView === 'today' && (operationFailure?.message || (fileChecksFailed && '송장 파일 확인에 필요한 조회를 완료하지 못했습니다.'))}
+        errorKey={operationFailure?.key ?? (fileChecksFailed ? `invoice-checks:${Math.max(...failedFileChecks.map(query => query.errorUpdatedAt))}` : undefined)}
+        onRetry={!operationFailure && fileChecksFailed
+          ? () => { failedFileChecks.forEach(query => { void query.refetch() }) } : undefined}
+      />
       <PageHeader
         title="온라인 송장작업"
         description={`${brand.name} 사방넷 주문 파일을 확인하고 CJ 업로드용 엑셀로 바꾸는 작업 공간입니다.`}

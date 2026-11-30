@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { workspaceWriteError } from '@/features/home/workspace-request-feedback'
 import { Input } from '@/components/ui/input'
 import type { ChatDirectoryPerson } from '@/lib/inbox/types'
 import { createGroupChat, openDirectChat } from '@/lib/supabase/chat'
@@ -38,6 +40,7 @@ export function ChatNewRoomView({
   const [roomName, setRoomName] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [createError, setCreateError] = useState<string | false>(false)
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -64,6 +67,7 @@ export function ChatNewRoomView({
   async function create() {
     if (pending) return
     setError(null)
+    setCreateError(false)
     setPending(true)
     try {
       if (selectedPeople.length === 1) {
@@ -87,6 +91,7 @@ export function ChatNewRoomView({
       onCreated(roomId, name)
     } catch (caught) {
       setError(errorText(caught))
+      setCreateError(workspaceWriteError(caught, '채팅방을 열지 못했습니다.', '채팅 목록에서 방이 생성됐는지 확인해 주세요.'))
     } finally {
       setPending(false)
     }
@@ -94,6 +99,11 @@ export function ChatNewRoomView({
 
   return (
     <>
+      <WorkspaceFeedback
+        loading={pending ? '채팅방을 여는 중입니다.' : directory.isLoading && '동료 명단을 불러오는 중입니다.'}
+        error={createError || (directory.isLoadingError && !directory.isFetching && workspaceReadError(directory.error, '동료 명단을 불러오지 못했습니다.'))}
+        errorKey={createError ? 'create-chat' : directory.errorUpdatedAt}
+        onRetry={createError ? undefined : () => { void directory.refetch() }} />
       <header className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-2">
         <Button
           type="button"

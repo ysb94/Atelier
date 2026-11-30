@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { useBrand } from '@/components/layout/brand-context'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceQueryFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -431,6 +432,8 @@ export function SabangnetCodePage() {
 
   return (
     <div>
+      <WorkspaceQueryFeedback queries={[productsQuery, stylesQuery, fieldsQuery]}
+        loadingMessage="사방넷 코드를 불러오는 중…" errorMessage="사방넷 코드 정보를 불러오지 못했습니다." />
       <PageHeader
         title="사방넷 코드 관리"
         description={`${brand.name}의 사방넷 코드와 SKU 단위 M번호 연결을 관리합니다.`}

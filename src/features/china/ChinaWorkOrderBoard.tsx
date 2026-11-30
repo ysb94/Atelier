@@ -1,3 +1,4 @@
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useCallback, useEffect, useState } from 'react'
 import { ChinaAssignmentWarning } from './ChinaAssignmentWarning'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -118,7 +119,15 @@ function fileTime(value: string | null) {
   return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
 }
 
-export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage }: { groups: readonly WorkOrderGroup[]; brandById: ReadonlyMap<string, { name: string }>; emptyMessage: string }) {
+export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoading, listError, listAttempt, retryList }: {
+  groups: readonly WorkOrderGroup[]
+  brandById: ReadonlyMap<string, { name: string }>
+  emptyMessage: string
+  listLoading: boolean
+  listError: boolean
+  listAttempt: number
+  retryList: () => void
+}) {
   useRenderWatch('ChinaWorkOrderBoard')
   const queryClient = useQueryClient()
   const [receivingId, setReceivingId] = useState<string | null>(null)
@@ -188,7 +197,17 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage }: { group
       setHandingOffId(null)
     }
   }
+  const actionBusy = handingOffId || receivingId || Object.values(choices).some(choice => choice.saving)
+  const actionError = handoffError || receiveError
   return <Card className="overflow-hidden">
+    <WorkspaceFeedback
+      loading={actionBusy && !bulk.dialog ? (receivingId ? '작업 지시서를 받는 중입니다.' : '업무 배정을 저장하는 중입니다.') :
+        listLoading && '작업 지시서를 불러오는 중입니다.'}
+      error={actionError ? '업무 처리 결과를 확인하지 못했습니다. 최신 목록에서 반영 여부를 확인해 주세요.' :
+        listError && '작업 지시서를 불러오지 못했습니다. 다시 조회해 주세요.'}
+      errorKey={actionError ? undefined : listAttempt}
+      onRetry={retryList}
+    />
     <div role="region" aria-label="중국팀 작업 지시서 목록" tabIndex={0} className="overflow-x-auto">
       <table className="w-full min-w-[1280px] table-fixed border-collapse text-sm">
         <colgroup><col className="w-[24%]" /><col className="w-[8%]" /><col className="w-[18%]" /><col className="w-[41%]" /><col className="w-[9%]" /></colgroup>

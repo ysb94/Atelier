@@ -51,6 +51,7 @@ import { matchesDraftFolder, UNASSIGNED_DRAFT_FOLDER_LABEL } from './draft-folde
 import { DraftSheetRow, type DraftConfirmFlag } from './DraftSheetRow'
 import { DraftBoardView } from './DraftBoardView'
 import { DraftLoadingProvider, useDraftLoading } from './DraftLoading'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
 import { useDraftSheetLayout } from './draft-sheet-layout'
 import { useDraftPriceRequests } from './useDraftPriceRequests'
 import { useDraftPriceDestinations } from './use-draft-price-destinations'
@@ -110,7 +111,7 @@ export function CompanyDraftsPage() {
 
 function CompanyDraftsContent() {
   useRenderWatch('CompanyDraftsPage')
-  const { brands, brandById, loading: brandsLoading } = useCompanyBrandScope()
+  const { brands, brandById, loading: brandsLoading, error: brandsError } = useCompanyBrandScope()
   const { profile, session } = useAuth()
   const workAccess = useBasicWorkAccess()
   const navigate = useNavigate()
@@ -505,6 +506,12 @@ function CompanyDraftsContent() {
 
   return (
     <div>
+      <WorkspaceFeedback
+        error={draftsQuery.isLoadingError && !draftsQuery.isFetching
+          ? workspaceReadError(draftsQuery.error, '기획안 목록을 불러오지 못했습니다.')
+          : !brandsLoading && !brands.length && brandsError ? '기획안 브랜드 목록을 불러오지 못했습니다.' : false}
+        onRetry={draftsQuery.isLoadingError ? () => { void draftsQuery.refetch() } : undefined}
+      />
       <DraftBrandScopeBar
         brandScope={brandScope}
         allScopeCounts={allScopeCounts}

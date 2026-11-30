@@ -30,6 +30,8 @@ import { hasPermission } from '@/lib/company/permissions'
 import { canAccessBrandManagement } from '@/lib/company/capabilities'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { emptyList } from '@/lib/utils'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback } from '@/features/operations-support/operation-feedback'
 
 export function BrandSelectPage() {
   useRenderWatch('BrandSelectPage')
@@ -69,7 +71,9 @@ function BrandSelectPageContent() {
     data,
     isLoading,
     isError,
+    isLoadingError,
     error,
+    refetch,
   } = useQuery({
     queryKey: ['brands'],
     queryFn: getBrands,
@@ -167,6 +171,15 @@ function BrandSelectPageContent() {
 
   return (
     <div>
+      <WorkspaceFeedback
+        loading={saveMutation.isPending ? '브랜드를 저장하는 중…' : deleteMutation.isPending ? '브랜드를 삭제하는 중…' : isLoading && '브랜드 목록을 불러오는 중…'}
+        error={saveMutation.isError && formError ? operationWriteFeedback(saveMutation.error, '브랜드를 저장하지 못했습니다. 편집창에서 안내를 확인해 주세요.')
+          : deleteMutation.isError && deleteError ? operationWriteFeedback(deleteMutation.error, '브랜드를 삭제하지 못했습니다.')
+          : isLoadingError && workspaceReadError(error, '브랜드 목록을 불러오지 못했습니다.')}
+        errorKey={saveMutation.isError && formError ? `brand-save:${saveMutation.submittedAt}`
+          : deleteMutation.isError && deleteError ? `brand-delete:${deleteMutation.submittedAt}` : 'brand-list'}
+        onRetry={isLoadingError && !formError && !deleteError ? () => void refetch() : undefined}
+      />
       <div>
         <div className="mb-10 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>

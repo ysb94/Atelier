@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -41,7 +42,7 @@ import {
 import type { CargoLineListValues } from '@/lib/cargo/line-list'
 import type { CargoInboundStage } from '@/lib/cargo/inbound'
 import { useRenderWatch } from '@/lib/diagnostics'
-import { diagnosticOperation } from '@/lib/diagnostics/workflow-trace'
+import { diagnosticError, diagnosticOperation } from '@/lib/diagnostics/workflow-trace'
 import { WAREHOUSE_SHEET_SYNC_BRAND_SLUG } from '@/lib/warehouse/sheet-sync'
 import { companyQueryKey } from '@/lib/workspace/query-keys'
 import { cn, formatNumber } from '@/lib/utils'
@@ -186,7 +187,7 @@ function stageEmptyMessage(stage: CargoInboundStage) {
 export function CompanyCargoInboundPage() {
   useRenderWatch('CompanyCargoInboundPage')
   const queryClient = useQueryClient()
-  const { brands, brandById, brandBySlug } = useCompanyBrandScope()
+  const { brands, brandById, brandBySlug, loading: brandsLoading, error: brandsError } = useCompanyBrandScope()
   const warehouseBrandId = brandBySlug.get(WAREHOUSE_SHEET_SYNC_BRAND_SLUG)?.id
   const [searchParams, setSearchParams] = useSearchParams()
   const [search, setSearch] = useState('')
@@ -206,6 +207,29 @@ export function CompanyCargoInboundPage() {
     enabled: brandIds.length > 0,
   })
   const registerMutation = useMutation({ mutationFn: saveCargoInbound })
+  const completionMutation = useMutation({
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async ({ inboundDate, note }: { inboundDate: string; note: string }) => {
+      if (!selectedItem || selectedItem.stage === 'done') return
+      const { brandId, id: shipmentId, stage } = selectedItem
+      const scheduleChanged = inboundDate !== selectedItem.scheduledInboundAt ||
+        note.trim() !== (selectedItem.portContactNote ?? '').trim()
+      await diagnosticOperation('app', 'cargo_inbound_complete', async trace => {
+        trace.step('save_completion')
+        await completeCargoInbound({
+          brandId,
+          shipmentId,
+          stage,
+          schedule: scheduleChanged ? { inboundDate, note } : undefined,
+        }, trace.context())
+        await trace.run('refresh_queries', () => queryClient.invalidateQueries({ queryKey: ['cargo-inbounds'] }), {
+          writeOutcome: 'committed',
+        })
+        selectTab('done')
+      })
+    },
+  })
   const scheduleMutation = useMutation({
     mutationFn: (input: {
       brandId: string
@@ -401,23 +425,7 @@ export function CompanyCargoInboundPage() {
   }
 
   async function handleComplete(inboundDate: string, note: string) {
-    if (!selectedItem || selectedItem.stage === 'done') return
-    const { brandId, id: shipmentId, stage } = selectedItem
-    const scheduleChanged = inboundDate !== selectedItem.scheduledInboundAt ||
-      note.trim() !== (selectedItem.portContactNote ?? '').trim()
-    await diagnosticOperation('app', 'cargo_inbound_complete', async trace => {
-      trace.step('save_completion')
-      await completeCargoInbound({
-        brandId,
-        shipmentId,
-        stage,
-        schedule: scheduleChanged ? { inboundDate, note } : undefined,
-      }, trace.context())
-      await trace.run('refresh_queries', () => queryClient.invalidateQueries({ queryKey: ['cargo-inbounds'] }), {
-        writeOutcome: 'committed',
-      })
-      selectTab('done')
-    })
+    await completionMutation.mutateAsync({ inboundDate, note })
   }
 
   async function handleDelete(item: CargoInboundItem) {
@@ -483,8 +491,33 @@ export function CompanyCargoInboundPage() {
     if (complete) selectTab('done')
   }
 
+  const onList = !adding && !selectedItem
+  const listFailed = onList && (brandsError || (cargoQuery.isError && !cargoQuery.isFetching && cargoQuery.data === undefined))
+  const registerFailure = registerMutation.error instanceof Error && registerMutation.error.cause !== undefined
+  const completionFailure = completionMutation.error instanceof Error && completionMutation.error.cause !== undefined
+  const writeFailure = adding && registerFailure ? {
+    key: `cargo-register:${registerMutation.submittedAt}`,
+    message: diagnosticError(registerMutation.error).errorCode === '57014'
+      ? '화물 품목 저장 시간이 초과됐습니다. 입력한 내용을 확인한 뒤 다시 등록해 주세요.'
+      : '화물 등록을 완료하지 못했습니다. 다시 저장하기 전에 화물 입고 목록에서 등록 여부를 확인해 주세요.',
+  } : selectedItem && completionFailure ? {
+    key: `cargo-complete:${completionMutation.submittedAt}`,
+    message: '화물 입고 완료를 확인하지 못했습니다. 다시 처리하기 전에 목록에서 화물 상태를 확인해 주세요.',
+  } : null
+
   return (
     <div>
+      <WorkspaceFeedback
+        loading={registerMutation.isPending ? '화물을 등록하는 중입니다.' : completionMutation.isPending
+          ? '화물 입고를 완료하는 중입니다.' : onList && (brandsLoading || cargoQuery.isLoading)
+            ? '화물 입고 목록을 불러오는 중입니다.' : false}
+        error={writeFailure?.message || (listFailed && '화물 입고 목록을 불러오지 못했습니다.')}
+        errorKey={writeFailure?.key ?? `cargo-list:${cargoQuery.errorUpdatedAt}`}
+        onRetry={!writeFailure && listFailed ? () => {
+          if (brandsError) void queryClient.invalidateQueries({ queryKey: ['brands'] })
+          else void cargoQuery.refetch()
+        } : undefined}
+      />
       <PageHeader
         title="화물 입고"
         description="선적된 화물부터 입고일 협의, 창고 자리 정리까지 단계별로 봅니다."
@@ -493,14 +526,20 @@ export function CompanyCargoInboundPage() {
       {adding ? (
         <CargoInboundAddPanel
           canRegister={Boolean(warehouseBrandId)}
-          onCancel={() => setAdding(false)}
+          onCancel={() => {
+            setAdding(false)
+            registerMutation.reset()
+          }}
           onRegister={handleRegister}
         />
       ) : selectedItem ? (
         <CargoInboundDetailPanel
           item={selectedItem}
           deleting={deletingId === selectedItem.id}
-          onBack={() => setSelectedId(null)}
+          onBack={() => {
+            setSelectedId(null)
+            completionMutation.reset()
+          }}
           onDelete={() => handleDelete(selectedItem)}
           onSaveInboundDate={handleSaveInboundDate}
           onComplete={handleComplete}
@@ -637,13 +676,13 @@ export function CompanyCargoInboundPage() {
             </p>
           ) : null}
 
-          {cargoQuery.isError ? (
+          {brandsError || cargoQuery.isError ? (
             <Card className="px-4 py-10 text-center text-sm text-danger">
               {cargoQuery.error instanceof Error
                 ? cargoQuery.error.message
                 : '화물 입고 목록을 불러오지 못했습니다.'}
             </Card>
-          ) : cargoQuery.isLoading ? (
+          ) : brandsLoading || cargoQuery.isLoading ? (
             <Card className="px-4 py-10 text-center text-sm text-muted-foreground">
               화물 입고 목록을 불러오는 중...
             </Card>

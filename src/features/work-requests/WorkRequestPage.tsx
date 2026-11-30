@@ -1,6 +1,8 @@
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { DepartmentWorkBoard } from './DepartmentWorkBoard'
 import { WorkRequestCancellation } from './WorkRequestCancellation'
 import { useWorkRequests } from './use-work-requests'
+import { useFeedbackRead } from './use-feedback-read'
 import {
   Fragment,
   useEffect,
@@ -2078,6 +2080,14 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   const internal = !personal && !detailId && searchParams.get('mode') === 'new'
   const visualSettings = useWorkRequestSettings(owner === 'design')
   const storage=useWorkRequests(owner, auxiliary ? undefined : detailId, !auxiliary && !detailId, visualSettings.data?.categoryWorkflowAvailable)
+  const settingsRead = useFeedbackRead()
+  const retrySettings = () => { void settingsRead.run(() => visualSettings.refetch()) }
+  const [requestRead, setRequestRead] = useState({ pending: false, attempt: 0 })
+  async function retryRequest() {
+    setRequestRead(read => ({ pending: true, attempt: read.attempt + 1 }))
+    try { await storage.retry() }
+    finally { setRequestRead(read => ({ ...read, pending: false })) }
+  }
   const visualCategories = visualSettings.data?.categories ?? DEFAULT_VISUAL_CATEGORIES
   const activeSupervisorIds = visualSettings.data?.activeSupervisorIds ?? emptyList<string>()
   const finalApprovalEnabled = owner === 'design' && Boolean(visualSettings.data?.supervisorIds?.length)
@@ -3205,22 +3215,41 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
     )
   }
 
+  const showRequestRead = Boolean(detailId || auxiliary || view.kind === 'new' || view.kind === 'edit')
+  const needsVisualSettings = owner === 'design' && showRequestRead
+  const finalFailure = finalApproval.isError && finalApproval.variables?.request.id === detailId &&
+    finalApproval.error.message !== '업무를 다시 불러온 뒤 처리해 주세요.'
+  const writeFailed = storage.saveError || finalFailure
+  const settingsFailed = needsVisualSettings && !settingsRead.pending &&
+    (visualSettings.isLoadingError || (visualSettings.isError && settingsRead.failedAt === visualSettings.errorUpdatedAt))
+  const requestFailed = showRequestRead && !requestRead.pending && storage.initialLoadError
+  const requestFeedback = <WorkspaceFeedback
+    loading={storage.saving || finalApproval.isPending ? '업무를 저장하는 중입니다.' :
+      ((showRequestRead && (storage.loading || requestRead.pending)) || (needsVisualSettings && (visualSettings.isLoading || settingsRead.pending))) && '업무 정보를 불러오는 중입니다.'}
+    error={writeFailed ? '업무 처리 결과를 확인하지 못했습니다. 다시 처리하기 전에 최신 업무 기록에서 반영 여부를 확인해 주세요.' :
+      settingsFailed ? '작업 요청 설정을 불러오지 못했습니다. 다시 조회해 주세요.' :
+      requestFailed && '업무 정보를 불러오지 못했습니다. 다시 조회해 주세요.'}
+    errorKey={finalFailure ? finalApproval.submittedAt : settingsFailed ? settingsRead.attempt : `${detailId ?? owner}:${requestRead.attempt}`}
+    onRetry={settingsFailed && !writeFailed ? retrySettings : detailId || auxiliary ? () => { void retryRequest() } : undefined}
+  />
+
   if (!auxiliary && (view.kind === 'list' || view.kind === 'detail')) return <>
+    {requestFeedback}
     {!personal && owner === 'design' && visualSettings.data?.categoryWorkflowAvailable && <VisualWorkflowNotificationList />}
     {!personal && <DepartmentWorkBoard owner={owner} activeSupervisorIds={activeSupervisorIds}
-      finalApprovalEnabled={finalApprovalEnabled} directoryMembers={storage.directoryMembers} />}
+      finalApprovalEnabled={finalApprovalEnabled} directoryMembers={storage.directoryMembers} feedbackEnabled={!detailId} />}
     {personal && storage.loading && <p role="status" className="p-4 text-sm text-muted-foreground">요청 상세를 불러오는 중...</p>}
     {storage.error && <div role="alert" className="flex flex-wrap items-center gap-2 p-4 text-danger">
       {storage.error}
-      <Button type="button" variant="outline" size="sm" onClick={() => void storage.retry()}>다시 조회</Button>
+      <Button type="button" variant="outline" size="sm" onClick={() => void retryRequest()}>다시 조회</Button>
       {personal && <Button type="button" variant="outline" size="sm" onClick={() => goToView({ type: 'closeDetail' })}>목록으로 돌아가기</Button>}
     </div>}
     {renderDetailPanel()}
     {acceptingRequest && <WorkRequestAcceptDialog request={acceptingRequest} selfId={selfId} teamMembers={teamMembers} onClose={() => setAcceptRequestId(null)} onConfirm={decision => acceptRequest(acceptingRequest, decision)} />}
   </>
 
-  if (storage.loading) return <p role="status" className="p-4 text-sm text-muted-foreground">업무와 권한을 불러오는 중...</p>
-  if (storage.loadError) return <Card><CardContent className="p-5"><p role="alert" className="text-sm text-danger">{storage.error}</p><Button className="mt-3" onClick={()=>void storage.retry()}>다시 조회</Button></CardContent></Card>
+  if (storage.loading) return <>{requestFeedback}<p role="status" className="p-4 text-sm text-muted-foreground">업무와 권한을 불러오는 중...</p></>
+  if (storage.loadError) return <>{requestFeedback}<Card><CardContent className="p-5"><p role="alert" className="text-sm text-danger">{storage.error}</p><Button className="mt-3" onClick={() => void retryRequest()}>다시 조회</Button></CardContent></Card></>
   if (view.kind === 'list' || view.kind === 'detail') {
     const managerStats = [
       {
@@ -3289,6 +3318,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
 
     return (
       <div ref={pageTopRef}>
+        {requestFeedback}
         {storage.error?<p role="alert" className="mb-3 rounded-xl border border-danger/30 bg-card p-3 text-sm text-danger">{storage.error}<button type="button" className="ml-2 underline" onClick={()=>void storage.retry()}>다시 조회</button></p>:null}
         {storage.saving?<p role="status" className="mb-3 text-sm text-muted-foreground">서버에 저장 중...</p>:null}
         {!internal && !storage.managerAvailable?<p role="status" className="mb-3 rounded-xl border border-border bg-card p-3 text-sm text-muted-foreground">이 부서의 업무 관리 담당자 지정이 필요합니다. 요청은 대기 상태로 저장되며 자동 수락되지 않습니다.</p>:null}
@@ -3909,7 +3939,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
       </div>}
       {owner === 'design' && visualSettings.isError && <div className="flex flex-wrap items-center gap-2 text-sm text-danger">
         <p role="alert">총괄 관리자 설정을 불러오지 못했습니다.</p>
-        <Button type="button" variant="outline" size="sm" onClick={() => void visualSettings.refetch()}>설정 다시 조회</Button>
+        <Button type="button" variant="outline" size="sm" onClick={retrySettings}>설정 다시 조회</Button>
       </div>}
       {flashMessage && (
           <div className="flex items-start gap-3 rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-sm text-success">
@@ -4303,6 +4333,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
 
   return (
     <div ref={pageTopRef}>
+        {requestFeedback}
         {storage.error?<p role="alert" className="mb-3 rounded-xl border border-danger/30 bg-card p-3 text-sm text-danger">{storage.error}<button type="button" className="ml-2 underline" onClick={()=>void storage.retry()}>다시 조회</button></p>:null}
         {storage.saving?<p role="status" className="mb-3 text-sm text-muted-foreground">서버에 저장 중...</p>:null}
         {!internal && (!personal || detailId) && !storage.managerAvailable?<p role="status" className="mb-3 rounded-xl border border-border bg-card p-3 text-sm text-muted-foreground">이 부서의 업무 관리 담당자 지정이 필요합니다. 요청은 대기 상태로 저장되며 자동 수락되지 않습니다.</p>:null}
@@ -4325,7 +4356,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
         {owner === 'design' && (visualSettings.isPending || visualSettings.error || !visualSettings.data?.available) ? (
           <div role={visualSettings.error ? 'alert' : 'status'} className="mb-5 rounded-xl border border-border bg-card p-4 text-sm">
             {visualSettings.isPending ? '분류 설정을 불러오는 중…' : visualSettings.error ? `분류 설정 조회 실패: ${visualSettings.error.message}` : '분류 설정·자동 배정의 서버 연결이 아직 적용되지 않았습니다. 서버 적용 후 등록할 수 있습니다.'}
-            {!visualSettings.isPending ? <Button type="button" size="sm" variant="outline" className="ml-3" onClick={() => void visualSettings.refetch()}>다시 조회</Button> : null}
+            {!visualSettings.isPending ? <Button type="button" size="sm" variant="outline" className="ml-3" onClick={retrySettings}>다시 조회</Button> : null}
           </div>
         ) : null}
         {Object.keys(errors).length > 0 ? (

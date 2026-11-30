@@ -4,6 +4,8 @@ import { useSearchParams } from 'react-router-dom'
 import { CircleCheck, CircleDashed, CircleDot, GripVertical, MessageSquare, Plus, Settings2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { useQuietReadFailure, workspaceWriteError } from '@/features/home/workspace-request-feedback'
 import { chatKeys } from '@/features/chat/use-chat'
 import { readPollInterval, sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { listPersonalWorkCards, personalWorkAction, personalWorkErrorMessage, personalWorkOwner, personalWorkUnavailable,
@@ -69,13 +71,21 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
   const [order, setOrder] = useState<string[]>([])
   const [announcement, setAnnouncement] = useState('')
   const [error, setError] = useState('')
+  const [actionFeedback, setActionFeedback] = useState<{ message: string; key: number } | null>(null)
+  const [readAttempt, setReadAttempt] = useState(0)
+  const [reading, setReading] = useState(false)
+  const actionAttempt = useRef(0)
   const [pending, setPending] = useState(false)
   const inFlight = useRef(false)
   const moveAttempt = useRef<{ key: string; command: string }>(null)
   const [creating, setCreating] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const relatedOpenAttempt = useRef(0)
-  useEffect(() => () => { relatedOpenAttempt.current++ }, [active, actorId])
+  useEffect(() => {
+    if (!active) setReading(false)
+    const openAttempt = relatedOpenAttempt
+    return () => { openAttempt.current++ }
+  }, [active, actorId])
   const [recipientIds, setRecipientIds] = useState(() => loadFeedbackRecipients(actorId))
   const [feedbackDrop, setFeedbackDrop] = useState<{ cardId: string; revision: number } | null>(null)
   const [feedbackSettings, setFeedbackSettings] = useState(false)
@@ -92,12 +102,21 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
   const feedbackCard = cards.find(card => card.id === feedbackDrop?.cardId)
   const ownCards = cards.filter(card => card.assignee_id === actorId).sort((first, second) => order.indexOf(first.id) - order.indexOf(second.id))
   const ready = Boolean(actorId) && query.isSuccess
+  const initialError = useQuietReadFailure(`my-work:${actorId}:${readAttempt}`,
+    !reading && query.isLoadingError && !personalWorkUnavailable(query.error) && query.error, query.isSuccess)
+  async function reloadCards() {
+    setActionFeedback(null)
+    setReading(true)
+    setReadAttempt(attempt => attempt + 1)
+    try { await query.refetch() } finally { setReading(false) }
+  }
 
   async function save(input: PersonalWorkInput) {
     if (inFlight.current) throw new Error('업무를 처리하는 중입니다.')
     inFlight.current = true
     setPending(true)
     setError('')
+    setActionFeedback(null)
     try {
       await personalWorkAction(input)
       if (input.action !== 'submit') void cache.invalidateQueries({ queryKey: chatKeys.rooms })
@@ -105,6 +124,10 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
         void cache.invalidateQueries({ queryKey: personalWorkFeedbackKey(actorId) })
       }
       setAnnouncement('업무에 반영했습니다.')
+    } catch (failure) {
+      const message = workspaceWriteError(failure, '업무에 반영하지 못했습니다.', '업무 목록을 다시 조회해 현재 상태를 확인해 주세요.')
+      if (message) setActionFeedback({ message, key: ++actionAttempt.current })
+      throw failure
     } finally {
       await cache.invalidateQueries({ queryKey: key })
       inFlight.current = false
@@ -159,6 +182,7 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
     if (!active || !actorId) return
     const attempt = ++relatedOpenAttempt.current
     setError('')
+    setActionFeedback(null)
     const feedbackId = item.noticeId ?? feedbackNotices.rows?.find(notice => notice.card_id === item.id
       && notice.round === item.round && !notice.resolved_at)?.id
     if (feedbackId) {
@@ -176,16 +200,25 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
       next.delete(PERSONAL_WORK_FEEDBACK_PARAM)
       return next
     }, { replace: true })
-    const latest = await query.refetch()
+    setReading(true)
+    const latest = await query.refetch().finally(() => {
+      if (attempt === relatedOpenAttempt.current) setReading(false)
+    })
     if (attempt !== relatedOpenAttempt.current) return
     if (latest.isError || !latest.data?.some(card => card.id === item.id)) {
       setError('업무 상세를 불러오지 못했습니다. 최신 목록을 다시 확인해 주세요.')
+      setActionFeedback({ message: '업무 상세를 불러오지 못했습니다. 목록을 다시 조회해 주세요.', key: ++actionAttempt.current })
       return
     }
     setSelectedId(item.id)
   }
 
   return <section aria-label="내 업무 보드">
+    {active && <WorkspaceFeedback
+      loading={pending ? '업무에 반영하는 중입니다.' : Boolean(actorId && ((query.isLoading && !initialError) || reading || (noticeId && noticeDetail.isLoading))) && '내 업무를 불러오는 중입니다.'}
+      error={!pending && (actionFeedback?.message || (Boolean(initialError) && !reading && workspaceReadError(initialError, '내 업무를 불러오지 못했습니다.')))}
+      errorKey={actionFeedback ? `my-work-action:${actionFeedback.key}` : `my-work-read:${readAttempt}`}
+      onRetry={actionFeedback ? undefined : reloadCards} />}
     <p className="sr-only" role="status">{announcement}</p>
     {showNoticeStatus && <section aria-label="피드백 요청 알림" className="mb-3 rounded-lg border border-border bg-card p-4">
       <div className="flex items-start justify-between gap-3">
@@ -206,7 +239,7 @@ export function MyWorkBoard({ feedbackActorId: actorId, active = true, noticeId,
     {actorId && query.isPending && <p role="status" className="mb-3 text-sm text-muted-foreground">내 업무를 불러오는 중입니다.</p>}
     {query.isError && <div className="mb-3 flex flex-wrap items-center gap-2" role="alert">
       <p className="text-sm text-muted-foreground">{personalWorkUnavailable(query.error) ? '내 업무 서버 연결 대기 중입니다.' : '내 업무를 불러오지 못했습니다.'}</p>
-      <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>다시 불러오기</Button>
+      <Button type="button" variant="outline" size="sm" onClick={() => void reloadCards()}>다시 불러오기</Button>
     </div>}
     {error && <p className="mb-3 text-sm text-danger" role="alert">{error}</p>}
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

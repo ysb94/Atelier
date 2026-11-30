@@ -85,6 +85,7 @@ import { useRenderWatch } from '@/lib/diagnostics'
 import { cn, formatNumber } from '@/lib/utils'
 import { isUnassignedReleaseFolder } from './release-schedule-preview'
 import { DraftLoadingProvider, useDraftLoading } from './DraftLoading'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
 
 const EMPTY_STYLES: Style[] = []
 const DRAFT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
@@ -312,6 +313,9 @@ function NewDraft() {
     const failed = (!brand && error) || (needsFolder && seasons.isError)
     return (
       <div className="space-y-4 py-16 text-center">
+        <WorkspaceFeedback
+          error={failed && '기획안 추가 위치를 불러오지 못했습니다. 목록에서 다시 열어 주세요.'}
+        />
         <p role="alert" className="text-sm text-danger">{failed
           ? '기획안 추가 위치를 불러오지 못했습니다. 목록에서 다시 열어 주세요.'
           : '선택한 브랜드 또는 출시 폴더를 찾을 수 없습니다. 목록에서 다시 선택해 주세요.'}</p>
@@ -620,6 +624,10 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   if (!isNew && draftQuery.isError) {
     return (
       <div className="space-y-4 py-16 text-center">
+        <WorkspaceFeedback
+          error={!draftQuery.isFetching && workspaceReadError(draftQuery.error, '기획안을 불러오지 못했습니다.')}
+          onRetry={() => { void draftQuery.refetch() }}
+        />
         <p className="text-sm text-danger">
           {draftQuery.error instanceof Error
             ? draftQuery.error.message

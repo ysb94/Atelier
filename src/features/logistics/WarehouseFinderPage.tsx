@@ -6,6 +6,7 @@ import { SingleBrandOrList } from '@/components/layout/SingleBrandOrList'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -190,6 +191,7 @@ export function WarehouseFinderPage() {
   const [mode, setMode] = useState<WarehouseFinderSearchMode>('product')
   const [draft, setDraft] = useState('')
   const [submitted, setSubmitted] = useState('')
+  const [requestedSearch, setRequestedSearch] = useState<{ mode: WarehouseFinderSearchMode; query: string } | null>(null)
   const [history, setHistory] = useState<WarehouseFinderHistoryItem[]>([])
   const [suggestionsOpen, setSuggestionsOpen] = useState(false)
   const [locationBase, setLocationBase] = useState<string | null>(null)
@@ -222,6 +224,10 @@ export function WarehouseFinderPage() {
     queryFn: () => listWarehouseFinderInbounds(brand.id, locationBase ?? ''),
     enabled: Boolean(locationBase),
   })
+  const explicitSearch = requestedSearch?.mode === mode && requestedSearch.query === submitted
+  useEffect(() => {
+    if (explicitSearch && searchQuery.isSuccess && !searchQuery.isFetching) setRequestedSearch(null)
+  }, [explicitSearch, searchQuery.isSuccess, searchQuery.isFetching])
 
   useEffect(() => {
     if (!tabActive) return
@@ -245,6 +251,7 @@ export function WarehouseFinderPage() {
     setMode(nextMode)
     setDraft(nextQuery)
     setSubmitted(trimmed)
+    setRequestedSearch(trimmed ? { mode: nextMode, query: trimmed } : null)
     if (!trimmed) return
     const nextHistory = pushWarehouseFinderHistory(history, {
       mode: nextMode,
@@ -269,9 +276,24 @@ export function WarehouseFinderPage() {
     suggestionsOpen &&
     Boolean(draft.trim()) &&
     (searchQuery.isFetching || productSuggestions.length > 0)
+  const inboundFailed = Boolean(locationBase) && inboundQuery.isError && !inboundQuery.isFetching && inboundQuery.data === undefined
+  const searchFailed = explicitSearch && searchQuery.isError && !searchQuery.isFetching
+  const setFailed = setQuery.isError && !setQuery.isFetching && setQuery.data === undefined
+  const readFailure = locationBase
+    ? (inboundFailed ? { query: inboundQuery, key: 'inbounds', message: '자리 입고 이력을 불러오지 못했습니다.' } : null)
+    : searchFailed ? { query: searchQuery, key: 'search', message: '창고 검색에 실패했습니다.' }
+      : setFailed ? { query: setQuery, key: 'set', message: '창고 정보를 불러오지 못했습니다.' } : null
 
   return (
     <div className="mx-auto w-full max-w-xl">
+      <WorkspaceFeedback
+        loading={locationBase ? inboundQuery.isLoading && '자리 입고 이력을 불러오는 중입니다.'
+          : explicitSearch && searchQuery.isFetching ? '창고를 검색하는 중입니다.'
+            : setQuery.isLoading && '창고 정보를 불러오는 중입니다.'}
+        error={readFailure?.message ?? false}
+        errorKey={readFailure ? `finder-${readFailure.key}:${readFailure.query.errorUpdatedAt}` : undefined}
+        onRetry={readFailure ? () => { void readFailure.query.refetch() } : undefined}
+      />
       <PageHeader
         title="창고 파인더"
         description={`${brand.name} 자리·상품·M번호를 연습 창고 스냅샷에서 찾습니다. 조회만 하고 재고는 바꾸지 않습니다.`}
@@ -282,7 +304,10 @@ export function WarehouseFinderPage() {
             variant="outline"
             onClick={() => {
               void setQuery.refetch()
-              if (submitted) void searchQuery.refetch()
+              if (submitted) {
+                setRequestedSearch({ mode, query: submitted })
+                void searchQuery.refetch()
+              }
             }}
           >
             <RefreshCw className="size-3.5" />
@@ -293,11 +318,15 @@ export function WarehouseFinderPage() {
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Badge variant="warning">연습 데이터</Badge>
-        <p className="text-xs text-muted-foreground">
-          {setQuery.data
-            ? `마지막 동기화 ${formatImportedAt(setQuery.data.importedAt)} · ${formatNumber(setQuery.data.rowCount)}행`
-            : '활성 창고 스냅샷이 없습니다.'}
-        </p>
+        {setFailed ? (
+          <p role="alert" className="text-xs text-danger">창고 정보를 불러오지 못했습니다.</p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {setQuery.data
+              ? `마지막 동기화 ${formatImportedAt(setQuery.data.importedAt)} · ${formatNumber(setQuery.data.rowCount)}행`
+              : setQuery.isLoading ? '창고 정보를 불러오는 중…' : '활성 창고 스냅샷이 없습니다.'}
+          </p>
+        )}
       </div>
 
       <div className="mb-3 grid grid-cols-3 gap-2">
@@ -334,6 +363,7 @@ export function WarehouseFinderPage() {
           <Input
             value={draft}
             onChange={(event) => {
+              setRequestedSearch(null)
               setDraft(event.target.value)
               setSuggestionsOpen(true)
             }}
@@ -438,7 +468,7 @@ export function WarehouseFinderPage() {
             : '검색에 실패했습니다.'}
         </p>
       ) : null}
-      {submitted && !searchQuery.isFetching && items.length === 0 ? (
+      {submitted && searchQuery.isSuccess && !searchQuery.isFetching && items.length === 0 ? (
         <p className="text-sm text-muted-foreground">맞는 자리가 없습니다.</p>
       ) : null}
 
@@ -473,6 +503,7 @@ export function WarehouseFinderPage() {
                   닫기
                 </Button>
               </div>
+              {inboundFailed && <p role="alert" className="mb-3 text-sm text-danger">자리 입고 이력을 불러오지 못했습니다.</p>}
               <div className="space-y-3">
                 {inboundItems.map((item) => (
                   <FinderCard

@@ -7,6 +7,8 @@ import { FilterTabs } from '@/components/ui/filter-tabs'
 import { Input, Textarea } from '@/components/ui/input'
 import { StatusPill } from '@/components/ui/status-pill'
 import { StatGrid, StatTile } from '@/components/ui/stat-tile'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
+import { operationWriteFeedback, useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { useAuth } from '@/lib/supabase/auth'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
@@ -95,18 +97,30 @@ export function HolidayWorkPanel({ scope, month: monthProp }: { scope: 'mine' | 
     if (active && params.has('holidayWork')) setParams(previous => { const next = new URLSearchParams(previous); next.delete('holidayWork'); next.delete('holidayMonth'); next.delete('holidayEvent'); return next }, { replace: true })
   }
   const save: HolidaySave = async (action, payload) => { await work.save.mutateAsync({ action, payload }) }
+  const { refresh, refreshing, refreshError } = useOperationRefresh('주말·공휴일 근무 목록을 다시 불러오지 못했습니다.')
+  const firstReadError = useInitialReadFailure((work.isLoadingError && work.error)
+    || (requests.isLoadingError && requests.error), !work.isPending && !work.error && !requests.error && !requests.isPending, month)
+  function refreshWork() { return refresh(() => Promise.all([work.refetch(), requests.isError ? requests.refetch() : undefined])) }
   function selectCompensation(item: HolidayWork) {
     setBasket(current => current.some(r => r.id === item.id) ? current.filter(r => r.id !== item.id)
       : [...current.filter(r => r.employeeId === item.employeeId && (!confirmationWorkflow || holidayConfirmedMethod(r) === holidayConfirmedMethod(item))), item])
   }
   return <section className="space-y-4" aria-label={scope === 'operations' ? '주말·공휴일 근무 관리' : scope === 'review' ? '주말·공휴일 실제 시간 확인' : '내 주말·공휴일 근무'}>
+    {scope === 'operations' && work.enabled && <WorkspaceFeedback
+      loading={work.save.isPending ? '주말·공휴일 근무를 처리하는 중…' : refreshing ? '주말·공휴일 근무를 다시 불러오는 중…'
+        : !firstReadError && !work.error && (work.isLoading || requests.isLoading) && '주말·공휴일 근무를 불러오는 중…'}
+      error={!refreshing && (work.save.isError ? operationWriteFeedback(work.save.error, '주말·공휴일 근무를 처리하지 못했습니다.')
+        : refreshError || (Boolean(firstReadError) && workspaceReadError(firstReadError, '주말·공휴일 근무를 불러오지 못했습니다.')))}
+      errorKey={work.save.isError ? work.save.submittedAt : `holiday-work:${month}`}
+      onRetry={!work.save.isError && (refreshError || firstReadError) ? () => void refreshWork() : undefined}
+    />}
     <header><h2 className="text-base font-semibold">{scope === 'operations' ? '주말·공휴일 근무 관리' : scope === 'review' ? '주말·공휴일 실제 시간 확인' : '주말·공휴일 근무'}</h2><p className="text-sm text-muted-foreground">{scope === 'mine' ? '외근·출퇴근 기록을 참고해 실제 일한 구간만 제출하세요. 부서 승인자가 시간을 확인하고 운영지원이 수당·보상휴가를 확정합니다.' : '사무실·외근을 직원·날짜별로 한 번만 확인합니다. 실제 시간과 가산 보상 시간을 구분하며 평일 야근 누적에 중복 반영하지 않습니다.'}</p></header>
     {scope === 'operations' && <MyHomeNotificationList tab="holiday-work" />}
     <FilterBar>{!monthProp && <label className="text-sm">근무 월<Input aria-label="휴일 근무 월" type="month" value={month} onChange={e => changeMonth(e.target.value)} /></label>}<Input aria-label="휴일 근무 직원 검색" placeholder="직원·부서 검색" value={search} onChange={e => setSearch(e.target.value)} />
       {scope === 'mine' && <Button type="button" disabled={!work.data?.ready} onClick={() => setEditing('plan')}>주말·공휴일 근무 예정 등록</Button>}</FilterBar>
     {!work.enabled && <p className="text-sm text-muted-foreground">본인 계정의 활성 화면에서 조회합니다.</p>}
     {work.isSuccess && !work.data.ready && <p role="status" className="rounded-xl border border-border bg-muted p-3 text-sm">주말·공휴일 근무의 추가 DB 설정 적용 대기입니다. 기존 근무·연차·권한은 그대로 유지됩니다.</p>}
-    {work.error && <p role="alert" className="text-sm text-danger">{work.error.message}<Button type="button" size="sm" variant="outline" onClick={() => void work.refetch()}>다시 조회</Button></p>}
+    {work.error && <p role="alert" className="text-sm text-danger">{work.error.message}<Button type="button" size="sm" variant="outline" onClick={() => { if (scope === 'operations') void refreshWork(); else void work.refetch() }}>다시 조회</Button></p>}
     {work.data?.ready && <>
       {scope === 'operations' && requests.error && <div role="alert" className="text-sm text-danger">연결된 외근 신청을 불러오지 못했습니다. <Button type="button" size="sm" variant="outline" onClick={() => void requests.refetch()}>다시 조회</Button></div>}
       {offsite && <HolidayOffsiteCaseDialog key={offsite.id} request={offsite} month={month} close={() => selectOffsite(null)} />}

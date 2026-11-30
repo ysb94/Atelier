@@ -5,6 +5,7 @@ import { useBrand } from '@/components/layout/brand-context'
 import { SingleBrandOrList } from '@/components/layout/SingleBrandOrList'
 import { CompanyPartnerCodeList } from '@/features/workspace/company-operation-lists'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceQueryFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { OutboundPartnerIdentity } from '@/features/codes/OutboundPartnerIdentity'
@@ -261,6 +262,8 @@ export function PartnerCodePage() {
 
   return (
     <div>
+      <WorkspaceQueryFeedback queries={[targetsQuery, settingQuery]}
+        loadingMessage="거래처 코드를 불러오는 중…" errorMessage="거래처 코드 설정을 불러오지 못했습니다." />
       <PageHeader
         title="거래처 코드"
         description="자사 88바코드를 안 쓰는 업체의 바코드 리스트입니다. 표시할 업체는 설정에서 고릅니다."

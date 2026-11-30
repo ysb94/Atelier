@@ -12,6 +12,7 @@ import { Download, Settings2, Upload } from 'lucide-react'
 import { CompanyBrandFilter } from '@/components/layout/CompanyBrandFilter'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -229,6 +230,7 @@ export function DataSheetPage() {
     brandById,
     selection,
     loading: brandsLoading,
+    error: brandsError,
   } = useCompanyBrandScope()
   const navigate = useNavigate()
   const { owner: ownerParam } = useParams()
@@ -606,11 +608,15 @@ export function DataSheetPage() {
   }
 
   const loading =
-    fieldQueries.loading ||
+    brandsLoading || fieldQueries.loading ||
     seasonQueries.loading ||
     codeQueries.loading ||
     sabangnetQueries.loading ||
     (needsCatalog ? sortedQuery.isLoading : pageQuery.isLoading)
+  const activeRowsQuery = needsCatalog ? sortedQuery : pageQuery
+  const failed = activeRowsQuery.isLoadingError && !activeRowsQuery.isFetching
+  const incomplete = [fieldQueries, seasonQueries, codeQueries, sabangnetQueries]
+    .some(query => query.errorIndexes.some(index => query.data[index] === undefined))
   const hasFilter =
     Boolean(filter.search) ||
     Boolean(filter.seasonId) ||
@@ -631,6 +637,12 @@ export function DataSheetPage() {
 
   return (
     <div className="-mx-1">
+      <WorkspaceFeedback
+        loading={exporting ? '상품 데이터를 내보내는 중…' : loading && '상품 데이터를 불러오는 중…'}
+        error={failed ? workspaceReadError(activeRowsQuery.error, '상품 데이터를 조회하지 못했습니다.')
+          : !loading && (incomplete || brandsError) && '상품 데이터의 기준 정보를 일부 불러오지 못했습니다.'}
+        onRetry={failed ? () => { void activeRowsQuery.refetch() } : undefined}
+      />
       <PageHeader
         title={pageTitle}
         description={
@@ -780,7 +792,7 @@ export function DataSheetPage() {
           사방넷 코드를 불러오지 못했습니다.
         </p>
       ) : null}
-      {sortedQuery.isError ? (
+      {activeRowsQuery.isError ? (
         <p className="mb-3 text-sm text-danger">
           상품 목록을 불러오지 못했습니다.
         </p>

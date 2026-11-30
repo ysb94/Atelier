@@ -14,6 +14,7 @@ import { useChatSending } from './use-chat-sending'
 import { DeveloperPreviewBar, DeveloperPreviewPage, DeveloperPreviewProvider } from '@/components/layout/DeveloperPreview'
 import { usePagePreview } from '@/lib/company/page-preview-context'
 import { useBrowserTabIdentity } from '@/components/layout/browser-identity-context'
+import { WorkspaceQueryFeedback } from '@/components/layout/WorkspaceFeedback'
 import { browserUnreadCount } from '@/lib/workspace/browser-title'
 
 export function ChatWindowPage() {
@@ -63,6 +64,7 @@ function ChatWindowContent() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-card">
+      {enabled && !room && <WorkspaceQueryFeedback queries={[roomsQuery]} loadingMessage="채팅방을 불러오는 중입니다." errorMessage="채팅방을 불러오지 못했습니다." />}
       {roomsQuery.isLoading ? (
         <p className="px-4 py-10 text-center text-sm text-muted-foreground">
           대화를 불러오는 중입니다.
@@ -106,6 +108,7 @@ function ChatWindowContent() {
             onRetry={sending.retry}
             onDelete={(messageId) => void sending.remove(room.id, messageId)}
             onAck={sending.ack}
+            sendFeedback={sending.sendFeedback}
           />
         </>
       )}

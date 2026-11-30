@@ -34,5 +34,6 @@ export function useAttendanceStartSettings(options?: { assigned?: boolean; depar
     if (!permitted) throw new Error('이 부서의 출근시간 설정 권한이 필요합니다.')
     return saveAttendanceStartSettings(input)
   }, onSuccess: () => Promise.all([client.invalidateQueries({queryKey:['attendance-start-settings']}),client.invalidateQueries({queryKey:['attendance-start-reminders']})]) })
-  return { settings, index, save, allowed, canEdit, loading: allowed && query.isPending, error: query.error, refresh: () => query.refetch() }
+  return { settings, index, save, allowed, canEdit, loading: allowed && query.isPending, error: query.error,
+    initialError: allowed && query.isLoadingError ? query.error : null, refresh: () => query.refetch() }
 }

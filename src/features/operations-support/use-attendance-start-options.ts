@@ -12,6 +12,7 @@ export function useAttendanceStartOptions() {
     options: query.data ?? FALLBACK_START_OPTIONS,
     loading: query.isPending,
     error: query.error,
+    initialError: query.isLoadingError ? query.error : null,
     refresh: () => query.refetch(),
   }
 }

@@ -14,6 +14,8 @@ import { WorkRequestCancellation } from './WorkRequestCancellation'
 import { WorkRequestForm } from './WorkRequestPage'
 import { buildPersonalWorkRequestSearch, buildWorkRequestSearch, parseWorkRequestView, PERSONAL_WORK_OWNER_PARAM, WORK_REQUEST_VIEW_PARAMS } from './work-request-navigation'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
+import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
+import { useFeedbackRead } from './use-feedback-read'
 
 export function WorkRequestHubPage() {
   useRenderWatch('WorkRequestHubPage')
@@ -27,6 +29,8 @@ export function WorkRequestHubPage() {
   const canRequest = profile?.status === 'active' && session?.user.id === profile.id
   const destinations = WORK_REQUEST_OWNERS.filter(target => target === 'design' && WORK_REQUEST_DEPARTMENT_IDS[target] !== profile?.departmentId)
   const query=useQuery({queryKey:['work-requests',profile?.id,'hub'],queryFn:()=>listWorkRequests(profile!.id),enabled:canRequest,retry:false})
+  const hubRead = useFeedbackRead()
+  const retryHub = () => { void hubRead.run(() => query.refetch()) }
   useEffect(() => {
     if (!tabActive || owner || !WORK_REQUEST_VIEW_PARAMS.some(key => searchParams.has(key))) return
     setSearchParams(new URLSearchParams(buildWorkRequestSearch(searchParams, { kind: 'list' })), { replace: true })
@@ -58,7 +62,12 @@ export function WorkRequestHubPage() {
             ))}
           </div>
         )}
-        {query.error ? <p role="alert" className="text-sm text-danger">{query.error.message}<button type="button" className="ml-2 underline" onClick={() => void query.refetch()}>다시 조회</button></p>
+        <WorkspaceFeedback
+          loading={canRequest && !owner && (query.isLoading || hubRead.pending) && '업무를 불러오는 중입니다.'}
+          error={canRequest && !owner && !hubRead.pending && (query.isLoadingError || (query.isError && hubRead.failedAt === query.errorUpdatedAt)) && '업무 목록을 불러오지 못했습니다. 다시 조회해 주세요.'}
+          errorKey={hubRead.attempt} onRetry={retryHub}
+        />
+        {query.error ? <p role="alert" className="text-sm text-danger">{query.error.message}<button type="button" className="ml-2 underline" onClick={retryHub}>다시 조회</button></p>
           : query.isPending ? <p role="status">업무를 불러오는 중...</p> : null}
         {(['sent', 'assigned'] as const).map(section => {
           const sent = section === 'sent'

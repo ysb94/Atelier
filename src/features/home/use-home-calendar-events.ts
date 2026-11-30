@@ -46,6 +46,7 @@ export function useHomeCalendarEvents(month: string) {
     events,
     loading: allowed && (meetings.isPending || leaves.isPending),
     error: Boolean(meetings.error || leaves.error),
+    initialError: (meetings.isLoadingError && meetings.error) || (leaves.isLoadingError && leaves.error),
   }
 }
 
