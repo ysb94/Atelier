@@ -693,11 +693,13 @@ export async function saveMemberAccount(input: ApproveMemberInput): Promise<Prof
   return hydrateProfile(data)
 }
 
-export async function saveMemberDepartment(input: {
+export type MemberDepartmentChange = {
   profileId: string
   departmentId: string | null
   previousDepartmentId: string | null
-}): Promise<void> {
+}
+
+export async function saveMemberDepartment(input: MemberDepartmentChange): Promise<void> {
   const update = getSupabase().from('profiles')
     .update({ department_id: input.departmentId })
     .eq('id', input.profileId)
@@ -709,6 +711,18 @@ export async function saveMemberDepartment(input: {
     .select('id').maybeSingle()
   if (error) throw toStoreError(error)
   if (!data) throw new Error('현재 소속이 바뀌었거나 저장 권한이 없습니다. 새로고침 후 다시 확인해 주세요.')
+}
+
+export async function saveMemberDepartmentAssignments(changes: MemberDepartmentChange[]): Promise<void> {
+  const { error } = await getSupabase().rpc('save_member_department_assignments', {
+    p_changes: changes.map(change => ({
+      profile_id: change.profileId,
+      previous_department_id: change.previousDepartmentId,
+      department_id: change.departmentId,
+    })),
+  })
+  if (error?.code === 'PGRST202') throw new Error('배치 저장 기능이 아직 연결되지 않았습니다.')
+  if (error) throw toStoreError(error)
 }
 
 export async function setMemberDisabled(

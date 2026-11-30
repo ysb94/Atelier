@@ -64,6 +64,15 @@ export function getSupabase() {
       return chain
     },
     rpc(name: string,args?:Record<string,unknown>) {
+      if(name==='save_member_department_assignments'&&location.pathname==='/__fixture/members'&&args) {
+        const audit=window as unknown as {__fixtureAssignmentBatches?:unknown[];__fixtureAssignmentConflict?:boolean}
+        const changes=args.p_changes as {profile_id:string;previous_department_id:string|null;department_id:string|null}[]
+        ;(audit.__fixtureAssignmentBatches??=[]).push(changes)
+        const targets=changes.map(change=>fixtureProfiles.find(row=>row.id===change.profile_id&&row.department_id===change.previous_department_id))
+        if(audit.__fixtureAssignmentConflict||targets.some(row=>!row))return Promise.resolve({data:null,error:{message:'테스트 배치 충돌'}})
+        targets.forEach((row,index)=>{if(row)Object.assign(row,{department_id:changes[index].department_id})})
+        return Promise.resolve({data:changes.length,error:null})
+      }
       if(name==='save_department_work_part'&&location.pathname==='/__fixture/members'&&args) {
         const fixture=window as unknown as {__fixtureDepartments:Record<string,unknown>[];__fixtureDepartmentCalls:unknown[];__fixtureDepartmentFailure:boolean}
         if(fixture.__fixtureDepartmentFailure)return Promise.resolve({data:null,error:{message:'테스트 저장 실패'}})

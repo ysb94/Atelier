@@ -202,9 +202,9 @@
     "id": "permissions",
     "label": "회사, 브랜드, 권한 지정과 부서",
     "origin": "회사는 companies, 브랜드는 brands가 기준이다. 조직도에 표시할 그룹과 업무 파트는 departments의 organization_group, organization_part에 기록하며 직원 배치와 업무 권한 연결은 기존 departments.id를 사용한다.",
-    "write": "회사 부서의 부서 단위 관리는 기존 departments 저장 API와 권한을 사용한다. 업무 파트 추가·이름 변경은 회사 범위와 조직 관리 권한을 확인하는 save_department_work_part가 처리한다. 사용 상태 변경에는 기존 부서 관리자 권한이 필요하다. 멤버 카드의 소속 저장은 기존 직원·조직 관리 권한으로 profiles.department_id만 수정하고, 저장 전 소속이 달라졌다면 충돌로 처리한다.",
+    "write": "회사 부서의 부서 단위 관리는 기존 departments 저장 API와 권한을 사용한다. 업무 파트 추가·이름 변경은 회사 범위와 조직 관리 권한을 확인하는 save_department_work_part가 처리한다. 사용 상태 변경에는 기존 부서 관리자 권한이 필요하다. 멤버 카드와 배치 편집은 기존 직원·조직 관리 권한으로 profiles.department_id만 수정한다. 배치 저장은 save_member_department_assignments가 이동 전체를 같은 트랜잭션으로 처리하며, 직원 소속 변경·퇴사·부서 중지 등 한 건이라도 충돌하면 일괄 롤백한다.",
     "propagation": "회사 부서 저장 후 부서와 직원 조회 캐시를 무효화한다. 회사 부서, 조직도의 파트 열과 인쇄, 직원 배치, 멤버 화면, 사이드바는 같은 부서 응답의 표시 정보를 사용한다. 멤버 카드에서 소속을 저장하면 멤버 그룹과 조직도, 직원 명부, 본사 관리 대상 조회를 갱신한다. 사이드바의 페이지 접근은 기존 권한과 부서 ID로 판정한다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
-    "copies": "권한 배정과 변경·인계 이력은 각자의 기준을 사용한다. 기존 분리 부서의 name은 운영 권한·업무 코드 호환을 위해 보존하고, 조직 표시는 organization_group과 organization_part를 사용한다. 신규 파트의 name은 권한 판단에 쓰이는 부서 이름과 충돌하지 않는 식별값이다.",
+    "copies": "권한 배정과 변경·인계 이력은 각자의 기준을 사용한다. 기존 분리 부서의 name은 운영 권한·업무 코드 호환을 위해 보존하고, 조직 표시는 organization_group과 organization_part를 사용한다. 신규 파트의 name은 권한 판단에 쓰이는 부서 이름과 충돌하지 않는 식별값이다. 배치 편집 중 이동 내역은 화면 메모리에 두고 배치 저장을 눌렀을 때만 전송한다.",
     "reason": "파트의 표시명을 변경해도 기존 부서 UUID와 소속·승인·업무 기록을 보존한다. 기존 부서명의 파트 형식은 새 표시 정보로 이관하며 전환 전 기존 목록 조회도 지원한다.",
     "resources": [
       "table:public.companies",
@@ -212,6 +212,7 @@
       "table:public.departments",
       "table:public.profiles",
       "rpc:public.save_department_work_part",
+      "rpc:public.save_member_department_assignments",
       "table:public.permission_grants",
       "service:supabase-auth"
     ],
@@ -219,6 +220,7 @@
       "docs/architecture/SUPABASE.md",
       "src/features/operations-support/OperationsPeoplePanel.tsx",
       "src/features/settings/MembersPage.tsx",
+      "src/features/settings/MemberAssignmentBoard.tsx",
       "src/features/settings/CompanyDepartmentWorkspace.tsx",
       "src/features/org/OrgChartPage.tsx",
       "src/features/org/OrgDirectory.tsx",
@@ -227,6 +229,7 @@
       "src/lib/company/department-organization.ts",
       "src/lib/supabase/profiles.ts",
       "supabase/migrations/20261130053821_department_work_parts.sql",
+      "supabase/migrations/20261130061045_member_department_assignment_batch.sql",
       "supabase/migrations/20261021055942_permission_assignment_storage.sql"
     ]
   },
@@ -468,7 +471,7 @@
     "label": "기획안, 컬러, 옵션, 브랜드, 단가 회신",
     "origin": "기획안 기록은 product_drafts, 옵션·컬러는 draft_options와 draft_colors다. 단가요청과 회신은 요청의 차수·컬러 ID를 사용한다.",
     "write": "기획안 추가 시 브랜드·폴더 미지정은 빈 값으로 시작한다. 목록에서 선택한 브랜드와 폴더는 새 폼에서 소속을 확인한 뒤 기존 기획안 저장 API가 brand_id와 season_id로 저장한다. 선택한 위치를 조회하지 못하면 저장 전에 다시 선택하도록 안내한다. 컬러 문서와 기존 컬러 저장 함수는 기획안 한 건당 100컬러까지 저장한다. 같은 회사의 활성 기획부서원은 동료 기획안을 수정하고 같은 브랜드 안에서 출시 폴더를 옮길 수 있다. 작성자 UUID는 고정되며 기획안 삭제는 작성자·지정 운영 계정이 처리한다. 해당 업무 권한이 있는 중국팀이 컬러별 단가를 회신한다.",
-    "propagation": "저장한 기획안은 같은 브랜드·폴더 목록에 표시된다. 기획 목록은 현재 요청에 연결된 회신을 읽고 중국 업무는 대기·이전 회신을 권한에 따라 표시한다.",
+    "propagation": "재직 직원은 각 부서 메뉴에서 같은 /drafts의 회사 기획안과 브랜드·폴더 목록을 읽는다. 기존 작성·수정·확정 권한과 단가 회신 등 업무별 권한을 적용한다.",
     "copies": "요청 차수와 회신값, 요청 당시 컬러 이미지 참조가 따로 보존된다.",
     "reason": "기획안 변경 뒤에도 이전 요청이 어떤 색과 자료에 대한 것인지 복구하고 기존 회신을 보존한다.",
     "resources": [
@@ -480,6 +483,8 @@
     ],
     "evidence": [
       "docs/architecture/SUPABASE.md",
+      "src/components/layout/company-workspace-nav.ts",
+      "src/lib/company/release-access.ts",
       "src/features/drafts/DraftsPage.tsx",
       "src/features/drafts/DraftEditPage.tsx",
       "src/features/drafts/DraftSheetRow.tsx",

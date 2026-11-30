@@ -14,6 +14,7 @@ import { formatNumber } from '@/lib/utils'
 import {
   saveMemberAccount,
   saveMemberDepartment,
+  saveMemberDepartmentAssignments,
   listBrandDirectory,
   listDepartments,
   listManageableProfiles,
@@ -21,6 +22,7 @@ import {
   type PersonnelTitle,
   setMemberDisabled,
   type Profile,
+  type MemberDepartmentChange,
 } from '@/lib/supabase/profiles'
 import {
   canEditOrgAssignment,
@@ -37,6 +39,7 @@ import { hasPermission } from '@/lib/company/permissions'
 import { listEmployeeDepartures } from '@/lib/supabase/employee-departure'
 import { EmployeeDepartureDialog } from './EmployeeDepartureDialog'
 import { CompanyDepartmentWorkspace } from './CompanyDepartmentWorkspace'
+import { MemberAssignmentBoard } from './MemberAssignmentBoard'
 
 const emptyTitles: PersonnelTitle[] = []
 
@@ -268,6 +271,7 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [departureId, setDepartureId] = useState<string | null>(null)
   const [departureMessage, setDepartureMessage] = useState('')
   const [assignmentMessage, setAssignmentMessage] = useState('')
+  const [assignmentBoardOpen, setAssignmentBoardOpen] = useState(false)
   const [filter, setFilter] = useState<'all' | 'active' | 'disabled' | 'departed'>('all')
   const [employeeSearch, setEmployeeSearch] = useState('')
   const employeeSearchInput = useRef<HTMLInputElement>(null)
@@ -327,6 +331,24 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
   const assignmentOptions = useMemo(() => departments.map(department => ({
     id: department.id, name: labels.get(department.id) ?? department.name, isActive: department.isActive,
   })), [departments, labels])
+  async function refreshAssignments() {
+    await Promise.all(['manageable-profiles', 'orgChartMembers', 'employee-roster', 'workforce-management'].map(key =>
+      queryClient.invalidateQueries({ queryKey: [key] }),
+    ))
+  }
+
+  async function saveAssignments(changes: MemberDepartmentChange[]) {
+    await saveMemberDepartmentAssignments(changes)
+    const byProfile = new Map(changes.map(change => [change.profileId, change]))
+    queryClient.setQueryData<Profile[]>(['manageable-profiles'], current => current?.map(member => {
+      const change = byProfile.get(member.id)
+      if (!change) return member
+      const department = departments.find(item => item.id === change.departmentId)
+      return { ...member, departmentId: change.departmentId, departmentName: department?.name ?? null, departmentPersonnelScope: department?.personnelScope ?? null }
+    }))
+    await refreshAssignments()
+  }
+
   const departmentMutation = useMutation({
     mutationFn: saveMemberDepartment,
     onMutate: () => setAssignmentMessage(''),
@@ -334,9 +356,7 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
       const member = profiles.find(person => person.id === input.profileId)
       const department = input.departmentId ? labels.get(input.departmentId) : '소속 미지정'
       setAssignmentMessage(`${member?.displayName || member?.email || '직원'} · ${department ?? '소속'} 저장 완료`)
-      await Promise.all(['manageable-profiles', 'orgChartMembers', 'employee-roster', 'workforce-management'].map(key =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      ))
+      await refreshAssignments()
     },
   })
   const partNames = useMemo(() => new Map(departments.map(department => [department.id, organizationPartName(department)])), [departments])
@@ -396,6 +416,12 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
     return <Navigate to="/" replace />
   }
 
+  if (assignmentBoardOpen && canSaveDepartment) {
+    const editable = profiles.filter(member => member.id !== me?.id && member.companyId === me?.companyId &&
+      (member.status === 'active' || member.status === 'disabled') && !departed.has(member.id))
+    return <MemberAssignmentBoard members={editable} departments={departments} onClose={() => setAssignmentBoardOpen(false)} onSave={saveAssignments} />
+  }
+
   return (
     <div>
       {!embedded && <PageHeader
@@ -419,6 +445,9 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
           >
             새로고침
           </Button>
+          {canSaveDepartment && <Button type="button" size="sm" variant="outline"
+            disabled={!profilesQuery.isSuccess || !departmentsQuery.isSuccess || !departuresQuery.isSuccess || departmentMutation.isPending || Boolean(editingId || departureId)}
+            onClick={() => setAssignmentBoardOpen(true)}>배치 편집</Button>}
         </div>
         <div className="flex w-full items-center gap-1 sm:ml-auto sm:w-72">
           <div className="relative min-w-0 flex-1">

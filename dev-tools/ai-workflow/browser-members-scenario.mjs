@@ -25,6 +25,34 @@ export async function membersDepartmentScenario({page,origin}) {
   await page.getByRole('status').getByText('배치 검증 직원 · 기획팀 · APPAREL 저장 완료',{exact:true}).waitFor()
   assert.equal(await apparelMember.inputValue(),'fixture-apparel')
   assert.deepEqual(await page.evaluate(()=>window.__fixtureMemberWrites),[{profileId:'member-0',patch:{department_id:'fixture-apparel'},previousDepartmentId:'fixture-bag'}])
+  await page.getByRole('button',{name:'배치 편집',exact:true}).click()
+  const board=page.getByRole('region',{name:'배치 편집',exact:true})
+  const sourceColumn=board.getByRole('region',{name:'기획팀 · APPAREL 배치 열',exact:true})
+  const bagColumn=board.getByRole('region',{name:'기획팀 · BAG 배치 열',exact:true})
+  const bagCard=sourceColumn.getByRole('listitem').filter({hasText:'member-0@example.invalid'})
+  await bagCard.dragTo(bagColumn)
+  await bagColumn.getByText('member-0@example.invalid',{exact:true}).waitFor()
+  await sourceColumn.getByRole('button',{name:'배치 검증 직원 (member-1@example.invalid) 이동',exact:true}).click()
+  await sourceColumn.getByRole('combobox',{name:'member-1@example.invalid 이동할 소속 선택'}).selectOption({label:'기존 부서'})
+  const review=board.getByRole('list',{name:'저장할 이동 내역'})
+  assert.equal(await review.getByRole('listitem').count(),2)
+  assert.deepEqual(await page.evaluate(()=>window.__fixtureAssignmentBatches??[]),[])
+  await page.evaluate(()=>{window.__fixtureAssignmentConflict=true})
+  await board.getByRole('button',{name:'배치 저장',exact:true}).click()
+  await board.getByRole('alert').getByText('테스트 배치 충돌',{exact:true}).waitFor()
+  assert.equal(await review.getByRole('listitem').count(),2)
+  await page.evaluate(()=>{window.__fixtureAssignmentConflict=false})
+  await board.getByRole('button',{name:'배치 저장',exact:true}).click()
+  await board.getByRole('status').getByText('2명의 소속을 저장했습니다.',{exact:true}).waitFor()
+  assert.equal(await review.count(),0)
+  const expectedBatch=[
+    {profile_id:'member-0',previous_department_id:'fixture-apparel',department_id:'fixture-bag'},
+    {profile_id:'member-1',previous_department_id:'fixture-apparel',department_id:'fixture-department'},
+  ]
+  assert.deepEqual(await page.evaluate(()=>window.__fixtureAssignmentBatches),[expectedBatch,expectedBatch])
+  await board.getByRole('button',{name:'배치 편집 닫기',exact:true}).click()
+  assert.equal(await bagMember.inputValue(),'fixture-bag')
+  assert.equal(await apparelMember.inputValue(),'fixture-department')
   await tabs.getByRole('button',{name:'회사 부서',exact:true}).click()
   await page.waitForURL(url=>url.searchParams.get('peopleView')==='departments')
   await workspace.waitFor()
@@ -147,5 +175,5 @@ export async function membersDepartmentScenario({page,origin}) {
   const mobileApparel=await apparel.boundingBox(),mobileBag=await bag.boundingBox()
   assert.ok(mobileApparel&&mobileBag&&mobileApparel.x===mobileBag.x&&mobileApparel.y<mobileBag.y,'좁은 화면에서는 파트를 세로로 표시')
   await page.setViewportSize({width:1440,height:1100})
-  return {method:'offline actual component and profiles API adapter',tabOrder:true,memberListSeparate:true,planningGrouped:true,partEditing:true,duplicatesBlocked:true,survivesRefresh:true,failedFormPreserved:true,mobileFits:true,orgManagersOnly:true,departmentIdPreserved:true,directoryPartColumns:true,directoryApprovals:true,directoryPartFilters:true,directoryPrintParts:true,remoteWrites:false}
+  return {method:'offline actual component and profiles API adapter',tabOrder:true,memberListSeparate:true,memberAssignmentBoard:true,batchReviewAndRetry:true,planningGrouped:true,partEditing:true,duplicatesBlocked:true,survivesRefresh:true,failedFormPreserved:true,mobileFits:true,orgManagersOnly:true,departmentIdPreserved:true,directoryPartColumns:true,directoryApprovals:true,directoryPartFilters:true,directoryPrintParts:true,remoteWrites:false}
 }
