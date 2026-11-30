@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { companyGroupIsActive, companyNavGroups, companyNavGroupsForProfile, departmentSidebarLabel, insertMissingDepartmentGroups, missingDepartmentNavGroups, sharedDraftsGroup } from './company-workspace-nav.ts'
-import { RELEASE_COMPANY_ID, RELEASE_EXCEPTION_IDS } from '../../lib/company/release-access.ts'
+import { RELEASE_COMPANY_ID, RELEASE_DEPARTMENT_SITES, RELEASE_EXCEPTION_IDS } from '../../lib/company/release-access.ts'
 
 assert.equal(departmentSidebarLabel('OFF LINE TEAM'), 'OFF LINE')
 assert.equal(departmentSidebarLabel('Contents Team'), 'Contents')
@@ -35,11 +35,17 @@ assert.deepEqual(grouped.map(group => group.title), ['온라인'])
 const allCompanyMenus = insertMissingDepartmentGroups(companyNavGroupsForProfile({
   id: RELEASE_EXCEPTION_IDS[0], companyId: RELEASE_COMPANY_ID, status: 'active',
 }), departments)
-for (const title of ['기획', 'Visual', 'MD', '물류', '중국팀', '운영지원', 'B2B 사업', 'Contents']) {
+for (const title of ['기획', 'Visual', 'MD', '물류', '운영지원', 'B2B 사업', 'Contents']) {
   assert.equal(allCompanyMenus.find(group => group.title === title)?.items.filter(item => item.to === '/drafts').length, 1, title)
 }
-for (const title of ['테스트', '데이터', '설정']) {
+for (const title of ['테스트', '중국팀', '데이터', '설정']) {
   assert.ok(!allCompanyMenus.find(group => group.title === title)?.items.some(item => item.to === '/drafts'), title)
 }
+const chinaDepartment = RELEASE_DEPARTMENT_SITES.find(site => site.title === '중국팀')!
+const chinaMenus = companyNavGroupsForProfile({
+  id: 'china-menu-test', companyId: RELEASE_COMPANY_ID, status: 'active', departmentId: chinaDepartment.id,
+})
+assert.deepEqual(chinaMenus.find(group => group.title === '중국팀')?.items.map(item => item.label), ['중국 업무'])
+assert.deepEqual(missingDepartmentNavGroups([{ name: '중국팀' }], []), [])
 assert.equal(sharedDraftsGroup(allCompanyMenus, null), '기획')
 assert.deepEqual(allCompanyMenus.filter(group => companyGroupIsActive(group, '/drafts/example', sharedDraftsGroup(allCompanyMenus, 'Contents'))).map(group => group.title), ['Contents'])

@@ -83,6 +83,10 @@ export const dutyFreeNavItem: CompanyNavItem = {
 
 const sharedDraftsItem: CompanyNavItem = { to: SHARED_DRAFTS_PATH, label: '기획안', icon: Lightbulb }
 
+function departmentShowsSharedDrafts(title: string) {
+  return departmentSidebarLabel(title) !== '중국'
+}
+
 function departmentMenuItems(title: string): CompanyNavItem[] {
   return title === 'B2B 사업' ? [dutyFreeNavItem] : []
 }
@@ -223,16 +227,16 @@ export function companyNavGroupsForProfile(
   const departmentItems = departmentTitle
     ? departmentMenuItems(departmentTitle).filter(item => releaseHref(profile, item.to) !== null)
     : []
-  const departmentGroups = !scope.unrestricted && departmentTitle
+  const departmentGroups = !scope.unrestricted && departmentTitle && departmentShowsSharedDrafts(departmentTitle)
     && !visibleGroups.some(group => group.title === departmentTitle)
     ? [...visibleGroups, { title: departmentTitle, items: departmentItems }]
     : visibleGroups
   // Restore planning even if its other items were filtered. Its members and
-  // every other department use the same workspace route.
+  // departments offering drafts use the same workspace route.
   const sharedGroups = departmentGroups.map(group => {
-    const hasSharedDrafts = scope.unrestricted
+    const hasSharedDrafts = departmentShowsSharedDrafts(group.title) && (scope.unrestricted
       ? RELEASE_DEPARTMENT_SITES.some(site => site.title === group.title) || group.title === departmentTitle
-      : group.title === departmentTitle
+      : group.title === departmentTitle)
     return hasSharedDrafts ? { ...group, items: [sharedDraftsItem, ...group.items] } : group
   })
   return canAccessMamamIdeaInbox(profile) && scope.unrestricted
@@ -280,7 +284,9 @@ export function missingDepartmentNavGroups(
     const key = title.toLocaleLowerCase('ko')
     if (!title || HIDDEN_DEPARTMENT_LABELS.has(title) || taken.has(key) || seen.has(key)) continue
     seen.add(key)
-    missing.push({ title, items: [sharedDraftsItem, ...departmentMenuItems(title)] })
+    const items = departmentMenuItems(title)
+    if (departmentShowsSharedDrafts(title)) items.unshift(sharedDraftsItem)
+    if (items.length > 0) missing.push({ title, items })
   }
   return missing
 }
