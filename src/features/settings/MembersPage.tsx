@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { Navigate, Link } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search, X } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
@@ -13,6 +13,7 @@ import { useRenderWatch } from '@/lib/diagnostics'
 import { formatNumber } from '@/lib/utils'
 import {
   saveMemberAccount,
+  saveMemberDepartment,
   listBrandDirectory,
   listDepartments,
   listManageableProfiles,
@@ -49,6 +50,50 @@ const STATUS_LABEL: Record<Profile['status'], string> = {
   active: '사용 중',
   rejected: '거절',
   disabled: '정지',
+}
+
+function MemberDepartmentEditor({ member, options, disabled, saving, onSave }: {
+  member: Profile
+  options: { id: string; name: string; isActive: boolean }[]
+  disabled: boolean
+  saving: boolean
+  onSave: (input: Parameters<typeof saveMemberDepartment>[0]) => Promise<void>
+}) {
+  const fieldId = useId()
+  const [draft, setDraft] = useState<{ value: string; previous: string | null } | null>(null)
+  const [error, setError] = useState('')
+  const selected = draft?.value ?? member.departmentId ?? ''
+  const changed = selected !== (member.departmentId ?? '')
+
+  return <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={async event => {
+    event.preventDefault()
+    if (disabled || !draft || !changed) return
+    setError('')
+    try {
+      await onSave({ profileId: member.id, departmentId: draft.value || null, previousDepartmentId: draft.previous })
+      setDraft(null)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '소속을 저장하지 못했습니다.')
+    }
+  }}>
+    <label className="min-w-0 flex-1 space-y-1 sm:max-w-xs" htmlFor={fieldId}>
+      <span className="text-xs font-medium text-muted-foreground">부서·업무 파트</span>
+      <Select id={fieldId} className="h-9" aria-label={`${member.displayName ? `${member.displayName} (${member.email})` : member.email} 소속 부서`}
+        aria-describedby={error ? `${fieldId}-error` : undefined} value={selected} disabled={disabled}
+        onChange={event => {
+          const value = event.target.value
+          setDraft(value === (member.departmentId ?? '') ? null : { value, previous: member.departmentId })
+          setError('')
+        }}>
+        <option value="">소속 미지정</option>
+        {member.departmentId && !options.some(option => option.id === member.departmentId) &&
+          <option value={member.departmentId}>{member.departmentName ?? '현재 소속'}</option>}
+        {options.filter(option => option.isActive || option.id === member.departmentId).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+      </Select>
+    </label>
+    <Button type="submit" size="sm" variant="outline" disabled={disabled || !changed}>{saving ? '저장 중…' : '소속 저장'}</Button>
+    {error && <p id={`${fieldId}-error`} role="alert" className="w-full text-xs text-danger">{error}</p>}
+  </form>
 }
 
 function MemberEditor({
@@ -222,6 +267,7 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [departureId, setDepartureId] = useState<string | null>(null)
   const [departureMessage, setDepartureMessage] = useState('')
+  const [assignmentMessage, setAssignmentMessage] = useState('')
   const [filter, setFilter] = useState<'all' | 'active' | 'disabled' | 'departed'>('all')
   const [employeeSearch, setEmployeeSearch] = useState('')
   const employeeSearchInput = useRef<HTMLInputElement>(null)
@@ -230,6 +276,7 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
   const canProcessDeparture = embedded && canManageMembers && !preview?.active
     && (hasPermission(me, 'permissions.manage') || (me?.permissionMode === 'legacy' && me.isAdmin))
   const canEditAssignment = safeSession && canEditOrgAssignment(me)
+  const canSaveDepartment = canManageMembers && canEditAssignment && !preview?.active
   const canViewMemberList = canViewMembers(me)
 
   const profilesQuery = useQuery({
@@ -277,6 +324,21 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
     .map((title) => title.name)
 
   const labels = useMemo(() => departmentLabels(departments), [departments])
+  const assignmentOptions = useMemo(() => departments.map(department => ({
+    id: department.id, name: labels.get(department.id) ?? department.name, isActive: department.isActive,
+  })), [departments, labels])
+  const departmentMutation = useMutation({
+    mutationFn: saveMemberDepartment,
+    onMutate: () => setAssignmentMessage(''),
+    onSuccess: async (_, input) => {
+      const member = profiles.find(person => person.id === input.profileId)
+      const department = input.departmentId ? labels.get(input.departmentId) : '소속 미지정'
+      setAssignmentMessage(`${member?.displayName || member?.email || '직원'} · ${department ?? '소속'} 저장 완료`)
+      await Promise.all(['manageable-profiles', 'orgChartMembers', 'employee-roster', 'workforce-management'].map(key =>
+        queryClient.invalidateQueries({ queryKey: [key] }),
+      ))
+    },
+  })
   const partNames = useMemo(() => new Map(departments.map(department => [department.id, organizationPartName(department)])), [departments])
 
   const groups = useMemo(() => {
@@ -344,6 +406,7 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
       <p className="mb-4 rounded-xl border border-border bg-card p-3 text-sm">가입 신청 승인·거절은 <Link className="text-primary underline" to={NEW_EMPLOYEES_HREF}>조직도 → 신규직원</Link>에서 처리합니다.</p>
       {!canManageMembers && <p className="mb-4 rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">조회 전용 · 계정 정보 변경과 정지는 기존 직원 관리 권한을 따릅니다.</p>}
       {departureMessage && <p role="status" className="mb-4 text-sm text-success">{departureMessage}</p>}
+      {assignmentMessage && <p role="status" className="mb-4 text-sm text-success">{assignmentMessage}</p>}
 
       <FilterBar>
         <div className="flex flex-wrap items-center gap-2">
@@ -437,7 +500,7 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={!canManageMembers || departed.has(member.id)}
+                        disabled={!canManageMembers || departed.has(member.id) || departmentMutation.isPending}
                         onClick={() => setEditingId(prev => prev === member.id ? null : member.id)}
                       >
                         {editingId === member.id ? '닫기' : '관리'}
@@ -449,6 +512,12 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
                       </Button>}
                     </div>
                   </div>
+
+                  {canSaveDepartment && departmentsQuery.isSuccess && departuresQuery.isSuccess && !departed.has(member.id) && editingId !== member.id && (
+                    <MemberDepartmentEditor member={member} options={assignmentOptions} disabled={departmentMutation.isPending}
+                      saving={departmentMutation.isPending && departmentMutation.variables?.profileId === member.id}
+                      onSave={departmentMutation.mutateAsync} />
+                  )}
 
                   {editingId === member.id && canManageMembers ? (
                     <MemberEditor

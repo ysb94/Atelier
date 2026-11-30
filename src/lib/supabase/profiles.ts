@@ -693,6 +693,24 @@ export async function saveMemberAccount(input: ApproveMemberInput): Promise<Prof
   return hydrateProfile(data)
 }
 
+export async function saveMemberDepartment(input: {
+  profileId: string
+  departmentId: string | null
+  previousDepartmentId: string | null
+}): Promise<void> {
+  const update = getSupabase().from('profiles')
+    .update({ department_id: input.departmentId })
+    .eq('id', input.profileId)
+    .eq('company_id', DEFAULT_COMPANY_ID)
+    .in('status', ['active', 'disabled'])
+  const { data, error } = await (input.previousDepartmentId === null
+    ? update.is('department_id', null)
+    : update.eq('department_id', input.previousDepartmentId))
+    .select('id').maybeSingle()
+  if (error) throw toStoreError(error)
+  if (!data) throw new Error('현재 소속이 바뀌었거나 저장 권한이 없습니다. 새로고침 후 다시 확인해 주세요.')
+}
+
 export async function setMemberDisabled(
   profileId: string,
   disabled: boolean,

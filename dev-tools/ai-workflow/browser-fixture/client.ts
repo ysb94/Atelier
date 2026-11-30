@@ -3,6 +3,10 @@ import { DEFAULT_MY_ATTENDANCE_NOTICE } from '@/lib/company/company-notices'
 export const isSupabaseConfigured = () => true
 const navigationFixture=['data-menu','brand-info'].includes(new URLSearchParams(location.search).get('fixture')??'')
 const styleRow={id:'fixture-style',brand_id:'fixture-brand',season_id:null,style_no:'F-M001',name:'검증 상품',category:'상의',gender:'U',colors:[],target_cost:null,planned_qty:null,retail_price:null,status:'draft',thumbnail_color:'#222222',description:'합성 상품',values:{},custom_fields:{},created_at:'2020-01-01',updated_at:'2020-01-01'}
+const fixtureProfiles = ['fixture-bag','fixture-apparel'].map((department_id,index) => ({
+  id: `member-${index}`, email: `member-${index}@example.invalid`, display_name: '배치 검증 직원', department_id,
+  company_id: 'e0000000-0000-4000-8000-000000000001', status: 'active', position: '사원', job_grade: null, is_admin: false,
+}))
 export function getSupabase() {
   return {
     auth:{getUser:async()=>({data:{user:{id:'fixture-user'}},error:null})},
@@ -21,6 +25,25 @@ export function getSupabase() {
       let single=false
       for (const name of ['select','eq','in','gte','lte','gt','lt','order','limit','is','neq','range','or']) chain[name] = () => chain
       for(const name of ['single','maybeSingle'])chain[name]=()=>{single=true;return chain}
+      if(table==='profiles'&&memberFixture&&new URLSearchParams(location.search).has('member-editor')) {
+        const audit=window as unknown as {__fixtureMemberWrites?:unknown[]}
+        const filters=new Map<string,unknown>()
+        let patch:Record<string,unknown>|null=null
+        chain.eq=(key:string,value:unknown)=>{filters.set(key,value);return chain}
+        chain.is=chain.eq
+        chain.in=(key:string,value:unknown[])=>{filters.set(key,value);return chain}
+        chain.update=(value:Record<string,unknown>)=>{patch=value;return chain}
+        chain.then=(resolve:(value:unknown)=>unknown)=>{
+          let rows=[...fixtureProfiles]
+          if(patch) {
+            rows=rows.filter(row=>Array.from(filters).every(([key,value])=>Array.isArray(value)?value.includes(row[key as keyof typeof row]):row[key as keyof typeof row]===value))
+            ;(audit.__fixtureMemberWrites??=[]).push({profileId:filters.get('id'),patch,previousDepartmentId:filters.get('department_id')})
+            for(const row of rows)Object.assign(row,patch)
+          }
+          return Promise.resolve({data:single?rows[0]??null:rows,error:null}).then(resolve)
+        }
+        return chain
+      }
       if(table==='departments'&&memberFixture){
         let inserted:Record<string,unknown>|null=null,patch:Record<string,unknown>|null=null,targetId:unknown,activeOnly=false
         chain.insert=(value:Record<string,unknown>)=>{inserted=value;return chain}

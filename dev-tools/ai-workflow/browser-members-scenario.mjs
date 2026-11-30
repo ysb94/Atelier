@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 export async function membersDepartmentScenario({page,origin}) {
-  await page.goto(origin+'/__fixture/members?people&peopleView=members&organization-editor&persist-departments&admin=true',{waitUntil:'commit'})
+  await page.goto(origin+'/__fixture/members?people&peopleView=members&organization-editor&member-editor&persist-departments&admin=true',{waitUntil:'commit'})
   const tabs=page.getByRole('group',{name:'조직·멤버 항목'})
   await tabs.waitFor({timeout:90000})
   assert.deepEqual(await tabs.getByRole('button').allTextContents(),['조직도','멤버','회사 부서'])
@@ -9,6 +9,22 @@ export async function membersDepartmentScenario({page,origin}) {
   const employeeSearch=page.getByRole('textbox',{name:'직원 검색',exact:true})
   await employeeSearch.waitFor()
   assert.equal(await workspace.count(),0)
+  const bagMember=page.getByRole('combobox',{name:'배치 검증 직원 (member-0@example.invalid) 소속 부서',exact:true})
+  const apparelMember=page.getByRole('combobox',{name:'배치 검증 직원 (member-1@example.invalid) 소속 부서',exact:true})
+  await bagMember.waitFor()
+  assert.equal(await bagMember.inputValue(),'fixture-bag')
+  assert.equal(await apparelMember.inputValue(),'fixture-apparel')
+  await bagMember.selectOption({label:'기획팀 · APPAREL'})
+  assert.deepEqual(await page.evaluate(()=>window.__fixtureMemberWrites??[]),[])
+  await page.getByRole('button',{name:'소속 저장',exact:true}).filter({visible:true}).all().then(async buttons=>{
+    assert.equal(buttons.length,2)
+    const enabled=await Promise.all(buttons.map(button=>button.isEnabled()))
+    assert.deepEqual(enabled,[true,false])
+    await buttons[0].click()
+  })
+  await page.getByRole('status').getByText('배치 검증 직원 · 기획팀 · APPAREL 저장 완료',{exact:true}).waitFor()
+  assert.equal(await apparelMember.inputValue(),'fixture-apparel')
+  assert.deepEqual(await page.evaluate(()=>window.__fixtureMemberWrites),[{profileId:'member-0',patch:{department_id:'fixture-apparel'},previousDepartmentId:'fixture-bag'}])
   await tabs.getByRole('button',{name:'회사 부서',exact:true}).click()
   await page.waitForURL(url=>url.searchParams.get('peopleView')==='departments')
   await workspace.waitFor()
