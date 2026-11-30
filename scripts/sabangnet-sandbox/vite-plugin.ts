@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { hash } from 'bcryptjs'
 import type { Plugin } from 'vite'
@@ -27,7 +27,17 @@ export function parseSandboxCredentials(source: string): Credentials | undefined
   return { clientCd, secret, serviceAccountId }
 }
 
-function readCredentials(root: string) {
+export function readSandboxCredentials(
+  root: string,
+  localAppData = process.platform === 'win32' ? process.env.LOCALAPPDATA : undefined,
+): Credentials | undefined {
+  if (localAppData && isAbsolute(localAppData)) {
+    try {
+      return parseSandboxCredentials(readFileSync(resolve(localAppData, 'Atelier', 'sabangnet-sandbox.env'), 'utf8'))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined
+    }
+  }
   try {
     return parseSandboxCredentials(readFileSync(resolve(root, envFile), 'utf8'))
   } catch {
@@ -137,7 +147,7 @@ export function sabangnetSandboxPlugin(): Plugin {
     apply: 'serve',
     configureServer(server) {
       const protocol = server.config.server.https ? 'https' : 'http'
-      const middleware = sandboxProductMiddleware(() => readCredentials(server.config.root), protocol)
+      const middleware = sandboxProductMiddleware(() => readSandboxCredentials(server.config.root), protocol)
       server.middlewares.use((req, res, next) => {
         void middleware(req, res, next)
       })

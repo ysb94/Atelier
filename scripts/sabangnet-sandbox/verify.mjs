@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { compare, genSaltSync } from 'bcryptjs'
 import {
   parseSandboxCredentials,
+  readSandboxCredentials,
   readSandboxProduct,
   sabangnetSandboxPlugin,
   sandboxProductMiddleware,
@@ -18,6 +22,41 @@ const credentials = parseSandboxCredentials([
 const timestamp = 1_800_000_000_000
 const token = 'mock-token-never-in-browser'
 const product = { productCode: '00023456', productName: '예제 상품' }
+
+test('prefers the per-user Windows file and falls back only if it is absent', () => {
+  const root = mkdtempSync(join(tmpdir(), 'atelier-sabangnet-'))
+  const appData = join(root, 'app-data')
+  const atelierDir = join(appData, 'Atelier')
+  const localFile = join(atelierDir, 'sabangnet-sandbox.env')
+  const legacyFile = join(root, '.env.sabangnet-sandbox.local')
+  const config = client => [
+    `SABANGNET_SANDBOX_CLIENT_CD=${client}`,
+    `SABANGNET_SANDBOX_SECRET=${secret}`,
+    'SABANGNET_SANDBOX_SERVICE_ACCOUNT_ID=mock-service',
+  ].join('\n')
+  try {
+    mkdirSync(atelierDir, { recursive: true })
+    assert.equal(readSandboxCredentials(root, appData), undefined)
+    writeFileSync(legacyFile, config('legacy-client'))
+    assert.equal(readSandboxCredentials(root, appData).clientCd, 'legacy-client')
+    assert.equal(readSandboxCredentials(root, '').clientCd, 'legacy-client')
+    writeFileSync(localFile, config('pc-client'))
+    assert.deepEqual(readSandboxCredentials(root, appData), { ...credentials, clientCd: 'pc-client' })
+    writeFileSync(localFile, 'SABANGNET_SANDBOX_CLIENT_CD=partial')
+    assert.equal(readSandboxCredentials(root, appData), undefined)
+    unlinkSync(localFile)
+    mkdirSync(localFile)
+    assert.equal(readSandboxCredentials(root, appData), undefined)
+    rmdirSync(localFile)
+  } finally {
+    for (const file of [localFile, legacyFile]) {
+      try { unlinkSync(file) } catch (error) { if (error.code !== 'ENOENT' && error.code !== 'EISDIR' && error.code !== 'EPERM') throw error }
+    }
+    for (const dir of [localFile, atelierDir, appData, root]) {
+      try { rmdirSync(dir) } catch (error) { if (error.code !== 'ENOENT') throw error }
+    }
+  }
+})
 
 function mockUpstream(responses) {
   const requests = []

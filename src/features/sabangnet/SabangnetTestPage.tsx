@@ -10,7 +10,7 @@ import {
 } from './sandbox-product-contract'
 
 const errorMessages: Record<SandboxProductError, string> = {
-  not_configured: '샌드박스 설정이 없습니다. 로컬의 .env.sabangnet-sandbox.local 파일에서 세 항목을 확인해 주세요.',
+  not_configured: '샌드박스 설정 세 항목을 확인해 주세요. Windows에서는 %LOCALAPPDATA%/Atelier/sabangnet-sandbox.env를 먼저 읽습니다. 이 파일이 없으면 프로젝트의 .env.sabangnet-sandbox.local을 읽습니다.',
   authentication: '사방넷 샌드박스 인증에 실패했습니다. 샌드박스 키와 개발자센터에 등록한 공인 IP를 확인해 주세요.',
   lookup: '사방넷 샌드박스 상품을 조회하지 못했습니다.',
   response_format: '사방넷 상품 응답에서 상품번호와 상품명을 확인할 수 없습니다.',
