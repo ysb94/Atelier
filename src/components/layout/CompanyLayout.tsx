@@ -261,6 +261,14 @@ function CompanySidebar() {
                 </NavLink>
               ))
           : navGroups.map((group, groupIndex) => {
+              const directItem = group.standalone ? group.items[0] : undefined
+              if (directItem) {
+                return (
+                  <div key={group.title} className={cn(groupIndex > 0 && 'mt-2')}>
+                    <NavItem item={directItem} collapsed={false} pathname={location.pathname} />
+                  </div>
+                )
+              }
               const open = openTitles.has(group.title)
               const active = companyGroupIsActive(group, location.pathname, activeDraftsGroup)
               return (

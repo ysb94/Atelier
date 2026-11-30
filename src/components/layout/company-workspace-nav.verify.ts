@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { companyGroupIsActive, companyNavGroups, companyNavGroupsForProfile, departmentSidebarLabel, insertMissingDepartmentGroups, missingDepartmentNavGroups, sharedDraftsGroup } from './company-workspace-nav.ts'
-import { RELEASE_COMPANY_ID, RELEASE_DEPARTMENT_SITES, RELEASE_EXCEPTION_IDS } from '../../lib/company/release-access.ts'
+import { RELEASE_COMPANY_ID, RELEASE_DEPARTMENT_SITES, RELEASE_EXCEPTION_IDS, releaseHref } from '../../lib/company/release-access.ts'
 
 assert.equal(departmentSidebarLabel('OFF LINE TEAM'), 'OFF LINE')
 assert.equal(departmentSidebarLabel('Contents Team'), 'Contents')
@@ -49,3 +49,25 @@ assert.deepEqual(chinaMenus.find(group => group.title === '중국팀')?.items.ma
 assert.deepEqual(missingDepartmentNavGroups([{ name: '중국팀' }], []), [])
 assert.equal(sharedDraftsGroup(allCompanyMenus, null), '기획')
 assert.deepEqual(allCompanyMenus.filter(group => companyGroupIsActive(group, '/drafts/example', sharedDraftsGroup(allCompanyMenus, 'Contents'))).map(group => group.title), ['Contents'])
+
+const sabangnetTestPath = '/test/sabangnet'
+const testViewer = { id: RELEASE_EXCEPTION_IDS[0], companyId: RELEASE_COMPANY_ID, status: 'active' }
+const ideaInboxViewer = {
+  ...testViewer,
+  permissionGrants: [{ permission: 'ideas.read', scopeKind: 'company', scopeId: RELEASE_COMPANY_ID }] as const,
+}
+const testMenus = insertMissingDepartmentGroups(companyNavGroupsForProfile(ideaInboxViewer), departments)
+assert.deepEqual(testMenus.slice(-2).map(group => group.title), ['아이디어 공모전', '사방넷TEST'])
+assert.equal(testMenus.at(-1)?.standalone, true)
+assert.deepEqual(testMenus.at(-1)?.items.map(({ to, label }) => ({ to, label })), [
+  { to: sabangnetTestPath, label: '사방넷TEST' },
+])
+assert.equal(companyNavGroupsForProfile(testViewer).at(-1)?.title, '사방넷TEST')
+
+const regularViewer = { ...testViewer, id: 'regular-employee' }
+for (const profile of [ideaInboxViewer, regularViewer, { ...testViewer, status: 'pending' }, null]) {
+  const groups = companyNavGroupsForProfile(profile)
+  const hasLink = (path: string) => groups.some(group => group.items.some(item => item.to === path))
+  assert.equal(hasLink(sabangnetTestPath), hasLink('/test/spin360'))
+  assert.equal(releaseHref(profile, sabangnetTestPath) !== null, releaseHref(profile, '/test/spin360') !== null)
+}

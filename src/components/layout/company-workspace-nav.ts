@@ -63,6 +63,7 @@ export type CompanyNavItem = {
 export type CompanyNavGroup = {
   title: string
   items: CompanyNavItem[]
+  standalone?: boolean
 }
 
 export const companyTopNav: CompanyNavItem[] = [
@@ -195,6 +196,12 @@ const mamamInboxGroup: CompanyNavGroup = {
   items: [{ to: '/idea-contest', label: '접수 리스트', icon: Inbox }],
 }
 
+const sabangnetTestGroup: CompanyNavGroup = {
+  title: '사방넷TEST',
+  standalone: true,
+  items: [{ to: '/test/sabangnet', label: '사방넷TEST', icon: FlaskConical }],
+}
+
 export function companyNavGroupsForProfile(
   profile: (NonNullable<Parameters<typeof canAccessOperationsSupport>[0]> & ReleaseProfile) | null,
   materialNudgeViewer = false,
@@ -239,9 +246,12 @@ export function companyNavGroupsForProfile(
       : group.title === departmentTitle)
     return hasSharedDrafts ? { ...group, items: [sharedDraftsItem, ...group.items] } : group
   })
-  return canAccessMamamIdeaInbox(profile) && scope.unrestricted
-    ? [...sharedGroups, mamamInboxGroup]
-    : sharedGroups
+  if (!scope.unrestricted) return sharedGroups
+  return [
+    ...sharedGroups,
+    ...(canAccessMamamIdeaInbox(profile) ? [mamamInboxGroup] : []),
+    sabangnetTestGroup,
+  ]
 }
 
 export function companyTopNavForProfile(profile: ReleaseProfile | null) {
