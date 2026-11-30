@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Select } from '@/components/ui/input'
 import { SampleWorkOrderPackDetails } from '@/features/drafts/SampleWorkOrderPackDetails'
 import { useSamplePackDownload } from '@/features/drafts/useSamplePackDownload'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
@@ -14,6 +15,7 @@ import {
 import { ChinaWorkOrderPreviewButton } from './ChinaWorkOrderPreview'
 import { chinaSampleNoticesKey, useReadChinaSampleNotice, type ChinaSampleNotice } from './use-china-sample-notices'
 import type { WorkOrderRow } from './work-order-types'
+import { saveChinaSampleHandoff, useChinaSampleAssigneeOptions } from './ChinaWorkOrderBoard'
 
 export type ChinaSampleDetail = ChinaSampleRoundKey & {
   draftNo: string
@@ -31,7 +33,7 @@ export type ChinaSampleDetail = ChinaSampleRoundKey & {
 
 export type ChinaSampleNoticeDetail = { id: string; notice?: ChinaSampleNotice; loading: boolean; loadError: boolean; retry: () => void; onClose: () => void }
 
-export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, retry, onClose, onReceive, onShip, canShip, workerAction, receiveError }: {
+export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, retry, onClose, onReceive, onShip, canShip, workerAction, receiveError, canReassign }: {
   detail?: ChinaSampleDetail
   notice?: ChinaSampleNotice
   loading?: boolean
@@ -43,6 +45,7 @@ export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, ret
   canShip?: boolean
   workerAction?: 'download' | 'ship' | null
   receiveError?: string
+  canReassign?: boolean
 }) {
   const title = useId()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -149,6 +152,7 @@ export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, ret
             <Button type="button" variant="outline" disabled={!attachmentsReady || Boolean(action)} onClick={() => void run('download')}>{action === 'download' ? '파일 준비 중…' : detail.managerRound.initialReceipt ? packId ? '배정 전 전체 받기' : '배정 전 받기' : packId ? '전체 다운로드' : '파일 다운로드'}</Button>
             {detail.managerRound.managerPending && <Button type="button" disabled={!attachmentsReady || Boolean(action)} onClick={() => void run('confirm')}>{action === 'confirm' ? '저장 중…' : '관리자 확인'}</Button>}
           </div>}
+          {canReassign && detail.managerRound && <ChinaSampleReassignment draft={detail.managerRound.draft} disabled={Boolean(action)} />}
           {onReceive && <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" disabled={!attachmentsReady || Boolean(workerAction)} onClick={onReceive}>{workerAction === 'download' ? '파일 준비 중…' : packId ? '전체 받기' : '받기'}</Button>
             {onShip && <Button type="button" disabled={!canShip || Boolean(workerAction)} onClick={onShip}>{workerAction === 'ship' ? '발송 저장 중…' : '발송 하기'}</Button>}
@@ -160,6 +164,53 @@ export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, ret
     </dialog>
     {bulk.dialog}
   </>
+}
+
+function ChinaSampleReassignment({ draft, disabled }: { draft: WorkOrderRow['draft']; disabled: boolean }) {
+  const cache = useQueryClient()
+  const { people, loading } = useChinaSampleAssigneeOptions(true)
+  const [selected, setSelected] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  const inFlight = useRef(false)
+  const current = draft.specs.chinaWorkAssignment?.assigneeId
+  const alternatives = people.filter(person => person.id !== current)
+  const eligible = alternatives.some(person => person.id === selected)
+
+  async function reassign() {
+    if (disabled || !eligible || inFlight.current) return
+    inFlight.current = true
+    setSaving(true)
+    setError('')
+    setSaved(false)
+    try {
+      await saveChinaSampleHandoff(cache, draft, selected)
+      setSelected('')
+      setSaved(true)
+    } catch {
+      setError('담당자 변경 결과를 확인하지 못했습니다. 내용을 다시 조회해 주세요.')
+      void cache.invalidateQueries({ queryKey: ['product-drafts'] })
+    } finally {
+      setSaving(false)
+      inFlight.current = false
+    }
+  }
+
+  return <details className="border-t border-border pt-3 text-sm">
+    <summary className="cursor-pointer font-medium">담당자 변경</summary>
+    <p className="mt-2 text-muted-foreground">새 담당자는 발송 전 회차와 이후 지시서를 맡습니다.</p>
+    <div className="mt-2 flex flex-wrap gap-2">
+      <Select aria-label="새 담당자" value={eligible ? selected : ''} disabled={disabled || saving || loading || alternatives.length === 0}
+        onChange={event => { setSelected(event.target.value); setSaved(false) }}>
+        <option value="">{loading ? '불러오는 중' : alternatives.length ? '새 담당자 선택' : '변경할 담당자 없음'}</option>
+        {alternatives.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+      </Select>
+      <Button type="button" size="sm" disabled={disabled || saving || !eligible} onClick={() => void reassign()}>{saving ? '저장 중…' : '담당자 변경 저장'}</Button>
+    </div>
+    {saved && <p role="status" className="mt-2 text-muted-foreground">담당자를 변경했습니다.</p>}
+    {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
+  </details>
 }
 
 function ChinaSampleOrderHistory({ round, currentPackId }: { round: ChinaSampleRoundKey; currentPackId?: string | null }) {

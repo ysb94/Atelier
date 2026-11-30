@@ -44,16 +44,30 @@ const fixture = {
           sampleWorkOrders:samples, specs:{...base.specs,...specs}};
       };
       const first = draft('first-draft','PL-FIRST',[sample('first',{})]);
+      const fixed = {chinaWorkAssignment:{assigneeId:'a',assigneeName:'담당 A',assignedAt:'2026-10-20T00:00:00Z'}};
       const assigned = draft('assigned-draft','PL-ASSIGNED',[
-        sample('shipped',{returnedAt:'2026-11-02T00:00:00Z', receivedAt:'2026-11-03T00:00:00Z', shipped:true, assigneeId:'a', assigneeName:'이전 담당자'}),
-      ],{chinaWorkAssignment:{assigneeId:'a',assigneeName:'담당 A',assignedAt:'2026-10-20T00:00:00Z'}});
+        sample('shipped',{round:2,name:'2차 수령 파일',returnedAt:'2026-11-02T00:00:00Z',receivedAt:'2026-11-03T00:00:00Z',shipped:true,assigneeId:'a',assigneeName:'이전 담당자'}),
+        sample('open',{round:3,name:'3차 제작 파일',assigneeId:'a',assigneeName:'담당 A',assigneeCheckedAt:'2026-11-04T00:00:00Z'}),
+        sample('domestic',{round:4,name:'국내 미배정 파일',originCountry:'한국'}),
+      ],fixed);
+      assigned.updatedAt='2026-11-04T00:00:00Z';
+      const history = draft('history-draft','PL-HISTORY',[sample('legacy',{returnedAt:'2026-11-10T00:00:00Z',shipped:true})]);
+      history.status='confirmed';history.updatedAt='2026-11-20T00:00:00Z';
+      const serverOnly = draft('server-draft','PL-SERVER',[
+        sample('server-active',{name:'유효 배정 파일',assigneeId:'a',assigneeName:'담당 A'}),
+        sample('server-unassigned',{round:2,name:'서버 미배정 파일',assigneeId:'a',assigneeName:'담당 A',shippedAt:'2026-10-22T00:00:00Z'}),
+      ],fixed);
+      const mismatch = draft('mismatch-draft','PL-MISMATCH',[
+        sample('other-person',{name:'배정 불일치 파일',assigneeId:'b',assigneeName:'담당 B'}),
+      ],fixed);
+      const external = draft('external-draft','PL-EXTERNAL',[sample('external',{originCountry:'CN-EXT'})]);
       const roundKey = (draftId,orderId) => ({draftId,orderId,kind:'sample'});
       const state = window.shipment = {
         order: { draftId: 'draft', orderId: 'sample', draftNo: 'PL-SHIP', kind: 'sample', round: 1,
           nameKo: '발송 검증 상품', owner: '기획 담당', fileName: 'sample.txt', revision: 'initial',
           shippedAt: '2026-10-20T00:00:00Z', assigneeCheckedAt: null, closed: false,
           ...(scenario === 'pack-worker' || scenario === 'legacy-pack' ? {packId:'pack',managerChecked:false} : {}), ...JSON.parse(sessionStorage.getItem(key) ?? '{}') },
-        calls: [], reads: [], holdCheck: false, failCheck: false, failShip: false, failFile: false, confirmed: false, drafts:[first,assigned],
+        calls: [], reads: [], holdCheck: false, failCheck: false, failShip: false, failFile: false, confirmed: false, drafts:[history,assigned,first,serverOnly,mismatch,external],
       }
       const notice = (id,draftId,orderId,event) => ({ id,draftId,orderId,kind:'sample',event,current:true,readAt:state.reads.includes(id)?'read':null,
         resolvedAt:null,audience:scenario==='manager'?'manager':'worker',title:'샘플 알림',body:event==='reassigned_away'?'새 담당자에게 업무가 넘어갔습니다.':'파일을 확인해 주세요.' });
@@ -70,9 +84,10 @@ const fixture = {
           const order = state.order
           if (name === 'get_my_china_work_orders') return response(scenario==='manager'?{
             role:'manager', sampleWorkflowAvailable:true, orders:[], revision:first.updatedAt+assigned.updatedAt,
-            pendingAssignmentDraftIds:first.specs.chinaWorkAssignment?[]:[first.id],
+            pendingAssignmentDraftIds:[serverOnly.id,mismatch.id,...(first.specs.chinaWorkAssignment?[]:[first.id])],
             managerInitialReceiptRounds:first.sampleWorkOrders[0].fileCheckedAt?[]:[roundKey(first.id,'first')],
-            managerPendingRounds:state.confirmed?[]:[roundKey(assigned.id,'shipped')], workloads:members.map(member=>({profileId:member.id,sampleOpen:0,sampleResting:0,materialOpen:0,materialResting:0})),
+            managerPendingRounds:[roundKey(serverOnly.id,'server-active'),...(state.confirmed?[]:[roundKey(assigned.id,'shipped')])],
+            workloads:members.map(member=>({profileId:member.id,sampleOpen:0,sampleResting:0,materialOpen:0,materialResting:0})),
           }:{role:'worker', sampleWorkflowAvailable:scenario!==null && scenario!=='legacy-pack',orders:[{...order}]});
           if (name === 'list_my_china_sample_notices') return response(scenario==='manager'
             ?[notice('first-notice',first.id,'first','assignment_required'),notice('pending',assigned.id,'shipped','submitted')]
@@ -252,11 +267,51 @@ try {
   await Promise.all([page.waitForEvent('download'),detail.getByRole('button', {name:'배정 전 전체 받기',exact:true}).click()])
   await detail.getByRole('button', {name:'전체 다운로드',exact:true}).waitFor()
   await detail.getByRole('button', {name:'닫기',exact:true}).click()
+  const overview = page.getByRole('group', {name:'샘플 현황 보기'})
+  const groupLabels = () => page.locator('tbody[aria-label]').evaluateAll(groups => groups.map(group => group.getAttribute('aria-label')))
   const first = page.getByRole('rowgroup', {name:'PL-FIRST 상품 묶음'})
+  const assigned = page.getByRole('rowgroup', {name:'PL-ASSIGNED 상품 묶음'})
+  const serverOnly = page.getByRole('rowgroup', {name:'PL-SERVER 상품 묶음'})
+  await page.getByRole('button', {name:/샘플 현황/}).waitFor()
+  assert.equal(await overview.getByRole('button', {name:'전체',exact:true}).getAttribute('aria-pressed'), 'true')
+  assert.deepEqual((await groupLabels()).slice(-2), ['PL-ASSIGNED 상품 묶음','PL-HISTORY 상품 묶음'])
+  assert.equal(await page.getByRole('rowgroup', {name:/PL-EXTERNAL/}).count(),0)
+  assert.equal(await assigned.getByText('국내 미배정 파일',{exact:true}).count(),0)
+  await assigned.getByText(/본사 수령 완료/).waitFor()
+  await assigned.getByText('작업 중',{exact:true}).waitFor()
+  await page.getByRole('rowgroup',{name:'PL-HISTORY 상품 묶음'}).getByText(/본사로 이동 중/).waitFor()
+  await overview.getByRole('button', {name:'진행 중',exact:true}).click()
+  assert.equal(await assigned.getByText('2차 수령 파일',{exact:true}).count(),0)
+  await assigned.getByText('3차 제작 파일',{exact:true}).waitFor()
+  await serverOnly.getByText('유효 배정 파일',{exact:true}).waitFor()
+  assert.equal(await serverOnly.getByText('서버 미배정 파일',{exact:true}).count(),0)
+  assert.equal(await assigned.getByRole('button',{name:'업무 배정',exact:true}).count(),0)
+  await serverOnly.getByRole('button',{name:'상세 확인',exact:true}).click()
+  await detail.getByText('담당자 변경',{exact:true}).click()
+  await detail.getByRole('combobox',{name:'새 담당자'}).selectOption('b')
+  assert.equal(await detail.getByRole('button',{name:'담당자 변경 저장',exact:true}).isEnabled(),true)
+  await detail.getByRole('button',{name:'닫기',exact:true}).click()
+  await overview.getByRole('button', {name:'새로운 지시서',exact:true}).click()
+  await serverOnly.getByText('서버 미배정 파일',{exact:true}).waitFor()
+  assert.equal(await serverOnly.getByText('유효 배정 파일',{exact:true}).count(),0)
+  assert.equal(await serverOnly.getByRole('button',{name:'업무 배정',exact:true}).count(),0)
+  await page.getByText('배정 불일치 파일',{exact:true}).waitFor()
+  await first.getByText('담당자 배정 대기',{exact:true}).waitFor()
   await first.getByRole('combobox', {name:'담당자'}).selectOption('a')
   await first.getByRole('button', {name:'업무 배정',exact:true}).click()
   await first.waitFor({state:'detached'})
   assert.deepEqual(await page.evaluate(() => window.shipment.calls), ['receive_pack','handoff'])
+  await overview.getByRole('button', {name:'진행 중',exact:true}).click()
+  await first.getByText('파일 받기 대기',{exact:true}).waitFor()
+  await page.evaluate(() => {
+    const draft = window.shipment.drafts.find(item => item.id === 'assigned-draft')
+    Object.assign(draft.sampleWorkOrders[1], {returnedAt:'2026-11-06T00:00:00Z',shipped:true})
+    draft.updatedAt='2026-11-06T00:00:00Z'
+  })
+  await page.getByRole('button',{name:'새로고침',exact:true}).click()
+  await assigned.waitFor({state:'detached'})
+  await overview.getByRole('button', {name:'전체',exact:true}).click()
+  await assigned.getByText(/본사로 이동 중/).waitFor()
 
   await page.goto(`${origin}/china/work-orders?scenario=manager&sampleNotice=pending`)
   await detail.getByText('본사 수령 완료', { exact: true }).waitFor()
@@ -267,18 +322,17 @@ try {
   assert.deepEqual(await page.evaluate(() => window.shipment.calls), [], '관리자 일반 다운로드와 확인은 별개')
   await detail.getByRole('button', {name:'관리자 확인',exact:true}).click()
   await detail.getByText('관리자 미확인', { exact: true }).waitFor({state:'detached'})
+  await detail.getByText('담당자 변경',{exact:true}).click()
+  await detail.getByRole('combobox', {name:'새 담당자'}).selectOption('b')
+  await detail.getByRole('button', {name:'담당자 변경 저장',exact:true}).click()
+  await detail.getByText('담당자를 변경했습니다.',{exact:true}).waitFor()
   await detail.getByRole('button', {name:'닫기',exact:true}).click()
-  await page.getByRole('button', {name:/담당 A/}).click()
-  const assigned = page.getByRole('rowgroup', {name:'PL-ASSIGNED 상품 묶음'})
-  await assigned.getByText('발송 당시 담당자 · 이전 담당자', {exact:true}).waitFor()
-  await assigned.getByRole('combobox', {name:'담당자'}).selectOption('b')
-  await assigned.getByRole('button', {name:'담당자 변경',exact:true}).click()
-  await assigned.waitFor({state:'detached'})
   await page.getByRole('button', {name:/담당 B/}).click()
   await assigned.getByText('발송 당시 담당자 · 이전 담당자', {exact:true}).waitFor()
+  assert.equal(await assigned.getByRole('combobox',{name:'담당자'}).count(),0)
   assert.deepEqual(await page.evaluate(() => window.shipment.calls), ['confirm','handoff'])
   assert.deepEqual(errors, [])
-  console.log('China shipment browser: legacy and new desktop/mobile receipt, notices, verified ZIP, shipping, manager confirmation, history, and handoff passed')
+  console.log('China shipment browser: overview priority, mixed/invalid assignments, receipt and shipping transitions, legacy compatibility, mobile and detail handoff passed')
 } catch (error) {
   if (page) console.error({ pageErrors: errors, pageText: await page.locator('body').innerText().catch(() => '') })
   throw error
