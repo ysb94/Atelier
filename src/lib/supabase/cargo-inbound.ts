@@ -238,9 +238,36 @@ export async function listCargoInboundReceipts(
 export async function saveCargoInbound(
   input: SaveCargoInboundInput,
 ): Promise<string> {
+  return diagnosticOperation('db', 'cargo_inbound_register', async trace => {
+    trace.step('validate_input')
+    const lines = parseCargoInboundLines(input)
+    const { data, error } = await trace.run('db_save', context => tracedQuery(
+      getSupabase().rpc('save_cargo_inbound', {
+        p_brand_id: input.brandId,
+        p_shipped_on: input.shipDate,
+        p_lines: lines,
+      }),
+      context,
+    ))
+    if (error || typeof data !== 'string') {
+      const failure = error ?? new Error('Missing shipment ID')
+      trace.fail(failure)
+      throw new CargoInboundStoreError(
+        error?.code === '57014'
+          ? '화물 품목 저장 시간이 초과됐습니다. 입력한 내용은 남아 있으니 다시 등록해 주세요.'
+          : errorMessage(error, '화물 입고를 저장하지 못했습니다.'),
+        { cause: failure },
+      )
+    }
+    trace.step('saved', { writeOutcome: 'committed' })
+    return data
+  })
+}
+
+function parseCargoInboundLines(input: SaveCargoInboundInput) {
   const rows = input.rows.filter(cargoLineHasContent)
   if (!input.brandId.trim()) {
-    throw new CargoInboundStoreError('브랜드를 선택하세요.')
+    throw new CargoInboundStoreError('공용 창고 정보를 불러오지 못했습니다.')
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.shipDate)) {
     throw new CargoInboundStoreError('선적일을 확인하세요.')
@@ -249,9 +276,8 @@ export async function saveCargoInbound(
     throw new CargoInboundStoreError('저장할 화물 품목이 없습니다.')
   }
 
-  let lines: Array<Record<string, string | number | null>>
   try {
-    lines = rows.map((row, index) => ({
+    return rows.map((row, index) => ({
       source_row_no: index + 1,
       item_no: row.no.trim() || String(index + 1),
       product_name: row.name.trim(),
@@ -268,18 +294,6 @@ export async function saveCargoInbound(
     )
   }
 
-  const { data, error } = await getSupabase().rpc('save_cargo_inbound', {
-    p_brand_id: input.brandId,
-    p_shipped_on: input.shipDate,
-    p_lines: lines,
-  })
-
-  if (error || typeof data !== 'string') {
-    throw new CargoInboundStoreError(
-      errorMessage(error, '화물 입고를 저장하지 못했습니다.'),
-    )
-  }
-  return data
 }
 
 export async function scheduleCargoInbound(

@@ -42,6 +42,7 @@ import type { CargoLineListValues } from '@/lib/cargo/line-list'
 import type { CargoInboundStage } from '@/lib/cargo/inbound'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { diagnosticOperation } from '@/lib/diagnostics/workflow-trace'
+import { WAREHOUSE_SHEET_SYNC_BRAND_SLUG } from '@/lib/warehouse/sheet-sync'
 import { companyQueryKey } from '@/lib/workspace/query-keys'
 import { cn, formatNumber } from '@/lib/utils'
 
@@ -185,7 +186,8 @@ function stageEmptyMessage(stage: CargoInboundStage) {
 export function CompanyCargoInboundPage() {
   useRenderWatch('CompanyCargoInboundPage')
   const queryClient = useQueryClient()
-  const { brands, brandById } = useCompanyBrandScope()
+  const { brands, brandById, brandBySlug } = useCompanyBrandScope()
+  const warehouseBrandId = brandBySlug.get(WAREHOUSE_SHEET_SYNC_BRAND_SLUG)?.id
   const [searchParams, setSearchParams] = useSearchParams()
   const [search, setSearch] = useState('')
   const [adding, setAdding] = useState(false)
@@ -250,7 +252,9 @@ export function CompanyCargoInboundPage() {
     () =>
       (cargoQuery.data ?? []).map((item) => ({
         ...item,
-        brandName: brandById.get(item.brandId)?.name ?? '알 수 없는 브랜드',
+        brandName: item.brandId === warehouseBrandId
+          ? '공용 창고'
+          : brandById.get(item.brandId)?.name ?? '알 수 없는 브랜드',
         productCount: item.lines.length,
         boxCount: item.lines.reduce(
           (sum, row) => sum + parseCount(row.boxes),
@@ -265,7 +269,7 @@ export function CompanyCargoInboundPage() {
           .filter(Boolean)
           .slice(0, 3),
       })),
-    [brandById, cargoQuery.data],
+    [brandById, cargoQuery.data, warehouseBrandId],
   )
   const requested = searchParams.get('tab')
   const activeTab: CargoInboundStage = isInboundStage(requested)
@@ -356,7 +360,8 @@ export function CompanyCargoInboundPage() {
   }
 
   async function handleRegister(payload: CargoInboundRegisterPayload) {
-    await registerMutation.mutateAsync(payload)
+    if (!warehouseBrandId) throw new Error('공용 창고 정보를 불러오지 못했습니다.')
+    await registerMutation.mutateAsync({ ...payload, brandId: warehouseBrandId })
     await queryClient.invalidateQueries({ queryKey: ['cargo-inbounds'] })
     setAdding(false)
     setSelectedId(null)
@@ -487,7 +492,7 @@ export function CompanyCargoInboundPage() {
 
       {adding ? (
         <CargoInboundAddPanel
-          brands={brands}
+          canRegister={Boolean(warehouseBrandId)}
           onCancel={() => setAdding(false)}
           onRegister={handleRegister}
         />
@@ -748,7 +753,7 @@ export function CompanyCargoInboundPage() {
                 type="button"
                 variant="outline"
                 className="w-full border-dashed"
-                disabled={brands.length === 0}
+                disabled={!warehouseBrandId}
                 onClick={() => setAdding(true)}
               >
                 <Plus className="size-3.5" />
