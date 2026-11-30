@@ -613,6 +613,26 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   useDraftLoading(saveMutation.isPending && '기획안을 저장하는 중…', true)
   useDraftLoading(deleteMutation.isPending && '기획안을 삭제하는 중…', true)
 
+  if (isNew && (workAccess.isLoading || workAccess.isError || !canWriteDraft(workAccess.access))) {
+    return (
+      <div className="space-y-4 py-16 text-center">
+        {workAccess.isLoading ? (
+          <p role="status" className="text-sm text-muted-foreground">기획안 권한을 확인하는 중입니다.</p>
+        ) : workAccess.isError ? (
+          <WorkspaceFeedback
+            error={!workAccess.isFetching && workspaceReadError(workAccess.error, '기획안 작성 권한을 확인하지 못했습니다.')}
+            onRetry={() => { void workAccess.refetch() }}
+          />
+        ) : (
+          <p className="text-sm text-muted-foreground">기획안 작성 권한이 없습니다.</p>
+        )}
+        <Button type="button" variant="outline" onClick={() => navigate('/drafts')}>
+          기획안 목록으로
+        </Button>
+      </div>
+    )
+  }
+
   if (!isNew && draftQuery.isPending) {
     return (
       <div className="py-16 text-center text-sm text-muted-foreground">
@@ -884,7 +904,7 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
           <div className="mt-2 grid gap-5 border-t border-border pt-5 sm:grid-cols-[12rem_minmax(0,1fr)]">
             <div className="space-y-2">
               <Select aria-label="브랜드 선택" className="h-8 w-full text-xs" value={form.brandId ?? ''}
-                disabled={!isNew || !editable || saveMutation.isPending}
+                disabled={!isNew || saveMutation.isPending}
                 onChange={event => {
                   patch({
                     brandId: event.target.value || null, seasonId: null,

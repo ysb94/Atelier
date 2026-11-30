@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { companyNavGroups, departmentSidebarLabel, insertMissingDepartmentGroups, missingDepartmentNavGroups } from './company-workspace-nav.ts'
+import { companyGroupIsActive, companyNavGroups, companyNavGroupsForProfile, departmentSidebarLabel, insertMissingDepartmentGroups, missingDepartmentNavGroups, sharedDraftsGroup } from './company-workspace-nav.ts'
+import { RELEASE_COMPANY_ID, RELEASE_EXCEPTION_IDS } from '../../lib/company/release-access.ts'
 
 assert.equal(departmentSidebarLabel('OFF LINE TEAM'), 'OFF LINE')
 assert.equal(departmentSidebarLabel('Contents Team'), 'Contents')
@@ -15,8 +16,8 @@ assert.deepEqual(missing.map(group => group.title), ['Contents', 'Global Online'
 assert.equal(missing.some(group => group.title === 'Visual'), false, 'Visual Team은 디자인 메뉴를 이름만 바꾼 것이다')
 assert.equal(companyNavGroups.some(group => group.title === 'Visual'), true)
 assert.equal(companyNavGroups.some(group => group.title === '디자인'), false)
-assert.deepEqual(missing.find(group => group.title === 'B2B 사업')?.items.map(item => item.label), ['면세'])
-assert.ok(missing.filter(group => group.title !== 'B2B 사업').every(group => group.items.length === 0))
+assert.deepEqual(missing.find(group => group.title === 'B2B 사업')?.items.map(item => item.label), ['기획안', '면세'])
+assert.ok(missing.filter(group => group.title !== 'B2B 사업').every(group => group.items.length === 1 && group.items[0].to === '/drafts'))
 
 const inserted = insertMissingDepartmentGroups(companyNavGroups, departments)
 const titles = inserted.map(group => group.title)
@@ -30,3 +31,15 @@ const grouped = missingDepartmentNavGroups([
   { name: '온라인팀_[국내]' }, { name: '업무 파트 식별자', organizationGroup: '온라인팀', organizationPart: '해외' },
 ], companyNavGroups)
 assert.deepEqual(grouped.map(group => group.title), ['온라인'])
+
+const allCompanyMenus = insertMissingDepartmentGroups(companyNavGroupsForProfile({
+  id: RELEASE_EXCEPTION_IDS[0], companyId: RELEASE_COMPANY_ID, status: 'active',
+}), departments)
+for (const title of ['기획', 'Visual', 'MD', '물류', '중국팀', '운영지원', 'B2B 사업', 'Contents']) {
+  assert.equal(allCompanyMenus.find(group => group.title === title)?.items.filter(item => item.to === '/drafts').length, 1, title)
+}
+for (const title of ['테스트', '데이터', '설정']) {
+  assert.ok(!allCompanyMenus.find(group => group.title === title)?.items.some(item => item.to === '/drafts'), title)
+}
+assert.equal(sharedDraftsGroup(allCompanyMenus, null), '기획')
+assert.deepEqual(allCompanyMenus.filter(group => companyGroupIsActive(group, '/drafts/example', sharedDraftsGroup(allCompanyMenus, 'Contents'))).map(group => group.title), ['Contents'])
