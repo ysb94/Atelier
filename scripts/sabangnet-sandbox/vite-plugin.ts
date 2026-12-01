@@ -27,6 +27,20 @@ import {
 import { sandboxClaimResponseItems, sandboxOrderResponseItems } from './response-fields.ts'
 import { liveReadsPath, type LiveReadItem, type LiveReadsResult } from '../../src/features/sabangnet/live-read-contract.ts'
 import { liveReadResponse, planLiveReads } from './live-read.ts'
+import {
+  editableLiveProductCode,
+  liveProductEditPath,
+  type LiveProductEditResult,
+} from '../../src/features/sabangnet/live-product-edit-contract.ts'
+import {
+  maxLiveProductEditBytes,
+  parseLiveProductEdit,
+  planLiveProductEdit,
+  productOptionNames,
+  readLiveProductEditBody,
+  record,
+  verifyLiveProductEdit,
+} from './live-product-edit.ts'
 
 const sandboxOrigin = 'https://sandbox.sabangnet.co.kr'
 const liveOrigin = 'https://api.sabangnet.co.kr'
@@ -65,12 +79,6 @@ export function readSandboxCredentials(
   } catch {
     return undefined
   }
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined
 }
 
 export function readLiveCredentials(
@@ -286,24 +294,19 @@ async function readLiveOrderChannels(
   return { status: 'partial', startDate, endDate, rows }
 }
 
-export async function readLiveProduct(
+async function lookupLiveProduct(
   productCode: string,
-  credentials: Credentials | undefined,
-  fetcher: typeof fetch = globalThis.fetch,
-  now: () => number = Date.now,
+  headers: Record<string, string>,
+  fetcher: typeof fetch,
+  options?: { customProductCode?: string },
 ): Promise<LiveProductResult> {
-  if (!isLiveProductCode(productCode)) return { error: 'invalid_code' }
-  if (!credentials) return { error: 'not_configured' }
-  const date = now()
-  const session = await getAccessToken(credentials, 'live', fetcher, () => date)
-  if (!session) return { error: 'authentication' }
-
   try {
-    const search = new URLSearchParams({ productCode })
-    const headers = { Authorization: `Bearer ${session.accessToken}`, 'X-Svc-Acnt-Id': credentials.serviceAccountId }
+    const { customProductCode } = options ?? {}
+    const search = new URLSearchParams(customProductCode === undefined ? { productCode } : { customProductCode })
     const response = await fetcher(`${liveOrigin}/v3/sb/product?${search}`, {
       method: 'GET',
       headers,
+      cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(outputTimeoutMs),
     })
@@ -320,6 +323,7 @@ export async function readLiveProduct(
     if (!rows) return { error: 'response_format' }
     const hasFailures = typeof payload.failCount === 'number' && payload.failCount > 0
     if (rows.length === 0) return { error: hasFailures ? 'product_failed' : 'not_found' }
+    if (options && (rows.length !== 1 || hasFailures)) return { error: 'response_format' }
     const identified = rows.map(record).filter(item => responseProductCode(item?.productCode) !== undefined)
     if (identified.length === 0) return { error: hasFailures ? 'product_failed' : 'response_format' }
     const matching = identified.filter(item => responseProductCode(item?.productCode) === productCode)
@@ -331,13 +335,135 @@ export async function readLiveProduct(
     if (successful.length !== 1 || typeof product?.productName !== 'string' || !product.productName.trim()) {
       return { error: 'response_format' }
     }
-    const redactText = createRedactor(credentials, session, false)
-    const selected = sanitizeJson(product as LiveProduct, redactText) as LiveProduct
-    const orderChannels = await readLiveOrderChannels(productCode, product.productName, date, headers, fetcher, redactText)
-    return { product: selected, orderChannels }
+    return { product: product as LiveProduct }
   } catch (error) {
     return { error: error instanceof SyntaxError ? 'response_format' : 'lookup' }
   }
+}
+
+export async function readLiveProduct(
+  productCode: string,
+  credentials: Credentials | undefined,
+  fetcher: typeof fetch = globalThis.fetch,
+  now: () => number = Date.now,
+): Promise<LiveProductResult> {
+  if (!isLiveProductCode(productCode)) return { error: 'invalid_code' }
+  if (!credentials) return { error: 'not_configured' }
+  const date = now()
+  const session = await getAccessToken(credentials, 'live', fetcher, () => date)
+  if (!session) return { error: 'authentication' }
+  const headers = { Authorization: `Bearer ${session.accessToken}`, 'X-Svc-Acnt-Id': credentials.serviceAccountId }
+  const result = await lookupLiveProduct(productCode, headers, fetcher)
+  if ('error' in result) return result
+  const redactText = createRedactor(credentials, session, false)
+  const product = sanitizeJson(result.product, redactText) as LiveProduct
+  const orderChannels = await readLiveOrderChannels(productCode, result.product.productName as string, date, headers, fetcher, redactText)
+  return { product, orderChannels }
+}
+
+export async function editLiveProduct(
+  body: unknown,
+  loadCredentials: () => Credentials | undefined,
+  fetcher: typeof fetch = globalThis.fetch,
+  now: () => number = Date.now,
+): Promise<LiveProductEditResult> {
+  const edit = parseLiveProductEdit(body)
+  if (!edit) return { error: 'invalid_input', reason: '시험 품번과 변경할 값의 형식을 확인해 주세요.' }
+  const credentials = loadCredentials()
+  if (!credentials) return { error: 'not_configured' }
+  const session = await getAccessToken(credentials, 'live', fetcher, now)
+  if (!session) return { error: 'authentication' }
+  const headers = { Authorization: `Bearer ${session.accessToken}`, 'X-Svc-Acnt-Id': credentials.serviceAccountId }
+  const redactText = createRedactor(credentials, session, false)
+  const publicProduct = (product: LiveProduct) => sanitizeJson(product, redactText) as LiveProduct
+  const initial = await lookupLiveProduct(editableLiveProductCode, headers, fetcher, {})
+  if ('error' in initial) {
+    const { error } = initial
+    return { error: error === 'not_found' || error === 'authentication' || error === 'permission' ? error : 'lookup' }
+  }
+  const initialProduct = publicProduct(initial.product)
+  const key = initial.product.customProductCode
+  if (typeof key !== 'string' || !key.trim() || key !== key.trim()) {
+    return { error: 'conflict', reason: '안전하게 사용할 자체상품코드를 확인하지 못했습니다.', product: initialProduct }
+  }
+  const keyed = await lookupLiveProduct(editableLiveProductCode, headers, fetcher, { customProductCode: key })
+  if ('error' in keyed || keyed.product.customProductCode !== key) {
+    if ('error' in keyed && (keyed.error === 'authentication' || keyed.error === 'permission')) return { error: keyed.error }
+    return { error: 'conflict', reason: '자체상품코드로 동일한 품번을 확인하지 못했습니다.', product: initialProduct }
+  }
+  const current = publicProduct(keyed.product)
+  const plan = planLiveProductEdit(edit, keyed.product, key)
+  if (!plan) {
+    return { error: 'conflict', reason: '최신 값이 달라졌거나 옵션을 하나로 식별할 수 없습니다. 다시 조회해 주세요.', product: current }
+  }
+  const { patch, requested } = plan
+  if (patch.prtProductName === undefined && patch.productDetailDescription === undefined && !patch.optionInfo) {
+    return {
+      status: 'verified', product: current, checks: verifyLiveProductEdit(requested, keyed.product, redactText),
+      reason: requested.length ? '요청한 값이 이미 사방넷에 반영되어 있습니다.' : '변경된 값이 없습니다.',
+    }
+  }
+  const verifyOptions = requested.some(field => field.field === 'optionAlias')
+  const optionNames = verifyOptions ? productOptionNames(keyed.product) : undefined
+  if (verifyOptions && !optionNames) {
+    return { error: 'conflict', reason: '현재 옵션 목록을 확인하지 못했습니다.', product: current }
+  }
+
+  let rejected = false
+  let wrongTarget = false
+  let acknowledged = false
+  try {
+    const response = await fetcher(`${liveOrigin}/v3/sb/product/upsert`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ products: [patch] }),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(outputTimeoutMs),
+    })
+    if (response.status === 401 || response.status === 403) {
+      await response.body?.cancel().catch(() => undefined)
+      return { error: response.status === 401 ? 'authentication' : 'permission', product: current }
+    }
+    rejected = response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
+    const outer = record(await response.json())
+    const data = outer && 'data' in outer ? record(outer.data) : outer
+    const rows = Array.isArray(data?.results) ? data.results.map(record) : []
+    wrongTarget = rows.some(row => {
+      const returnedCode = responseProductCode(row?.productCode)
+      return row?.mode === 'I' || (returnedCode !== undefined && returnedCode !== editableLiveProductCode)
+        || (typeof row?.customProductCode === 'string' && row.customProductCode !== key)
+    })
+    const item = rows[0]
+    rejected ||= outer?.success === false || (typeof data?.failCount === 'number' && data.failCount > 0) || item?.status === false
+    acknowledged = response.ok && !rejected && rows.length === 1 && item?.mode === 'U' && item.status === true
+      && responseProductCode(item.productCode) === editableLiveProductCode
+  } catch {
+    // A write with an unknown result is reconciled by reading the product once.
+  }
+
+  const verified = await lookupLiveProduct(editableLiveProductCode, headers, fetcher, {})
+  const savedProduct = 'product' in verified ? verified.product : undefined
+  const product = savedProduct && publicProduct(savedProduct)
+  const checks = verifyLiveProductEdit(requested, savedProduct, redactText)
+  const currentOptionNames = savedProduct && optionNames ? productOptionNames(savedProduct) : undefined
+  const optionsChanged = optionNames && JSON.stringify(currentOptionNames) !== JSON.stringify(optionNames)
+  if (wrongTarget) {
+    return { status: 'unverified', product, checks, reason: '사방넷이 신규 등록 또는 다른 상품의 처리 결과를 반환했습니다. 사방넷에서 확인해 주세요.' }
+  }
+  if (!savedProduct) {
+    return { status: 'unverified', checks, reason: '저장 요청 뒤 상품을 다시 읽지 못했습니다. 다시 저장하기 전에 사방넷에서 값을 확인해 주세요.' }
+  }
+  if (savedProduct.customProductCode !== key || optionsChanged) {
+    return { status: 'unverified', product, checks, reason: '저장 후 상품의 자체상품코드 또는 기존 옵션 목록이 달라졌습니다. 사방넷에서 확인해 주세요.' }
+  }
+  if (rejected && !checks.some(check => check.applied)) {
+    return { error: 'vendor_rejected', product, reason: '사방넷이 수정을 거부했고 조회한 값에 반영되지 않았습니다.' }
+  }
+  if (rejected || checks.some(check => !check.applied)) {
+    return { status: 'unverified', product, checks, reason: '사방넷 응답과 다시 조회한 값을 확인해 주세요.' }
+  }
+  return { status: 'verified', product, checks, ...(!acknowledged ? { reason: '저장 응답이 명확하지 않아 다시 조회한 값으로 반영을 확인했습니다.' } : {}) }
 }
 
 export async function readSandboxExamples(
@@ -448,7 +574,11 @@ export async function readLiveReads(
   return { results }
 }
 
-function writeResult(res: ServerResponse, status: number, result: SandboxProductResult | SandboxExamplesResult | LiveProductResult | LiveReadsResult) {
+function writeResult(
+  res: ServerResponse,
+  status: number,
+  result: SandboxProductResult | SandboxExamplesResult | LiveProductResult | LiveReadsResult | LiveProductEditResult,
+) {
   if (res.destroyed) return
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -456,6 +586,19 @@ function writeResult(res: ServerResponse, status: number, result: SandboxProduct
     'X-Content-Type-Options': 'nosniff',
   })
   res.end(JSON.stringify(result))
+}
+
+const editErrorStatuses: Record<Extract<LiveProductEditResult, { error: string }>['error'], number> = {
+  invalid_input: 400,
+  not_configured: 503,
+  authentication: 502,
+  permission: 403,
+  unavailable: 503,
+  busy: 409,
+  not_found: 404,
+  conflict: 409,
+  vendor_rejected: 422,
+  lookup: 502,
 }
 
 export function sandboxProductMiddleware(
@@ -467,15 +610,30 @@ export function sandboxProductMiddleware(
   let pending = false
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const path = req.url?.split('?', 1)[0]
-    if (path !== sandboxProductPath && path !== sandboxExamplesPath && path !== liveProductPath && path !== liveReadsPath) return next()
-    const { host, origin, 'sec-fetch-site': fetchSite, 'content-length': length, 'transfer-encoding': encoding } = req.headers
+    if (path !== sandboxProductPath && path !== sandboxExamplesPath && path !== liveProductPath
+      && path !== liveReadsPath && path !== liveProductEditPath) return next()
+    const {
+      host, origin, 'sec-fetch-site': fetchSite, 'content-length': length,
+      'transfer-encoding': encoding, 'content-type': contentType, 'content-encoding': contentEncoding,
+    } = req.headers
     if (!allowedAddresses.has(req.socket.remoteAddress ?? '')
       || !host || !/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
       || origin !== `${protocol}://${host}` || fetchSite !== 'same-origin') {
       return writeResult(res, 403, errorResult('unavailable'))
     }
-    if (req.method !== 'POST' || (path !== liveProductPath && path !== liveReadsPath && req.url !== path) || encoding || (length && length !== '0')) {
+    const isEdit = path === liveProductEditPath
+    if (req.method !== 'POST' || (path !== liveProductPath && path !== liveReadsPath && req.url !== path)
+      || encoding || (!isEdit && length && length !== '0')) {
       return writeResult(res, 405, errorResult('unavailable'))
+    }
+    let editBodyLength = 0
+    if (isEdit) {
+      if (contentEncoding || !contentType || !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(contentType)) {
+        return writeResult(res, 415, { error: 'invalid_input' })
+      }
+      if (!length || !/^[1-9][0-9]*$/.test(length)) return writeResult(res, 400, { error: 'invalid_input' })
+      editBodyLength = Number(length)
+      if (editBodyLength > maxLiveProductEditBytes) return writeResult(res, 413, { error: 'invalid_input' })
     }
     let productCode = ''
     if (path === liveProductPath) {
@@ -486,6 +644,12 @@ export function sandboxProductMiddleware(
     if (pending) return writeResult(res, 409, errorResult('busy'))
     pending = true
     try {
+      if (isEdit) {
+        const body = await readLiveProductEditBody(req, editBodyLength)
+        if (req.aborted || res.destroyed) return
+        const result = await editLiveProduct(body, loadLive, fetcher)
+        return writeResult(res, 'error' in result ? editErrorStatuses[result.error] : 200, result)
+      }
       if (path === liveReadsPath) {
         const params = new URLSearchParams(req.url?.slice(path.length + 1))
         const result = await readLiveReads(params, loadLive, fetcher)

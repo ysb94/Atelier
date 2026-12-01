@@ -3,9 +3,11 @@ import { mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'no
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import { compare, genSaltSync } from 'bcryptjs'
 import {
+  editLiveProduct,
   parseSandboxCredentials,
   readLiveCredentials,
   readLiveProduct,
@@ -16,6 +18,8 @@ import {
   sabangnetSandboxPlugin,
   sandboxProductMiddleware,
 } from './vite-plugin.ts'
+import { editableLiveProductCode, liveProductEditPath } from '../../src/features/sabangnet/live-product-edit-contract.ts'
+import { maxLiveProductEditBytes } from './live-product-edit.ts'
 import { liveProductPath } from '../../src/features/sabangnet/live-product-contract.ts'
 import { liveReadOperations, liveReadsPath } from '../../src/features/sabangnet/live-read-contract.ts'
 import { planLiveReads } from './live-read.ts'
@@ -729,6 +733,267 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
   assert.deepEqual(JSON.parse(skipped.body).results[0].missing, ['skuCode'])
   assert.equal(liveCredentialsRead, 1)
   assert.equal(upstream.requests.length, 5)
+})
+
+const editableProduct = {
+  productCode: editableLiveProductCode, status: true, productName: 'Mock product',
+  customProductCode: 'mock-edit+key&x=1', prtProductName: 'old', productDetailDescription: '<p>old</p>',
+  optionInfo: {
+    optionEditCode: 'MODIFIABLE',
+    options: [
+      { optionDetailName: 'Blue/Small', abbreviationName: null, stockQuantity: 99 },
+      { optionDetailName: 'Black/Large', abbreviationName: 'BL' },
+    ],
+  },
+}
+const mockProductLookup = (row = editableProduct) => Response.json({ code: 200, data: { results: [row] } })
+const mockProductUpdate = (overrides = {}) => Response.json({
+  code: 200,
+  data: { results: [{ productCode: editableLiveProductCode, status: true, mode: 'U', ...overrides }] },
+})
+const mockEdit = { productCode: editableLiveProductCode, printProductName: { previous: 'old', next: 'new' } }
+
+test('product edit reads one exact target and writes only the three approved fields with matched RESET options', async () => {
+  const detailHtml = '<p>  saved </p>\n'
+  const fresh = {
+    ...editableProduct, prtProductName: '  new  ', productDetailDescription: detailHtml, token,
+    optionInfo: { ...editableProduct.optionInfo, options: [
+      editableProduct.optionInfo.options[1],
+      { ...editableProduct.optionInfo.options[0], abbreviationName: 'BS' },
+    ] },
+  }
+  const upstream = mockUpstream([
+    Response.json({ access_token: token }), mockProductLookup(), mockProductLookup(),
+    mockProductUpdate(), mockProductLookup(fresh),
+  ])
+  const result = await editLiveProduct({
+    ...mockEdit, printProductName: { previous: 'old', next: '  new  ' },
+    detailHtml: { previous: editableProduct.productDetailDescription, next: detailHtml },
+    optionAliases: [{ optionDetailName: 'Blue/Small', previous: null, next: 'BS' }],
+  }, () => liveCredentials, upstream.fetcher, () => timestamp)
+  const requests = upstream.requests.map(({ input, init }) => ({ url: new URL(input), ...init }))
+  assert.deepEqual(requests.map(({ url, method }) => [url.origin, url.pathname, method]), [
+    ['https://api.sabangnet.co.kr', '/oauth2/token', 'POST'],
+    ['https://api.sabangnet.co.kr', '/v3/sb/product', 'GET'],
+    ['https://api.sabangnet.co.kr', '/v3/sb/product', 'GET'],
+    ['https://api.sabangnet.co.kr', '/v3/sb/product/upsert', 'POST'],
+    ['https://api.sabangnet.co.kr', '/v3/sb/product', 'GET'],
+  ])
+  assert.deepEqual([...requests[1].url.searchParams], [['productCode', editableLiveProductCode]])
+  assert.deepEqual([...requests[2].url.searchParams], [['customProductCode', editableProduct.customProductCode]])
+  assert.deepEqual([...requests[4].url.searchParams], [['productCode', editableLiveProductCode]])
+  assert.deepEqual(JSON.parse(requests[3].body), { products: [{
+    customProductCode: editableProduct.customProductCode, prtProductName: '  new  ', productDetailDescription: detailHtml,
+    optionInfo: { optionEditCode: 'RESET', options: [{ optionDetailName: 'Blue/Small', abbreviationName: 'BS' }] },
+  }] })
+  assert.equal(requests[3].redirect, 'error')
+  assert.equal(result.status, 'verified')
+  assert.deepEqual(result.checks.map(({ applied, requested, actual }) => [applied, requested, actual]),
+    [[true, '  new  ', '  new  '], [true, detailHtml, detailHtml], [true, 'BS', 'BS']])
+  assert.ok(!JSON.stringify(result).includes(token))
+})
+
+test('product edit rejects off-target input, stale values, nonunique options and an ambiguous upsert key', async () => {
+  for (const edit of [
+    { ...mockEdit, productCode: '99999' },
+    { ...mockEdit, customProductCode: 'injected' },
+    { ...mockEdit, detailHtml: { previous: null, next: '  ' } },
+    { ...mockEdit, printProductName: { next: 'new' } },
+    { ...mockEdit, optionAliases: [
+      { optionDetailName: 'Blue/Small', previous: null, next: 'B' },
+      { optionDetailName: 'Blue/Small', previous: null, next: 'S' },
+    ] },
+  ]) {
+    assert.equal((await editLiveProduct(edit, () => assert.fail('Credentials loaded for invalid input'))).error, 'invalid_input')
+  }
+  const optionEdit = { productCode: editableLiveProductCode, optionAliases: [
+    { optionDetailName: 'Blue/Small', previous: null, next: 'BS' },
+  ] }
+  const duplicate = editableProduct.optionInfo.options[0]
+  for (const [edit, first, keyed, count] of [
+    [mockEdit, mockProductLookup(), mockProductLookup({ ...editableProduct, prtProductName: 'changed concurrently' }), 3],
+    [optionEdit, mockProductLookup(), mockProductLookup({
+      ...editableProduct, optionInfo: { options: [duplicate, duplicate] },
+    }), 3],
+    [optionEdit, mockProductLookup(), mockProductLookup({
+      ...editableProduct, optionInfo: { options: [{ optionDetailName: 'Blue/Small ' }] },
+    }), 3],
+    [mockEdit, mockProductLookup(), mockProductLookup({ ...editableProduct, productCode: '9999' }), 3],
+    [mockEdit, mockProductLookup(), Response.json({ results: [editableProduct, editableProduct] }), 3],
+    [mockEdit, mockProductLookup({ ...editableProduct, customProductCode: '' }), undefined, 2],
+  ]) {
+    const upstream = mockUpstream([Response.json({ access_token: token }), first, keyed])
+    assert.equal((await editLiveProduct(edit, () => liveCredentials, upstream.fetcher)).error, 'conflict')
+    assert.equal(upstream.requests.length, count)
+    assert.ok(upstream.requests.every(({ input }) => !input.endsWith('/upsert')))
+  }
+})
+
+test('product edit reconciles repeated submissions without upsert and omits already-applied fields in mixed submissions', async () => {
+  const current = { ...editableProduct, prtProductName: 'new' }
+  for (const [edit, expectedChecks] of [
+    [mockEdit, [{ field: 'printProductName', requested: 'new', actual: 'new', applied: true }]],
+    [{ ...mockEdit, printProductName: { previous: 'new', next: 'new' } }, []],
+  ]) {
+    const upstream = mockUpstream([Response.json({ access_token: token }), mockProductLookup(current), mockProductLookup(current)])
+    const result = await editLiveProduct(edit, () => liveCredentials, upstream.fetcher)
+    assert.equal(result.status, 'verified')
+    assert.deepEqual(result.checks, expectedChecks)
+    assert.equal(upstream.requests.length, 3)
+  }
+  const upstream = mockUpstream([
+    Response.json({ access_token: token }), mockProductLookup(current), mockProductLookup(current),
+    mockProductUpdate(), mockProductLookup({ ...current, productDetailDescription: '<i>new</i>' }),
+  ])
+  const result = await editLiveProduct({
+    ...mockEdit, detailHtml: { previous: current.productDetailDescription, next: '<i>new</i>' },
+  }, () => liveCredentials, upstream.fetcher)
+  assert.deepEqual(JSON.parse(upstream.requests[3].init.body), {
+    products: [{ customProductCode: current.customProductCode, productDetailDescription: '<i>new</i>' }],
+  })
+  assert.equal(result.status, 'verified')
+  assert.equal(result.checks.length, 2)
+  assert.ok(result.checks.every(check => check.applied))
+})
+
+test('product edit reports partial, empty-format, inserted and mismatched results from readback without a second write', async () => {
+  const current = { ...editableProduct, prtProductName: 'new' }
+  for (const [response, saved, expected] of [
+    [mockProductUpdate(), mockProductLookup(current), 'verified'],
+    [mockProductUpdate(), mockProductLookup(), 'unverified'],
+    [mockProductUpdate({ mode: 'I' }), mockProductLookup(current), 'unverified'],
+    [mockProductUpdate({ productCode: '9999' }), mockProductLookup(current), 'unverified'],
+    [mockProductUpdate(), new Response(null, { status: 503 }), 'unverified'],
+    [Response.json({ results: [{ status: false }] }), mockProductLookup(), 'vendor_rejected'],
+    [new Response('timeout', { status: 429 }), mockProductLookup(current), 'verified'],
+  ]) {
+    const upstream = mockUpstream([
+      Response.json({ access_token: token }), mockProductLookup(), mockProductLookup(), response, saved,
+    ])
+    const result = await editLiveProduct(mockEdit, () => liveCredentials, upstream.fetcher)
+    assert.equal(result.status ?? result.error, expected)
+    assert.equal(upstream.requests.length, 5)
+    assert.equal(upstream.requests.filter(({ input }) => input.endsWith('/upsert')).length, 1)
+  }
+  const upstream = mockUpstream([
+    Response.json({ access_token: token }), mockProductLookup(), mockProductLookup(), mockProductUpdate(),
+    mockProductLookup({ ...current, prtProductName: null }),
+  ])
+  const result = await editLiveProduct({
+    ...mockEdit, printProductName: { previous: 'old', next: '' },
+  }, () => liveCredentials, upstream.fetcher)
+  assert.deepEqual(result.checks, [{ field: 'printProductName', requested: '', actual: null, applied: false }])
+  assert.equal(result.status, 'unverified')
+})
+
+test('product edit reconciles a thrown write, and detects an extra option despite an applied alias', async () => {
+  const calls = []
+  const result = await editLiveProduct(mockEdit, () => liveCredentials, async (input, init) => {
+    calls.push([input, init.method])
+    if (input.endsWith('/token')) return Response.json({ access_token: token })
+    if (input.endsWith('/upsert')) throw new DOMException('Time elapsed', 'TimeoutError')
+    return mockProductLookup(calls.length === 5 ? { ...editableProduct, prtProductName: 'new' } : editableProduct)
+  })
+  assert.equal(result.status, 'verified')
+  assert.match(result.reason, /다시 조회/)
+  assert.equal(calls.length, 5)
+  assert.equal(calls.filter(([url]) => url.endsWith('/upsert')).length, 1)
+
+  const fresh = { ...editableProduct, optionInfo: { options: [
+    { optionDetailName: 'Blue/Small', abbreviationName: 'BS' },
+    editableProduct.optionInfo.options[1],
+    { optionDetailName: 'Added/Unexpected' },
+  ] } }
+  const upstream = mockUpstream([
+    Response.json({ access_token: token }), mockProductLookup(), mockProductLookup(),
+    mockProductUpdate(), mockProductLookup(fresh),
+  ])
+  const optionResult = await editLiveProduct({
+    ...mockEdit,
+    optionAliases: [{ optionDetailName: 'Blue/Small', previous: null, next: 'BS' }],
+  }, () => liveCredentials, upstream.fetcher)
+  assert.equal(optionResult.status, 'unverified')
+  assert.deepEqual(optionResult.checks.map(check => check.applied), [false, true])
+  assert.match(optionResult.reason, /옵션 목록/)
+})
+
+test('product edit reports write authentication and permission separately from successful lookups', async () => {
+  for (const [status, error] of [[401, 'authentication'], [403, 'permission']]) {
+    const upstream = mockUpstream([
+      Response.json({ access_token: token }), mockProductLookup(), mockProductLookup(),
+      new Response('mock rejected write', { status }),
+    ])
+    const result = await editLiveProduct(mockEdit, () => liveCredentials, upstream.fetcher)
+    assert.equal(result.error, error)
+    assert.equal(result.product.prtProductName, 'old')
+    assert.equal(upstream.requests.length, 4)
+    assert.ok(upstream.requests[3].input.endsWith('/upsert'))
+  }
+})
+
+test('product edit middleware accepts bounded same-origin JSON and locks overlapping local requests', async () => {
+  let credentialsRead = 0
+  const upstream = mockUpstream([
+    Response.json({ access_token: token }), mockProductLookup(), mockProductLookup(),
+    mockProductUpdate(), mockProductLookup({ ...editableProduct, prtProductName: 'new' }),
+  ])
+  const handler = sandboxProductMiddleware(() => assert.fail('Sandbox credentials loaded'), 'http', upstream.fetcher, () => {
+    credentialsRead++
+    return liveCredentials
+  })
+  const body = JSON.stringify(mockEdit)
+  const headers = {
+    host: 'localhost:5173', origin: 'http://localhost:5173', 'sec-fetch-site': 'same-origin',
+    'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)),
+  }
+  function start(overrides = {}) {
+    const req = Object.assign(new PassThrough(), {
+      url: liveProductEditPath, method: 'POST', socket: { remoteAddress: '127.0.0.1' }, headers,
+      ...overrides,
+    })
+    const output = {}
+    const done = handler(req, {
+      writeHead(status, responseHeaders) { Object.assign(output, { status, responseHeaders }) },
+      end(body) { output.result = JSON.parse(body) },
+    }, () => assert.fail('Middleware delegated the edit')).then(() => output)
+    return { req, done }
+  }
+  for (const [overrides, status] of [
+    [{ url: liveProductEditPath + '?productCode=123' }, 405],
+    [{ method: 'GET' }, 405],
+    [{ socket: { remoteAddress: '192.168.0.2' } }, 403],
+    [{ headers: { ...headers, 'sec-fetch-site': 'same-site' } }, 403],
+    [{ headers: { ...headers, origin: 'http://localhost:5174' } }, 403],
+    [{ headers: { ...headers, 'transfer-encoding': 'chunked' } }, 405],
+    [{ headers: { ...headers, 'content-type': 'text/plain' } }, 415],
+    [{ headers: { ...headers, 'content-encoding': 'gzip' } }, 415],
+    [{ headers: { ...headers, 'content-length': String(maxLiveProductEditBytes + 1) } }, 413],
+  ]) {
+    const { done } = start(overrides)
+    assert.equal((await done).status, status)
+  }
+  for (const raw of ['not-json', '[]', JSON.stringify({ ...mockEdit, productCode: 'other' })]) {
+    const { req, done } = start({ headers: { ...headers, 'content-length': String(Buffer.byteLength(raw)) } })
+    req.end(raw)
+    assert.equal((await done).status, 400)
+  }
+  const shortBody = start()
+  shortBody.req.end('{}')
+  assert.equal((await shortBody.done).status, 400)
+  assert.equal(credentialsRead, 0)
+  const active = start()
+  const overlap = await start({ url: liveReadsPath + '?operation=orders', headers: {
+    host: headers.host, origin: headers.origin, 'sec-fetch-site': 'same-origin',
+  } }).done
+  assert.equal(overlap.status, 409)
+  assert.equal(overlap.result.error, 'busy')
+  assert.equal((await start().done).status, 409)
+  active.req.end(body)
+  const result = await active.done
+  assert.equal(result.status, 200)
+  assert.equal(result.responseHeaders['Cache-Control'], 'no-store')
+  assert.equal(result.result.status, 'verified')
+  assert.equal(credentialsRead, 1)
 })
 
 test('the Vite plugin is registered as a dev-server-only middleware', () => {

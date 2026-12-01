@@ -6,9 +6,11 @@ import { Input } from '@/components/ui/input'
 import { useRenderWatch } from '@/lib/diagnostics/render-watch'
 import { SabangnetCrudTable, SabangnetExampleResults } from './SabangnetExamples'
 import { SabangnetLiveProduct } from './SabangnetLiveProduct'
+import { SabangnetLiveProductEdit } from './SabangnetLiveProductEdit'
 import { SabangnetLiveReads } from './SabangnetLiveReads'
 import { SabangnetSalesChannels } from './SabangnetSalesChannels'
-import { isLiveProductCode, liveProductPath, type LiveProductError, type LiveProductResult } from './live-product-contract'
+import { isLiveProductCode, liveProductPath, type LiveProduct, type LiveProductError, type LiveProductResult } from './live-product-contract'
+import { editableLiveProductCode } from './live-product-edit-contract'
 import {
   exampleProductCode,
   sandboxExamples,
@@ -44,12 +46,13 @@ const liveErrors: Record<LiveProductError, string> = {
 
 export function SabangnetTestPage() {
   useRenderWatch('SabangnetTestPage')
-  const [loading, setLoading] = useState<'live' | 'product' | 'examples' | 'reads' | null>(null)
+  const [loading, setLoading] = useState<'live' | 'product' | 'examples' | 'reads' | 'edit' | null>(null)
   const lookupInProgress = useRef(false)
   const [result, setResult] = useState<SandboxProductResult | null>(null)
   const [examples, setExamples] = useState<SandboxExamplesResult | null>(null)
   const [liveCode, setLiveCode] = useState('')
-  const [liveResult, setLiveResult] = useState<LiveProductResult | null>(null)
+  const [liveResult, setLiveResult] = useState<Extract<LiveProductResult, { product: LiveProduct }> | null>(null)
+  const [liveReadError, setLiveReadError] = useState<LiveProductError | null>(null)
   const localDev = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
 
   function beginLookup(kind: NonNullable<typeof loading>) {
@@ -64,26 +67,43 @@ export function SabangnetTestPage() {
     setLoading(null)
   }
 
-  async function lookupLive(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!localDev || lookupInProgress.current) return
+  async function lookupLive(): Promise<LiveProduct | null> {
+    if (!localDev || lookupInProgress.current) return null
     if (!isLiveProductCode(liveCode)) {
-      setLiveResult({ error: 'invalid_code' })
-      return
+      setLiveReadError('invalid_code')
+      return null
     }
-    if (!beginLookup('live')) return
-    setLiveResult(null)
+    if (!beginLookup('live')) return null
+    setLiveReadError(null)
     try {
       const query = new URLSearchParams({ productCode: liveCode })
       const response = await fetch(`${liveProductPath}?${query}`, { method: 'POST', redirect: 'error' })
-      setLiveResult(response.headers.get('Content-Type')?.startsWith('application/json')
+      const result: LiveProductResult = response.headers.get('Content-Type')?.startsWith('application/json')
         ? await response.json() as LiveProductResult
-        : { error: 'unavailable' })
+        : { error: 'unavailable' }
+      if ('error' in result) {
+        setLiveReadError(result.error)
+        return null
+      }
+      setLiveResult(result)
+      return result.product
     } catch {
-      setLiveResult({ error: 'lookup' })
+      setLiveReadError('lookup')
+      return null
     } finally {
       endLookup()
     }
+  }
+
+  function submitLiveLookup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void lookupLive()
+  }
+
+  function applyEditedProduct(product: LiveProduct) {
+    if (String(product.productCode) !== editableLiveProductCode) return
+    setLiveResult(previous => previous && String(previous.product.productCode) === editableLiveProductCode
+      ? { ...previous, product } : previous)
   }
 
   async function lookup(kind: 'product' | 'examples') {
@@ -120,11 +140,11 @@ export function SabangnetTestPage() {
         <Card aria-busy={loading === 'live'}>
           <CardHeader><CardTitle>운영 상품 단건 조회</CardTitle></CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <form onSubmit={event => void lookupLive(event)} className="flex flex-wrap items-end gap-2">
+            <form onSubmit={submitLiveLookup} className="flex flex-wrap items-end gap-2">
               <label className="grid gap-1.5">
                 사방넷 상품번호
-                <Input value={liveCode} onChange={event => { setLiveCode(event.target.value); setLiveResult(null) }}
-                  name="productCode" inputMode="numeric" autoComplete="off" disabled={!localDev || loading === 'live'} />
+                <Input value={liveCode} onChange={event => { setLiveCode(event.target.value); setLiveResult(null); setLiveReadError(null) }}
+                  name="productCode" inputMode="numeric" autoComplete="off" disabled={!localDev || loading === 'live' || loading === 'edit'} />
               </label>
               <Button type="submit" disabled={!localDev || Boolean(loading)}>
                 {loading === 'live' ? '운영 상품 조회 중…' : '운영 상품 조회'}
@@ -132,10 +152,14 @@ export function SabangnetTestPage() {
             </form>
             {loading === 'live' && <p role="status" className="text-muted-foreground">사방넷에서 운영 상품 한 건을 읽는 중입니다.</p>}
             {!localDev && <p className="text-muted-foreground">{liveErrors.unavailable}</p>}
-            {liveResult && 'error' in liveResult && <p role="alert" className="text-danger">{liveErrors[liveResult.error]}</p>}
+            {liveReadError && <p role="alert" className="text-danger">{liveErrors[liveReadError]}</p>}
           </CardContent>
         </Card>
-        {liveResult && 'product' in liveResult && <>
+        {liveResult && <>
+          {localDev && liveCode === editableLiveProductCode && String(liveResult.product.productCode) === editableLiveProductCode && (
+            <SabangnetLiveProductEdit product={liveResult.product} busy={loading !== null} saving={loading === 'edit'}
+              beginSave={() => beginLookup('edit')} endSave={endLookup} onProduct={applyEditedProduct} onRefresh={lookupLive} />
+          )}
           <SabangnetLiveProduct product={liveResult.product} />
           <SabangnetSalesChannels product={liveResult.product} orders={liveResult.orderChannels} />
         </>}
