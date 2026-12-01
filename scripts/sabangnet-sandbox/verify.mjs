@@ -21,6 +21,7 @@ import {
   readSabangnetSendHistory, saveSabangnetSendHistory,
 } from '../../src/features/sabangnet/send-history.ts'
 import { exampleProductCode, sandboxExamplesPath, sandboxProductPath } from '../../src/features/sabangnet/sandbox-product-contract.ts'
+import { sandboxClaimResponseItems, sandboxOrderResponseItems } from './response-fields.ts'
 
 const secret = genSaltSync(4)
 const credentials = parseSandboxCredentials([
@@ -498,7 +499,19 @@ test('queries only the fixed examples, preserving explicit read-only POST bodies
   const paths = [
     '/product?productCode=12345678', '/product-info-notice/WEAR', '/mall/CHOP', '/mall/SHOP', '/mall/GLOBAL',
     '/category', '/category/01', '/standard-category?largeCategory=FASHION_CLOTHES&page=1&perPage=100',
-    '/standard-category/S001172', '/order', '/cs', '/claim',
+    '/standard-category/S001172', '/order', '/cs', '/claim', '/sku?skuCode=SKU-001',
+  ]
+  const warehousePaths = [
+    '/product/shipping_products?member_id=70&page=1', '/product/sales_products?member_id=70&page=1',
+    '/inventory/stock/10', '/inventory/stocks?member_id=70&shipping_product_ids=10&shipping_product_ids=20&page=1',
+    '/inventory/stock/locations?shipping_product_ids=1&shipping_product_ids=3&loc_type=2&location_id=2',
+    '/inventory/stock_expire?shipping_product_ids=11&shipping_product_ids=10&page=1',
+    '/inventory/receiving_plans?member_id=70&page=1', '/inventory/receiving_plan_result/16',
+    '/inventory/receiving_works?member_id=70&start_dt=20260506&end_dt=20260506&page=1',
+    '/request/orders?member_id=70&page=1', '/releases?page=1', '/release/items?release_ids=18&page=1',
+    '/release/item_stocks?release_ids=20&page=1', '/release/shipping_work?order_date=20260506&page=1',
+    '/release/shipping_codes?member_id=70&request_shipping_dt=20260506&page=1',
+    '/release_return/searchs?member_id=70&start_request_dt=20260502&end_request_dt=20260530&page=1', '/locations?page=1',
   ]
   const calls = []
   const waits = []
@@ -512,6 +525,13 @@ test('queries only the fixed examples, preserving explicit read-only POST bodies
     if (path === '/v3/sb/mall/GLOBAL') return new Response('<html>unexpected</html>')
     if (path === '/v3/sb/category') return Response.json(null)
     if (path === '/v3/sb/category/01') return Response.json(0)
+    if (path.startsWith('/v3/sbf/')) {
+      if (path.startsWith('/v3/sbf/release/item_stocks?')) return Response.json({ code: '4100', message: `모의 요청 오류 ${token}` })
+      if (path.startsWith('/v3/sbf/locations?')) return Response.json({ code: '4300', message: '모의 권한 오류' }, { status: 403 })
+      return Response.json({ code: '9999', message: 'ok', response: { total_count: 1, data_list: [
+        { receiver_name: '가상 수취인', tel1: '010-0000-0000', shipping_address1: '가상 주소', shipping_code: 'MOCK-WAYBILL', order_code: 'MOCK-ORDER' },
+      ] } })
+    }
     return Response.json({
       data: { ...product, html: '<b>예제</b>', imageUrl: 'https://example.invalid/item.jpg' },
       account: { svc_acnt_id: 'other-account', message: `Account mock-service and token ${token}` },
@@ -521,20 +541,24 @@ test('queries only the fixed examples, preserving explicit read-only POST bodies
   }
   const result = await readSandboxExamples(credentials, fetcher, () => Date.UTC(2026, 10, 30, 15, 10), async ms => { waits.push(ms) })
   assert.equal(calls[0].url, 'https://sandbox.sabangnet.co.kr/oauth2/token')
-  assert.deepEqual(calls.slice(1).map(({ url }) => url), paths.map(path => 'https://sandbox.sabangnet.co.kr/v3/sb' + path))
-  assert.deepEqual(calls.slice(1).map(({ options }) => options.method), [...Array(9).fill('GET'), 'POST', 'POST', 'POST'])
-  assert.deepEqual(waits, Array(12).fill(250))
+  assert.deepEqual(calls.slice(1).map(({ url }) => url), [
+    ...paths.map(path => 'https://sandbox.sabangnet.co.kr/v3/sb' + path),
+    ...warehousePaths.map(path => 'https://sandbox.sabangnet.co.kr/v3/sbf' + path),
+  ])
+  assert.deepEqual(calls.slice(1).map(({ options }) => options.method), [...Array(9).fill('GET'), 'POST', 'POST', 'POST', ...Array(18).fill('GET')])
+  assert.deepEqual(waits, Array(30).fill(250))
   assert.equal(calls.slice(1).every(({ options }) => options.headers.Authorization === `Bearer ${token}` &&
     options.headers['X-Svc-Acnt-Id'] === 'mock-service'), true)
-  assert.deepEqual(calls.slice(10).map(({ options }) => JSON.parse(options.body)), [
+  assert.ok(calls.slice(1).filter(({ options }) => options.method === 'GET').every(({ options }) => options.body === undefined))
+  assert.deepEqual(calls.slice(1).filter(({ options }) => options.method === 'POST').map(({ options }) => JSON.parse(options.body)), [
     { page: 1, perPage: 100, startDate: '20261130', endDate: '20261130', dateSearchCondition: 1,
-      updateOrderStsYn: 'N', orderStatusList: ['001', '002'],
-      responseItems: ['SB_ORD_NO', 'SHOP_ORD_NO', 'ORDER_STATUS', 'CM_PRD_NM', 'CM_SKU_NM', 'ORD_CNT', 'CT_DELIVERY_COST'] },
-    { page: 1, perPage: 100, startDate: '20261130000000', endDate: '20261130235959', csStatus: 'NEW_RECEIPT' },
-    { page: 1, perPage: 100, startDate: '20261130', endDate: '20261130',
-      responseItems: ['SB_ORD_NO', 'SHOP_ORD_NO', 'CLAIM_TEXT', 'CLAIM_STS_DIV_CD'] },
+      updateOrderStsYn: 'N', responseItems: sandboxOrderResponseItems },
+    { page: 1, perPage: 100, startDate: '20261130000000', endDate: '20261130235959' },
+    { page: 1, perPage: 100, startDate: '20261130', endDate: '20261130', responseItems: sandboxClaimResponseItems },
   ])
-  assert.equal(result.results.length, 12)
+  assert.equal(new Set(sandboxOrderResponseItems).size, 119)
+  assert.equal(new Set(sandboxClaimResponseItems).size, 45)
+  assert.equal(result.results.length, 30)
   assert.deepEqual(result.results.slice(2, 7), [
     { id: 'mall-chop', status: 502, error: 'lookup', data: { malls: [], authorization: '[가림]' } },
     { id: 'mall-shop', status: null, error: 'lookup' },
@@ -547,6 +571,17 @@ test('queries only the fixed examples, preserving explicit read-only POST bodies
     account: { svc_acnt_id: '[가림]', message: 'Account [가림] and token [가림]' },
     client_secret: '[가림]', extra: [null, 0, [], '[가림]'],
   })
+  const byId = new Map(result.results.map(item => [item.id, item]))
+  assert.equal(byId.get('warehouse-shipping-products').responseCode, '9999')
+  assert.equal(byId.get('warehouse-shipping-products').error, undefined)
+  assert.deepEqual(byId.get('warehouse-shipping-products').data.response.data_list[0], {
+    receiver_name: '가상 수취인', tel1: '010-0000-0000', shipping_address1: '가상 주소', shipping_code: 'MOCK-WAYBILL', order_code: 'MOCK-ORDER',
+  })
+  assert.deepEqual(byId.get('warehouse-release-item-stock'), { id: 'warehouse-release-item-stock', status: 200,
+    responseCode: '4100', error: 'lookup', reason: '모의 요청 오류 [가림]', data: { code: '4100', message: '모의 요청 오류 [가림]' } })
+  assert.equal(byId.get('warehouse-locations').status, 403)
+  assert.equal(byId.get('warehouse-locations').reason, '모의 권한 오류')
+  assert.equal(byId.get('warehouse-shipping-work').error, undefined)
 })
 
 test('backs off and repeats the identical read-only request only once per batch on rate limit', async () => {
@@ -566,9 +601,29 @@ test('backs off and repeats the identical read-only request only once per batch 
   assert.equal(JSON.parse(orderBodies[1]).updateOrderStsYn, 'N')
   assert.deepEqual(waits.filter(ms => ms !== 250), [1000])
   assert.equal(result.results.find(item => item.id === 'orders').status, 200)
-  assert.deepEqual(result.results.at(-1), {
-    id: 'claims', status: 429, error: 'lookup', data: { code: 'GW_RATE_001' },
+  assert.deepEqual(result.results.find(item => item.id === 'claims'), {
+    id: 'claims', status: 429, responseCode: 'GW_RATE_001', error: 'lookup', data: { code: 'GW_RATE_001' },
   })
+})
+
+test('shows warehouse response counts and business errors alongside successful order results', async () => {
+  const { build } = await import('esbuild')
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const bundle = await build({
+    entryPoints: ['src/features/sabangnet/SabangnetExamples.tsx'], alias: { '@': resolve('src') },
+    bundle: true, format: 'cjs', platform: 'node', packages: 'external', jsx: 'automatic', write: false,
+  })
+  const localModule = { exports: {} }
+  new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(resolve('package.json')), localModule, localModule.exports)
+  const html = renderToStaticMarkup(createElement(localModule.exports.SabangnetExampleResults, { loading: false, results: [
+    { id: 'product', status: 200, data: { data: product } },
+    { id: 'warehouse-stock', status: 200, responseCode: '9999', data: { response: { data_list: [] } } },
+    { id: 'warehouse-stocks', status: 200, responseCode: '4100', error: 'lookup', reason: '모의 업무 오류', data: { code: '4100' } },
+  ] }))
+  for (const text of ['주문관리', '창고관리', product.productName, '응답 코드 9999', '0건', '응답 코드 4100', '모의 업무 오류', '조회 실패']) {
+    assert.ok(html.includes(text), text)
+  }
 })
 
 test('middleware checks loopback socket, Host, Origin and bodyless browser POST before loading credentials', async () => {

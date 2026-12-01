@@ -9,6 +9,7 @@ import { SabangnetSalesChannels } from './SabangnetSalesChannels'
 import { isLiveProductCode, liveProductPath, type LiveProductError, type LiveProductResult } from './live-product-contract'
 import {
   exampleProductCode,
+  sandboxExamples,
   sandboxExamplesPath,
   sandboxProductPath,
   type SandboxExamplesResult,
@@ -123,7 +124,8 @@ export function SabangnetTestPage() {
         </>}
         <Card>
           <CardContent className="space-y-4 p-5 text-sm" aria-busy={Boolean(loading)}>
-            <p className="text-muted-foreground">사방넷 샌드박스 예제입니다. 전체 조회는 공개 조회 10종을 12개 요청으로 실행합니다. 상품 단건 요청 번호는 {exampleProductCode}입니다.</p>
+            <p className="text-muted-foreground">사방넷 샌드박스에서 주문관리와 창고관리 조회 예제를 {sandboxExamples.length}개 요청으로 실행합니다. 상품 단건 예제 번호는 {exampleProductCode}입니다.</p>
+            <p className="text-muted-foreground">일부 창고관리는 물류사 권한이 필요합니다. 목록은 샌드박스 고정 조건의 첫 페이지를 표시합니다.</p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" disabled={!localDev || Boolean(loading)} onClick={() => void lookup('examples')}>
                 {loading === 'examples' ? '전체 예제 조회 중…' : '전체 예제 조회'}

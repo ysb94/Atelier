@@ -98,16 +98,17 @@
   },
   {
     "id": "sabangnet-sandbox-product",
-    "label": "사방넷TEST 주문관리 v3 샌드박스 예제 조회",
-    "origin": "로컬 Vite 개발 서버가 사방넷 샌드박스에서 인증 토큰을 발급받고 공식 주문관리 v3 조회 예제를 호출한다. 단건 조회의 상품번호는 12345678로 고정하고 표시값은 샌드박스 응답에서 읽는다. 전체 예제는 공개 조회 10종을 분류별로 나눠 12개 요청으로 실행한다.",
-    "write": "상품 등은 GET으로 조회한다. 주문·문의·클레임은 서버가 만든 예제 본문으로 조회 POST만 보내고 주문 상태 변경 여부는 N으로 고정한다. 사방넷 앱 설정, 운영 데이터, Atelier DB에 쓰는 경로는 없다.",
-    "propagation": "사방넷TEST 버튼을 누르면 같은 출처의 로컬 개발 서버로 POST한다. 서버는 한 토큰으로 순차 조회하고, 결과를 요청별 상태와 민감 항목을 가린 JSON으로 반환한다. 단건 화면은 기존처럼 상품번호와 상품명만 표시한다. CRUD 표는 공식 예제 문서의 지원 범위를 표시한다.",
-    "copies": "Windows에서는 OneDrive 작업 폴더 밖의 PC 사용자별 %LOCALAPPDATA%/Atelier/sabangnet-sandbox.env에서 샌드박스 자격증명을 우선 읽는다. 이 파일이 없으면 Git에서 제외된 기존 프로젝트의 .env.sabangnet-sandbox.local을 읽는다. 발급된 토큰은 조회 동안 서버 메모리에만 있고 가린 응답은 브라우저 화면 상태에만 둔다.",
-    "reason": "공식 샌드박스 예제의 구조를 운영 연동과 분리된 로컬 화면에서 요청별로 확인하기 위해서다.",
+    "label": "사방넷TEST 주문관리·창고관리 v3 샌드박스 예제 조회",
+    "origin": "로컬 Vite 개발 서버가 사방넷 샌드박스에서 인증 토큰을 발급받고 공식 조회 API 28종을 호출한다. 주문관리 /v3/sb는 SKU 조회와 쇼핑몰 3개 유형을 포함해 13개 요청, 창고관리 /v3/sbf는 17개 요청을 실행한다. 예제 상품 단건은 12345678, SKU는 SKU-001이며 목록은 고정 예제 조건의 첫 페이지를 읽는다.",
+    "write": "주문·문의·클레임은 서버가 만든 본문으로 조회 POST를 보내며 주문 상태 변경 옵션은 N으로 고정한다. 주문과 클레임의 responseItems에는 각각 공식 문서의 119개와 45개 필드를 지정한다. 다른 예제는 GET으로 조회한다. 사방넷 운영 데이터와 Atelier DB에는 쓰지 않는다.",
+    "propagation": "사방넷TEST 버튼을 누르면 동일 출처의 로컬 개발 서버로 POST한다. 서버는 한 토큰으로 순차 조회해 요청별 HTTP 상태와 업무 코드, 인증 관련 값을 가린 JSON을 반환한다. 화면은 주문관리와 창고관리 결과를 나눠 표시하고, 각 결과에서 응답 전체를 펼쳐볼 수 있다. 창고관리의 응답 본문과 목록 건수는 response와 data_list에서 읽는다. 단건 화면에는 상품번호와 상품명을 표시한다.",
+    "copies": "Windows에서는 PC 사용자별 %LOCALAPPDATA%/Atelier/sabangnet-sandbox.env를 우선 읽고 파일이 없으면 작업 폴더의 .env.sabangnet-sandbox.local을 읽는다. 토큰은 조회 동안 서버 메모리에 두고, 가린 응답은 브라우저 화면 상태에만 둔다.",
+    "reason": "공식 샌드박스 예제로 조회 범위와 응답 구조를 로컬에서 확인하기 위해서다.",
     "resources": ["external:sandbox.sabangnet.co.kr"],
     "evidence": [
       "vite.config.ts",
       "scripts/sabangnet-sandbox/vite-plugin.ts",
+      "scripts/sabangnet-sandbox/response-fields.ts",
       "src/features/sabangnet/sandbox-product-contract.ts",
       "src/features/sabangnet/SabangnetTestPage.tsx",
       "src/features/sabangnet/SabangnetExamples.tsx"

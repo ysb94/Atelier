@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { sandboxExamples, type JsonValue, type SandboxExampleResult } from './sandbox-product-contract'
+import { StatusPill } from '@/components/ui/status-pill'
+import { sandboxExampleAreas, sandboxExamples, type JsonValue, type SandboxExampleResult } from './sandbox-product-contract'
 
 const operations = [
   ['상품', '지원', '지원', '지원', '-'],
+  ['SKU 상품', '지원', '지원', '지원', '-'],
   ['상품정보제공고시', '-', '지원', '-', '-'],
   ['쇼핑몰', '-', '지원', '-', '-'],
   ['마이카테고리', '지원', '지원', '지원', '-'],
@@ -22,7 +24,7 @@ function jsonObject(data: JsonValue | undefined) {
 
 function ExampleSummary({ result }: { result: SandboxExampleResult }) {
   const envelope = jsonObject(result.data)
-  const data = envelope && 'data' in envelope ? envelope.data : result.data
+  const data = envelope && 'response' in envelope ? envelope.response : envelope && 'data' in envelope ? envelope.data : result.data
   const details = jsonObject(data)
   const product = result.id === 'product' ? details : undefined
   if (product && (typeof product.productCode === 'string' || typeof product.productCode === 'number')
@@ -58,7 +60,7 @@ function ExampleSummary({ result }: { result: SandboxExampleResult }) {
       </ul>}
     </div>
   }
-  const list = [data, details?.results, details?.malls, details?.items, details?.details].find(Array.isArray)
+  const list = [data, details?.results, details?.malls, details?.items, details?.details, details?.data_list].find(Array.isArray)
   if (Array.isArray(list)) return <p className="text-sm text-muted-foreground">{list.length.toLocaleString()}건</p>
   return null
 }
@@ -73,30 +75,43 @@ function JsonDetails({ data }: { data: JsonValue }) {
   )
 }
 
+function exampleStatus(result: SandboxExampleResult | undefined) {
+  if (!result) return '대기 중'
+  if (result.status === 429) return '호출 한도 초과'
+  if (result.status === 403) return '조회 권한 없음'
+  if (result.status === 401) return '인증 오류'
+  if (result.error === 'response_format') return '응답 형식 오류'
+  return result.error ? '조회 실패' : '정상'
+}
+
 export function SabangnetExampleResults({ results, loading }: { results: SandboxExampleResult[]; loading: boolean }) {
   const resultsById = new Map(results.map(result => [result.id, result]))
   return (
     <Card aria-busy={loading}>
       <CardHeader><CardTitle>조회 결과</CardTitle></CardHeader>
-      <CardContent className="divide-y divide-border">
-        {sandboxExamples.map(example => {
-          const result = resultsById.get(example.id)
-          return (
-            <section key={example.id} className="space-y-2 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold">{example.label}</h3>
-                <span className={result?.error ? 'text-sm text-danger' : 'text-sm text-muted-foreground'}>
-                  {loading || !result ? '대기 중' : result.status === 429 ? '호출 한도 초과' : result.error === 'response_format' ? '응답 형식 오류'
-                    : result.error ? '조회 실패' : '정상'}
-                  {result?.status != null && ` · HTTP ${result.status}`}
-                </span>
-              </div>
-              <p className="break-all font-mono text-xs text-muted-foreground">{example.method} /v3/sb{example.path}</p>
-              {result && !result.error && <ExampleSummary result={result} />}
-              {result?.data !== undefined && <JsonDetails data={result.data} />}
-            </section>
-          )
-        })}
+      <CardContent className="space-y-5">
+        {Object.entries(sandboxExampleAreas).map(([area, { label, prefix }]) => <section key={area} className="space-y-2" aria-label={label}>
+          <h3 className="font-semibold">{label}</h3>
+          <div className="divide-y divide-border rounded-md border border-border px-3">
+            {sandboxExamples.filter(example => example.area === area).map(example => {
+              const result = loading ? undefined : resultsById.get(example.id)
+              return <section key={example.id} className="space-y-2 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold">{example.label}</h4>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <StatusPill tone={!result ? 'muted' : result.error ? 'danger' : 'success'}>{exampleStatus(result)}</StatusPill>
+                    {result?.status != null && <span>HTTP {result.status}</span>}
+                    {result?.responseCode != null && <span>응답 코드 {result.responseCode}</span>}
+                  </div>
+                </div>
+                <p className="break-all font-mono text-xs text-muted-foreground">{example.method} {prefix}{example.path}</p>
+                {result?.reason && <p className="break-words text-sm text-danger">{result.reason}</p>}
+                {result && !result.error && <ExampleSummary result={result} />}
+                {result?.data !== undefined && <JsonDetails data={result.data} />}
+              </section>
+            })}
+          </div>
+        </section>)}
       </CardContent>
     </Card>
   )
@@ -108,7 +123,7 @@ export function SabangnetCrudTable() {
       <CardHeader><CardTitle>사방넷 주문관리 v3 지원 범위</CardTitle></CardHeader>
       <CardContent>
         <p className="mb-3 text-sm text-muted-foreground">
-          공식 예제 17종 기준입니다. ‘-’는 공개 예제에서 지원을 확인하지 못한 항목입니다.
+          공식 API 문서 기준입니다. ‘-’는 지원이 확인되지 않은 항목입니다.
           등록·수정·삭제는 지원 범위만 표시합니다.
         </p>
         <div className="overflow-x-auto rounded-md border border-border">

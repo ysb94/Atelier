@@ -7,6 +7,7 @@ import { hash } from 'bcryptjs'
 import type { Plugin } from 'vite'
 import {
   exampleProductCode,
+  sandboxExampleAreas,
   sandboxExamples,
   sandboxExamplesPath,
   sandboxProductPath,
@@ -23,6 +24,7 @@ import {
   type LiveProduct,
   type LiveProductResult,
 } from '../../src/features/sabangnet/live-product-contract.ts'
+import { sandboxClaimResponseItems, sandboxOrderResponseItems } from './response-fields.ts'
 
 const sandboxOrigin = 'https://sandbox.sabangnet.co.kr'
 const liveOrigin = 'https://api.sabangnet.co.kr'
@@ -147,13 +149,12 @@ function exampleSearchBodies(date: number) {
   return {
     orders: {
       ...page, startDate: day, endDate: day, dateSearchCondition: 1,
-      updateOrderStsYn: 'N', orderStatusList: ['001', '002'],
-      responseItems: ['SB_ORD_NO', 'SHOP_ORD_NO', 'ORDER_STATUS', 'CM_PRD_NM', 'CM_SKU_NM', 'ORD_CNT', 'CT_DELIVERY_COST'],
+      updateOrderStsYn: 'N', responseItems: sandboxOrderResponseItems,
     },
-    inquiries: { ...page, startDate: `${day}000000`, endDate: `${day}235959`, csStatus: 'NEW_RECEIPT' },
+    inquiries: { ...page, startDate: `${day}000000`, endDate: `${day}235959` },
     claims: {
       ...page, startDate: day, endDate: day,
-      responseItems: ['SB_ORD_NO', 'SHOP_ORD_NO', 'CLAIM_TEXT', 'CLAIM_STS_DIV_CD'],
+      responseItems: sandboxClaimResponseItems,
     },
   }
 }
@@ -180,6 +181,22 @@ function createRedactor(credentials: Credentials, session: { accessToken: string
     (text, secret) => text.replaceAll(secret, () => masked),
     value.replace(/\bBearer\s+[^\s"'<>]+/gi, masked),
   )
+}
+
+function sandboxResponse(id: SandboxExampleResult['id'], area: keyof typeof sandboxExampleAreas, upstream: Response, data: JsonValue): SandboxExampleResult {
+  const envelope = record(data)
+  const code = envelope?.code
+  const responseCode = typeof code === 'string' || typeof code === 'number' ? String(code) : undefined
+  const message = typeof envelope?.message === 'string' ? envelope.message.trim() : undefined
+  const recordResult = { id, status: upstream.status, data, ...(responseCode !== undefined ? { responseCode } : {}) }
+  const expectedCode = area === 'warehouse' ? '9999' : '200'
+  if (!upstream.ok || envelope?.success === false || (responseCode && responseCode !== expectedCode)) {
+    return { ...recordResult, error: 'lookup', ...(message ? { reason: message } : {}) }
+  }
+  if (area === 'warehouse' && (!record(envelope?.response) || responseCode !== '9999')) {
+    return { ...recordResult, error: 'response_format', reason: '창고관리 응답 코드 또는 데이터 본문(response)을 확인할 수 없습니다.' }
+  }
+  return recordResult
 }
 
 function responseProductCode(value: unknown) {
@@ -336,8 +353,8 @@ export async function readSandboxExamples(
   const headers = { Authorization: `Bearer ${session.accessToken}`, 'X-Svc-Acnt-Id': credentials.serviceAccountId }
   let rateLimitRetryAvailable = true
 
-  async function readExample({ id, method, path }: typeof sandboxExamples[number]): Promise<SandboxExampleResult> {
-    const request = () => fetcher(`${sandboxOrigin}/v3/sb${path}`, {
+  async function readExample({ id, area, method, path }: typeof sandboxExamples[number]): Promise<SandboxExampleResult> {
+    const request = () => fetcher(`${sandboxOrigin}${sandboxExampleAreas[area].prefix}${path}`, {
       method,
       headers: method === 'POST' ? { ...headers, 'Content-Type': 'application/json' } : headers,
       body: method === 'POST' ? JSON.stringify(bodies[id]) : undefined,
@@ -359,10 +376,7 @@ export async function readSandboxExamples(
     }
     try {
       const data = sanitizeJson(await upstream.json() as JsonValue, redactText)
-      return {
-        id, status: upstream.status, data,
-        ...(!upstream.ok || record(data)?.success === false ? { error: 'lookup' } : {}),
-      }
+      return sandboxResponse(id, area, upstream, data)
     } catch (error) {
       return { id, status: upstream.status, error: upstream.ok && error instanceof SyntaxError ? 'response_format' : 'lookup' }
     }
