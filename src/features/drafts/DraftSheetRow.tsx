@@ -716,16 +716,14 @@ function InformationButton({ label, value, tone, temporarilySaved, expanded, pan
 
 function SampleStatus({
   status,
-  label: statusLabel,
   canToggle,
   onToggle,
 }: {
   status: 'waiting' | 'sampling' | 'done'
-  label?: string
   canToggle: boolean
   onToggle?: () => void
 }) {
-  const label = statusLabel ?? (status === 'done' ? '완료' : status === 'sampling' ? '샘플중' : '대기')
+  const label = status === 'done' ? '완료' : status === 'sampling' ? '샘플중' : '대기'
   const tone = status === 'done' ? 'done' : status === 'sampling' ? 'pending' : 'neutral'
   const title = status === 'waiting'
     ? '컬러샘플 시작 전'
@@ -849,7 +847,9 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
   const legacyColorState = isLegacyColorSampleRound(latestColorRound) ? legacyColorSampleStatus(latestColorRound) : undefined
   const orderRegisteredAt = Date.parse(latestOrder?.shippedAt ?? '')
   const colorRegisteredAt = Date.parse(latestColorRound?.shippedAt ?? '')
-  const currentColorRound = latestColorRound && !(orderRegisteredAt > colorRegisteredAt) ? latestColorRound : undefined
+  const orderIsNewer = orderRegisteredAt > colorRegisteredAt
+    || (legacyColorState !== undefined && Number.isFinite(orderRegisteredAt) && !Number.isFinite(colorRegisteredAt))
+  const currentColorRound = latestColorRound && !orderIsNewer ? latestColorRound : undefined
   const currentSample = currentColorRound ?? latestOrder
   const sampleLabel = currentColorRound ? colorSampleLabel(currentColorRound.round)
     : latestOrder ? sampleOrderLabel(latestOrder, orders) : '샘플'
@@ -1126,12 +1126,11 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
             return (
               <ColorLine key={color?.id ?? 'none'} index={index}>
                 <div className="draft-sheet-info">
-                  {!color && legacyColorState ? <span className={`draft-sheet-action draft-sheet-status-badge ${latestColorRound?.passed ? 'is-done' : 'is-pending'}`}>{legacyColorState}</span> : <SampleStatus
+                  <SampleStatus
                     status={colorSampleLineStatus(colorSampleStarted, colorSampleReceived, done)}
-                    label={legacyColorState && (colorSampleReceived ? done ? '완료' : '입고 · 판정 전' : legacyColorState)}
                     canToggle={!readOnly && Boolean(color) && colorSampleReceived}
                     onToggle={color ? () => toggleColorSampleDone(color.id, !colorSampleDone(color.id)) : undefined}
-                  />}
+                  />
                   <div className="draft-sheet-specs">
                     {(['size', 'fabric'] as const).map(informationButton)}
                   </div>

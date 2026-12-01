@@ -591,17 +591,17 @@ function parseSampleWorkOrder(value: unknown): DraftSampleWorkOrder | null {
         ? row.failReason
         : '',
     assigneeId:
-      url && typeof row.assigneeId === 'string' && row.assigneeId
+      recorded && typeof row.assigneeId === 'string' && row.assigneeId
         ? row.assigneeId
         : null,
     assigneeName:
-      url && typeof row.assigneeName === 'string' ? row.assigneeName.trim() : '',
+      recorded && typeof row.assigneeName === 'string' ? row.assigneeName.trim() : '',
     fileCheckedAt:
       url && typeof row.fileCheckedAt === 'string' && row.fileCheckedAt
         ? row.fileCheckedAt
         : null,
     assigneeCheckedAt:
-      url && typeof row.assigneeCheckedAt === 'string' && row.assigneeCheckedAt
+      recorded && typeof row.assigneeCheckedAt === 'string' && row.assigneeCheckedAt
         ? row.assigneeCheckedAt
         : null,
   }

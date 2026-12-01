@@ -51,6 +51,15 @@ assert(!carried.passed && !carried.receivedAt && !carried.returnedAt && !carried
 assert(!legacyWorkOrderFields(transferred).sampleWorkOrderUrl && draftHasSampleWorkOrder({ sampleWorkOrders: transferred }), '지시서 URL 없이 등록 이력만 존재')
 assert(!wasLegacySampleReceived({ ...carried, url: 'data:text/plain,real' }), '실첨부 샘플은 기존 파일 상태를 사용')
 
+const workingTransfer = { round: 2, legacyTransfer: { state: 'working', assigneeName: '시트 담당자' } }
+const serverAssignment = { assigneeId: 'assigned-worker', assigneeName: ' 등록 직원 ', assigneeCheckedAt: '2026-11-27T09:00:00Z', fileCheckedAt: '2026-11-27T08:00:00Z' }
+const assignedTransfer = normalizeSampleWorkOrders([{ ...workingTransfer, ...serverAssignment }])[0]!
+assert(assignedTransfer.assigneeId === serverAssignment.assigneeId && assignedTransfer.assigneeName === '등록 직원', '파일 없는 승인 회차의 서버 배정을 읽음')
+assert(assignedTransfer.assigneeCheckedAt === serverAssignment.assigneeCheckedAt && !assignedTransfer.fileCheckedAt, '담당자 확인과 파일 확인을 구분')
+const unassignedTransfer = normalizeSampleWorkOrders([workingTransfer])[0]!
+assert(!unassignedTransfer.assigneeId && !unassignedTransfer.assigneeName && !unassignedTransfer.assigneeCheckedAt, '시트 이름만 있는 회차에서 실제 배정을 추정하지 않음')
+assert(!normalizeSampleWorkOrders([{ round: 1, ...serverAssignment }])[0]?.assigneeId, '파일과 이관 기록이 없는 회차의 배정 값은 사용하지 않음')
+
 const attached = attachSampleWorkOrderFile(
   [],
   { url: 'data:file,attached', name: 'attached.xlsx' },
