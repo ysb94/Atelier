@@ -80,24 +80,8 @@ export function CompanyLayout() {
 
 function CompanyReleasedLayout() {
   const { scope } = useReleaseAccess()
-  return (
-    <div className="flex h-full min-h-0">
-      <CompanySidebar />
-      <CompanyWorkspaceMain />
-      {scope.unrestricted && <CompanyAiAssistant />}
-    </div>
-  )
-}
-
-function CompanySidebar() {
-  const location = useLocation()
   const { email, profile, signOut } = useAuth()
-  const { scope, materialNudgeViewer } = useReleaseAccess()
   const navigationProfile = useNavigationPreviewProfile(profile)
-  const companyTopNav = useMemo(() => companyTopNavForProfile(navigationProfile), [navigationProfile])
-  const [openTitles, setOpenTitles] = useState<Set<string>>(() => new Set())
-  const [preferredDraftsGroup, setPreferredDraftsGroup] = useState<string | null>(null)
-  const [collapsed, setCollapsed] = useState(readCollapsed)
   const departmentsQuery = useQuery({
     queryKey: ['departments', 'active'],
     queryFn: () => listDepartments(true),
@@ -107,6 +91,25 @@ function CompanySidebar() {
     if (departmentsQuery.error) console.warn('[sidebar] 부서 목록 조회 실패', departmentsQuery.error)
   }, [departmentsQuery.error])
   const departments = departmentsQuery.data ?? emptyList<Department>()
+  return (
+    <div className="flex h-full min-h-0">
+      <CompanySidebar departments={departments} navigationProfile={navigationProfile} email={email} profile={profile} signOut={signOut} />
+      <CompanyWorkspaceMain departments={departments} />
+      {scope.unrestricted && <CompanyAiAssistant />}
+    </div>
+  )
+}
+
+function CompanySidebar({ departments, navigationProfile, email, profile, signOut }: {
+  departments: Department[]
+  navigationProfile: ReturnType<typeof useNavigationPreviewProfile>
+} & Pick<ReturnType<typeof useAuth>, 'email' | 'profile' | 'signOut'>) {
+  const location = useLocation()
+  const { scope, materialNudgeViewer } = useReleaseAccess()
+  const companyTopNav = useMemo(() => companyTopNavForProfile(navigationProfile), [navigationProfile])
+  const [openTitles, setOpenTitles] = useState<Set<string>>(() => new Set())
+  const [preferredDraftsGroup, setPreferredDraftsGroup] = useState<string | null>(null)
+  const [collapsed, setCollapsed] = useState(readCollapsed)
   const navGroups = useMemo(() => {
     const departmentId = navigationProfile?.departmentId
     const organization = departmentGroups(departments).find(group => group.root?.id === departmentId || group.parts.some(part => part.record.id === departmentId))
@@ -360,7 +363,7 @@ function CompanySidebar() {
   )
 }
 
-function CompanyWorkspaceMain() {
+function CompanyWorkspaceMain({ departments }: { departments: Department[] }) {
   const location = useLocation()
   const { tabs, activeId, openTab, closeTab } = useWorkspaceTabs()
   const { href, approvals, scope, handoverChecking } = useReleaseAccess()
@@ -380,7 +383,7 @@ function CompanyWorkspaceMain() {
         />
         <WorkspaceHeaderActions />
       </div>
-      <DeveloperPreviewBar />
+      <DeveloperPreviewBar departments={departments} />
       <div
         data-brand-page-scroll
         className={cn(
