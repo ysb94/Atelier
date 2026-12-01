@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { LiveProduct } from './live-product-contract'
 import type { JsonValue } from './sandbox-product-contract'
 
-type Field = readonly [label: string, key: string]
+type Field = readonly [label: string, key: string, format?: typeof valueText]
 
 const productGroups: readonly [string, readonly Field[]][] = [
   ['상품 기본 정보', [
@@ -32,7 +32,8 @@ const detailFields: readonly Field[] = [
   ['추가 상세 HTML 3', 'additionalDetailDescription3'],
 ]
 const optionFields: readonly Field[] = [
-  ['옵션명', 'optionName'], ['옵션값', 'optionDetailName'], ['추가금액', 'additionalAmount'],
+  ['옵션명', 'optionName'], ['옵션값', 'optionDetailName'], ['옵션 별칭', 'abbreviationName', optionAliasText],
+  ['추가금액', 'additionalAmount'],
   ['SKU 코드', 'skuCode'], ['재고', 'stockQuantity'], ['안전재고', 'safetyStockQuantity'],
   ['바코드', 'barcode'], ['공급 상태', 'optionSupplyStatusCode'],
 ]
@@ -55,6 +56,10 @@ function valueText(value: JsonValue | undefined) {
   return JSON.stringify(value, null, 2)
 }
 
+function optionAliasText(value: JsonValue | undefined) {
+  return value === null || (typeof value === 'string' && !value.trim()) ? '값 없음' : valueText(value)
+}
+
 function productObject(value: JsonValue | undefined) {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined
 }
@@ -74,8 +79,8 @@ function ProductRows({ title, rows, fields }: { title: string; rows: JsonValue |
             <tbody className="divide-y divide-border">
               {rows.map((row, index) => (
                 <tr key={index}>
-                  {fields.map(([label, key]) => (
-                    <td key={label} className="break-all px-3 py-2">{valueText(productObject(row)?.[key])}</td>
+                  {fields.map(([label, key, format = valueText]) => (
+                    <td key={label} className="break-all px-3 py-2">{format(productObject(row)?.[key])}</td>
                   ))}
                 </tr>
               ))}

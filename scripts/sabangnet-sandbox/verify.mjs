@@ -401,8 +401,10 @@ test('live result renders HTML and image paths as text and keeps numeric zero an
   new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(
     createRequire(resolve('package.json')), localModule, localModule.exports,
   )
+  const aliases = ['별칭 A', '', '  ', null]
   const options = Array.from({ length: 40 }, (_, index) => ({
     optionName: `옵션 ${index + 1}`, skuCode: `SKU-${index + 1}`, additionalAmount: 0, safetyStockQuantity: 0,
+    ...(index < aliases.length ? { abbreviationName: aliases[index] } : {}),
   }))
   const html = renderToStaticMarkup(createElement(localModule.exports.SabangnetLiveProduct, {
     product: {
@@ -428,6 +430,13 @@ test('live result renders HTML and image paths as text and keeps numeric zero an
   assert.ok(html.includes('옵션 40'))
   assert.ok(html.includes('SKU-40'))
   assert.ok(html.includes('안전재고'))
+  const optionTable = html.match(/<table aria-label="옵션"[^>]*>[\s\S]*?<\/table>/)?.[0] ?? ''
+  const aliasColumn = [...optionTable.matchAll(/<th\s[^>]*>(.*?)<\/th>/g)].findIndex(([, heading]) => heading === '옵션 별칭')
+  assert.notEqual(aliasColumn, -1)
+  const optionRows = [...optionTable.matchAll(/<tr>(<td[\s\S]*?)<\/tr>/g)]
+  assert.deepEqual(optionRows.slice(0, 5).map(([, row]) => [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)][aliasColumn]?.[1]), [
+    '별칭 A', '값 없음', '값 없음', '값 없음', '미반환',
+  ])
   assert.match(html, /관리원가<\/dt><dd[^>]*>0<\/dd>/)
   for (const value of ['예제 모델', '007', '예제 제조사', '예제 원산지', 'MOCK-GROUP', 'WEAR', '고시 예제',
     'MOCK-1', '모의 인증기관', '2027-01-01', '2025-12-31', '2025-12-30', '모의 인증분야']) {
