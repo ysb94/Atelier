@@ -165,6 +165,9 @@ try {
   const workflowAccessBefore = await functionAccess()
   await db.exec(await readSql('supabase/migrations/20261118104037_visual_self_assigned_supervisor_review.sql'))
   assert.deepEqual(await functionAccess(), workflowAccessBefore)
+  await db.exec(await readSql('supabase/migrations/20261118103641_sent_visual_request_content_edits.sql'))
+  const lifecycleMigration = await readSql('supabase/migrations/20261201134928_visual_category_work_lifecycle.sql')
+  await db.exec(lifecycleMigration.replace(/\n/g, '\r\n'))
   await db.exec('commit')
   delete historical.data.visualCategoryWorkflow.categories.banner.feedback
   delete historical.data.visualCategoryWorkflow.categories.banner.feedbackCycles
@@ -438,13 +441,169 @@ try {
   assert.ok(complete.completedAt)
   assert.ok(Object.values(complete.visualCategoryWorkflow.categories).every(category => category.state === 'confirmed'))
   assert.equal((await notices(ids.planner)).some(row => row.current), false)
+
+  const internal = crypto.randomUUID()
+  const newInternal = await rpc(worker, 'begin_department_work', [internal, 'design'])
+  const internalValues = { ...values, visualRequest: { categories: [{ id: 'banner', fields: {} }] } }
+  const internalPatch = { values: internalValues, status: 'requested' }
+
+  const oldClientWork = crypto.randomUUID()
+  const oldClientDraft = await rpc(worker, 'begin_department_work', [oldClientWork, 'design'])
+  const oldClientRevision = await rpc(worker, 'save_department_work', [oldClientWork, oldClientDraft, internalPatch, crypto.randomUUID()])
+  const oldClientDetail = (await rpc(worker, 'get_department_work', [oldClientWork])).requests[0]
+  assert.equal(oldClientDetail.status, 'inProgress')
+  assert.equal(oldClientDetail.assignee, worker)
+  assert.equal(oldClientDetail.visualCategoryWorkflow, undefined)
+  assert.deepEqual(oldClientDetail.categoryAssignments, [])
+  const oldClientApproval = await rpc(worker, 'change_visual_work_final_approval',
+    [oldClientWork, oldClientRevision, 'submit', '구 화면에서 완료 요청', crypto.randomUUID()])
+  assert.equal((await rpc(supervisor, 'get_department_work', [oldClientWork])).requests[0].status, 'completionConfirm')
+  await rpc(worker, 'cancel_work_request', [oldClientWork, oldClientApproval, crypto.randomUUID(), 'request'])
+
+  const internalPublish = [internal, newInternal, internalPatch, crypto.randomUUID()]
+  let internalRevision = await rpc(worker, 'publish_visual_category_work', internalPublish)
+  assert.equal(await rpc(worker, 'publish_visual_category_work', internalPublish), internalRevision)
+  const internalDetail = async () => (await rpc(worker, 'get_department_work', [internal])).requests[0]
+  const internalStep = async () => (await internalDetail()).visualCategoryWorkflow.categories.banner
+  const internalNotices = async id => (await rpc(id, 'list_my_visual_workflow_notices')).filter(row => row.requestId === internal)
+  const internalAct = async (id, action, person = null, note = '') => {
+    internalRevision = await rpc(id, 'change_visual_category_work', [internal, 'banner', internalRevision,
+      action, person, note, '', crypto.randomUUID()])
+  }
+  const activeInternal = await internalDetail()
+  assert.equal(activeInternal.kind, 'internal')
+  assert.equal(activeInternal.status, 'requested')
+  assert.equal(activeInternal.assignee, '')
+  assert.equal(activeInternal.categoryAssignments[0].assigneeId, middle)
+  assert.deepEqual(await internalStep(), { state: 'assignment', version: internalRevision })
+  assert.ok((await internalNotices(supervisor)).some(row => row.current && row.kind === 'receipt'))
+  assert.ok((await internalNotices(middle)).some(row => row.current && row.kind === 'registered'))
+  await rejected(() => rpc(worker, 'publish_department_work', [internal, internalRevision, crypto.randomUUID()]))
+  await rejected(() => rpc(worker, 'delete_work_request', [internal, internalRevision]))
+  await rejected(() => rpc(ids.manager, 'change_visual_work_final_approval', [internal, internalRevision, 'assign', supervisor, crypto.randomUUID()]))
+  await internalAct(supervisor, 'receipt')
+  const bodyEdit = { ...internalValues, dueDate: '2030-01-02',
+    blocks: [{ id: 'main-text', type: 'text', text: '자체 업무의 변경된 본문' }] }
+  await rejected(() => rpc(otherWorker, 'save_work_request', [internal, internalRevision, { values: bodyEdit }, crypto.randomUUID()]))
+  internalRevision = await rpc(worker, 'save_work_request', [internal, internalRevision, { values: bodyEdit, brandId: '' }, crypto.randomUUID()])
+  assert.equal((await internalDetail()).values.dueDate, bodyEdit.dueDate)
+  assert.ok((await rpc(supervisor, 'list_my_visual_workflow_notices_with_content'))
+    .some(row => row.requestId === internal && row.current && row.kind === 'content_updated'))
+  await assert.rejects(() => rpc(worker, 'save_work_request', [internal, internalRevision, { values }, crypto.randomUUID()]), { code: '22023' })
+  await rejected(() => rpc(worker, 'save_work_request', [internal, internalRevision, { status: 'cancelled' }, crypto.randomUUID()]))
+  await internalAct(middle, 'assign_worker', otherWorker)
+  const queued = await internalStep()
+  assert.equal(queued.workState, 'queued')
+  assert.equal(queued.workerId, otherWorker)
+  const workerNotice = (await internalNotices(otherWorker)).find(row => row.current && row.kind === 'working')
+  assert.ok(workerNotice)
+  await rpc(otherWorker, 'read_my_visual_workflow_notices', [internal, 'banner', internalRevision, [workerNotice.id]])
+  const activity = (id, state, version, command = crypto.randomUUID()) =>
+    rpc(id, 'set_visual_category_work_state', [internal, 'banner', state, version, command])
+  await rejected(() => activity(worker, 'working', queued.version))
+  await rejected(() => activity(otherMiddle, 'working', queued.version))
+  await assert.rejects(() => activity(otherWorker, 'paused', queued.version), { code: '40001' })
+  const start = crypto.randomUUID()
+  internalRevision = await activity(otherWorker, 'working', queued.version, start)
+  assert.equal(await activity(otherWorker, 'working', queued.version, start), internalRevision)
+  await assert.rejects(() => activity(middle, 'paused', queued.version), { code: '40001' })
+  internalRevision = await activity(middle, 'paused', (await internalStep()).version)
+  assert.equal((await internalStep()).workState, 'paused')
+  internalRevision = await activity(supervisor, 'working', (await internalStep()).version)
+  assert.equal((await internalStep()).workState, 'working')
+  const keptNotice = (await internalNotices(otherWorker)).find(row => row.current && row.kind === 'working')
+  assert.equal(keptNotice.id, workerNotice.id)
+  assert.equal(keptNotice.version, workerNotice.version)
+  assert.ok(keptNotice.readAt)
+  await internalAct(otherWorker, 'submit', null, '자체 시안')
+  await internalAct(middle, 'middle_return', null, '색상 수정')
+  assert.equal((await internalStep()).revisionRequested, true)
+  await internalAct(middle, 'assign_worker', otherWorker)
+  assert.equal((await internalStep()).revisionRequested, undefined)
+  await internalAct(otherWorker, 'submit', null, '수정 시안')
+  await internalAct(middle, 'middle_approve')
+  await internalAct(supervisor, 'supervisor_return', null, '추가 수정')
+  await internalAct(middle, 'middle_forward', otherWorker, '추가 수정 전달')
+  assert.equal((await internalStep()).revisionRequested, true)
+  await internalAct(otherWorker, 'submit', null, '최종 시안')
+  assert.equal((await internalStep()).revisionRequested, undefined)
+  await internalAct(middle, 'middle_approve')
+  await internalAct(supervisor, 'supervisor_approve')
+  await internalAct(worker, 'requester_confirm')
+  assert.equal((await internalDetail()).status, 'completed')
+
+  const toCancel = crypto.randomUUID()
+  const cancelDraft = await rpc(worker, 'begin_department_work', [toCancel, 'design'])
+  const cancelRevision = await rpc(worker, 'publish_visual_category_work', [toCancel, cancelDraft, internalPatch, crypto.randomUUID()])
+  await rpc(worker, 'cancel_work_request', [toCancel, cancelRevision, crypto.randomUUID(), 'request'])
+  const cancelledInternal = (await rpc(worker, 'get_department_work', [toCancel])).requests[0]
+  assert.equal(cancelledInternal.status, 'cancelled')
+  assert.equal(cancelledInternal.visualCategoryWorkflow.categories.banner.state, 'assignment')
+  assert.equal(cancelledInternal.cancellationHistory.length, 1)
+
+  const unsetManager = crypto.randomUUID()
+  const unsetDraft = await rpc(worker, 'begin_department_work', [unsetManager, 'design'])
+  await rpc(worker, 'publish_visual_category_work', [unsetManager, unsetDraft, {
+    status: 'requested',
+    values: { ...internalValues, visualRequest: { categories: [{ id: 'image', fields: {} }] } },
+  }, crypto.randomUUID()])
+  const unsetInternal = (await rpc(worker, 'get_department_work', [unsetManager])).requests[0]
+  assert.equal(unsetInternal.categoryAssignments[0].assigneeId, '')
+  assert.equal(unsetInternal.visualCategoryWorkflow.categories.image.workerId, undefined)
+
+  const editableExternal = crypto.randomUUID()
+  const externalDraft = await rpc(ids.planner, 'begin_work_request', [editableExternal, 'design'])
+  const externalPublished = await rpc(ids.planner, 'publish_visual_category_work',
+    [editableExternal, externalDraft, internalPatch, crypto.randomUUID()])
+  const externalEdited = await rpc(ids.planner, 'save_work_request',
+    [editableExternal, externalPublished, { values: bodyEdit }, crypto.randomUUID()])
+  assert.ok((await rpc(supervisor, 'list_my_visual_workflow_notices_with_content'))
+    .some(row => row.requestId === editableExternal && row.current && row.kind === 'content_updated'))
+  assert.deepEqual(await rpc(ids.planner, 'delete_work_request', [editableExternal, externalEdited]), [])
+
+  await db.exec('reset role')
+  const legacyInternalIds = Array.from({ length: 4 }, () => crypto.randomUUID())
+  const existingAssignment = { categoryId: 'video', assigneeId: otherWorker, assignedAt: 'historic', assignedBy: supervisor }
+  const legacyInternalData = { values, assignee: worker, collaborators: [], categoryAssignments: [existingAssignment] }
+  const statuses = ['requested', 'completed', 'cancelled', 'rejected']
+  for (const [index, id] of legacyInternalIds.entries()) {
+    await db.query(`insert into public.work_requests(id,company_id,requester_id,owner,kind,status,data)
+      values($1,$2,$3,'design','internal',$4,$5)`, [id, company, worker, statuses[index],
+      { ...legacyInternalData, ...(index === 0 ? { visualCategoryWorkflow: { receiptVersion: 1,
+        categories: { banner: { state: 'assignment', version: 1 }, video: { state: 'assignment', version: 1 } } } } : {}) }])
+  }
+  const legacyInternalBefore = await Promise.all(legacyInternalIds.map(rawRequest))
+  const previewCandidates = async includeTerminal => (await db.query(
+    'select * from app.visual_internal_middle_manager_backfill_candidates($1)', [includeTerminal])).rows
+  assert.equal((await previewCandidates(false)).length, 1)
+  assert.equal((await previewCandidates(true)).length, 5)
+  assert.equal((await db.query('select * from app.backfill_visual_internal_middle_managers(true)')).rows.length, 5)
+  assert.equal((await db.query('select * from app.backfill_visual_internal_middle_managers(true)')).rows.length, 0)
+  const legacyInternalAfter = await Promise.all(legacyInternalIds.map(rawRequest))
+  for (const [index, before] of legacyInternalBefore.entries()) {
+    const { data, revision: afterRevision, ...after } = legacyInternalAfter[index]
+    const { data: originalData, revision: beforeRevision, ...original } = before
+    assert.deepEqual(after, original)
+    assert.equal(afterRevision, beforeRevision + (index === 0 ? 1 : 0))
+    assert.deepEqual(data.categoryAssignments[0], existingAssignment)
+    assert.equal(data.categoryAssignments[1].assigneeId, middle)
+    assert.deepEqual({ ...data, categoryAssignments: originalData.categoryAssignments }, originalData)
+  }
+  assert.equal((await db.query('select id from public.visual_workflow_notices where request_id=any($1::uuid[])', [legacyInternalIds])).rows.length, 0)
+  await rpc(supervisor, 'change_visual_category_work', [legacyInternalIds[0], '', legacyInternalAfter[0].revision,
+    'receipt', null, '', '', crypto.randomUUID()])
+  assert.equal((await rpc(middle, 'list_my_visual_workflow_notices')).some(row => row.requestId === legacyInternalIds[0]), false)
+  await rejected(() => db.query('select * from app.backfill_visual_internal_middle_managers(true)'))
+
   await actor(ids.outsider)
   assert.equal((await db.query('select id from public.visual_workflow_notices')).rows.length, 0)
   await db.exec('reset role; set role anon')
   await assert.rejects(() => db.query('select public.get_visual_workflow_review($1,$2)', [request, 'banner']), { code: '42501' })
   await assert.rejects(() => db.query('select public.reserve_visual_work_result_files($1,$2,$3,$4)', [request, 'banner', crypto.randomUUID(), JSON.stringify(fileSpec)]), { code: '42501' })
   await assert.rejects(() => db.query('select public.list_my_visual_workflow_notices()'), { code: '42501' })
-  console.log('PASS Visual workflow: early assignment, review groups and independent resets, participant comments, private result files, scoped history, notices and completion')
+  await assert.rejects(() => db.query('select public.set_visual_category_work_state($1,$2,$3,$4,$5)',
+    [internal, 'banner', 'working', 1, crypto.randomUUID()]), { code: '42501' })
+  console.log('PASS Visual workflow: external and internal publishing, review and completion, worker activity, preserved notices, and scoped middle-manager backfill')
 } catch (error) {
   console.error({ message: error.message, code: error.code, detail: error.detail, where: error.where, stack: error.stack?.split('\n').slice(0, 7).join('\n') })
   process.exitCode = 1

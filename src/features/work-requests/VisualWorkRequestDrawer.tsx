@@ -8,15 +8,17 @@ import { useRenderWatch } from '@/lib/diagnostics'
 import { cn } from '@/lib/utils'
 import { VisualCategoryComments } from './VisualCategoryComments'
 import { VisualCategoryWorkflowPanel } from './VisualCategoryWorkflowPanel'
+import { VisualWorkStatusPill } from './VisualWorkStatusPill'
+import { visualWorkStatusForCategory, visualWorkStatusForRequest } from './visual-work-status'
 import { useReadVisualWorkflowNotices } from './use-visual-workflow-notices'
 import type { VisualCategoryWorkflow } from './visual-category-workflow'
-import type { ContentBlock, LocalTeamMember, WorkRequestRecord } from './work-request-types'
+import { STATUS_META, type ContentBlock, type LocalTeamMember, type RequestStatus, type WorkRequestRecord } from './work-request-types'
 import { visualWorkDate, type VisualWorkDetail } from './visual-work-detail'
 
 function SummaryCell({ label, children, title, confirmed }: { label: string; children: ReactNode; title?: string; confirmed?: boolean }) {
   return <div className="flex min-w-0 flex-col items-center justify-center gap-1.5 bg-card px-2 py-3 text-center lg:min-h-24" title={title}>
     <dt className="text-xs text-muted-foreground sm:text-sm">{label}</dt>
-    <dd className="max-w-full wrap-anywhere text-sm font-medium sm:text-base">
+    <dd className="w-full min-w-0 max-w-full wrap-anywhere text-sm font-medium sm:text-base">
       {children}
       {confirmed && <span className="mt-1 block"><Badge variant="success">확인 완료</Badge></span>}
     </dd>
@@ -44,6 +46,7 @@ function ContentSection({ title, children }: { title: string; children: ReactNod
 export function VisualWorkRequestDrawer({
   requestId, requestRevision, title, detail, initialCategory, viewerId, canManage, isRequester, requesterView, isDiscussionSupervisor,
   summary, onClose, headerActions, notice, mainReferences, management, legacyConversation, memberName, renderBody, renderAssignment, workflow,
+  renderDueDate, renderBrand, renderMain,
 }: {
   requestId: string
   requestRevision?: number
@@ -55,7 +58,7 @@ export function VisualWorkRequestDrawer({
   isRequester: boolean
   requesterView: boolean
   isDiscussionSupervisor: boolean
-  summary: { requesterDepartment: string; requesterName: string; requesterPosition: string; status: string; requestedAt: string; dueDate: string; brand: string; finalApprover?: string }
+  summary: { requesterDepartment: string; requesterName: string; requesterPosition: string; status: RequestStatus; requestedAt: string; dueDate: string; brand: string }
   onClose: () => void
   headerActions: ReactNode
   notice?: ReactNode
@@ -65,6 +68,9 @@ export function VisualWorkRequestDrawer({
   memberName: (id: string) => string
   renderBody: (blocks: ContentBlock[]) => ReactNode
   renderAssignment: (categoryId: string) => ReactNode
+  renderDueDate?: (content: ReactNode) => ReactNode
+  renderBrand?: (content: ReactNode) => ReactNode
+  renderMain?: (content: ReactNode) => ReactNode
   workflow?: { data: VisualCategoryWorkflow; request: WorkRequestRecord; supervisors: readonly string[]; members: readonly LocalTeamMember[] }
 }) {
   useRenderWatch('VisualWorkRequestDrawer')
@@ -77,6 +83,8 @@ export function VisualWorkRequestDrawer({
   const [manageOpen, setManageOpen] = useState(false)
   const [feedbackHost, setFeedbackHost] = useState<HTMLDivElement | null>(null)
   const [confirmationHost, setConfirmationHost] = useState<HTMLDivElement | null>(null)
+  const [workerHost, setWorkerHost] = useState<HTMLDivElement | null>(null)
+  const [statusHost, setStatusHost] = useState<HTMLDivElement | null>(null)
   const current = detail.sections.find(section => section.id === chosen) ?? detail.sections[0]
 
   function choose(id: string) {
@@ -132,8 +140,10 @@ export function VisualWorkRequestDrawer({
     request={workflow.request} workflow={workflow.data} category={current} step={step}
     viewerId={viewerId} canManage={canManage} supervisors={workflow.supervisors}
     members={workflow.members} memberName={memberName} confirmationHost={confirmationHost} requesterOnly={requesterOnly}
-    feedbackHost={feedbackHost}
+    feedbackHost={feedbackHost} workerHost={workerHost} statusHost={statusHost}
   />
+  const date = <SummaryDate value={summary.dueDate} />
+  const main = detail.main.length ? renderBody(detail.main) : !mainReferences && <p className="text-sm text-muted-foreground">등록된 메인 내용이 없습니다.</p>
   return (
     <aside aria-label={title + ' 상세'} className="absolute inset-y-0 right-0 flex w-full max-w-5xl flex-col border-l border-border bg-card shadow-2xl lg:w-[calc(100%-3rem)]">
       {current && <div
@@ -172,7 +182,7 @@ export function VisualWorkRequestDrawer({
                 <div className="absolute right-0 z-10 grid min-w-32 gap-1 rounded-lg border border-border bg-card p-1.5 shadow-sm [&_button]:w-full [&_button]:justify-start">
                   {headerActions}
                   <Button type="button" variant="ghost" size="sm" onClick={() => void copyLink()}>링크 복사</Button>
-                  {!requesterOnly && (management || (workflow && canManage && current?.assignment)) && <Button type="button" variant="ghost" size="sm" aria-expanded={manageOpen} aria-controls={manageOpen ? managementId : undefined}
+                  {!requesterOnly && management && <Button type="button" variant="ghost" size="sm" aria-expanded={manageOpen} aria-controls={manageOpen ? managementId : undefined}
                     onClick={() => { setManageOpen(open => !open); menu.current?.removeAttribute('open') }}>
                     {manageOpen ? '업무 관리 닫기' : '업무 관리'}
                   </Button>}
@@ -183,14 +193,27 @@ export function VisualWorkRequestDrawer({
               </Button>
               </div>
             </div>
-            {!requesterOnly && <dl aria-label="업무 기본 정보" className={cn('grid gap-px border-y border-border bg-border', summary.finalApprover === undefined ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6' : 'grid-cols-3 lg:grid-cols-7')}>
-              {summary.finalApprover !== undefined && <SummaryCell label="총괄 관리자" title="이 업무의 최종 승인자" confirmed={Boolean(workflow?.data.receivedAt)}>{summary.finalApprover}</SummaryCell>}
-              <SummaryCell label="중간 관리자" confirmed={Boolean(step?.workerId)}>{assigned?.assigneeId ? memberName(assigned.assigneeId) : '미지정'}</SummaryCell>
-              <SummaryCell label="작업자">{step?.workerId ? memberName(step.workerId) : <span className="text-muted-foreground">—</span>}</SummaryCell>
-              <SummaryCell label="상태" title="업무 전체 상태">{summary.status}</SummaryCell>
-              <SummaryCell label="요청 날짜"><SummaryDate value={summary.requestedAt} /></SummaryCell>
-              <SummaryCell label="마감 날짜"><SummaryDate value={summary.dueDate} /></SummaryCell>
-              <SummaryCell label="브랜드">{summary.brand}</SummaryCell>
+            {(!requesterOnly || renderDueDate || renderBrand) && <dl aria-label="업무 기본 정보" className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-3 xl:grid-cols-6">
+              {!requesterOnly && <>
+                <SummaryCell label="중간 관리자" confirmed={Boolean(step?.workerId)} title={assignmentDate ? `${assignmentDate.fullDate} ${assignmentDate.time}` : undefined}>
+                  {assigned?.assigneeId ? memberName(assigned.assigneeId) : '미지정'}
+                </SummaryCell>
+                <SummaryCell label="작업자">
+                  <div ref={setWorkerHost} className="peer empty:hidden" />
+                  <div className="peer-[&:not(:empty)]:hidden">{step?.workerId ? memberName(step.workerId) : <span className="text-muted-foreground">—</span>}</div>
+                </SummaryCell>
+                <SummaryCell label="상태" title={step ? '선택한 분류 상태' : '업무 전체 상태'}>
+                  <div ref={setStatusHost} className="peer empty:hidden" />
+                  <div className="peer-[&:not(:empty)]:hidden">
+                    {summary.status === 'cancelled' || summary.status === 'rejected'
+                      ? <Badge variant="muted">{summary.status === 'cancelled' ? '삭제' : STATUS_META.rejected.label}</Badge>
+                      : <VisualWorkStatusPill status={step ? visualWorkStatusForCategory(step) : visualWorkStatusForRequest(summary.status)} />}
+                  </div>
+                </SummaryCell>
+                <SummaryCell label="요청 날짜"><SummaryDate value={summary.requestedAt} /></SummaryCell>
+              </>}
+              {(!requesterOnly || renderDueDate) && <SummaryCell label="마감 날짜">{renderDueDate ? renderDueDate(date) : date}</SummaryCell>}
+              {(!requesterOnly || renderBrand) && <SummaryCell label="브랜드">{renderBrand ? renderBrand(summary.brand) : summary.brand}</SummaryCell>}
             </dl>}
             {linkStatus && <p role="status" className="mt-2 text-sm text-muted-foreground">{linkStatus}</p>}
             <div className="mt-6 space-y-5 sm:mt-8 sm:space-y-6 lg:mt-10">
@@ -204,15 +227,17 @@ export function VisualWorkRequestDrawer({
                   {current.label} · {assigned?.assigneeId ? '배정됨' : '미배정'}
                   {assignmentDate && assigned && <time dateTime={assigned.assignedAt}> · {assignmentDate.fullDate} {assignmentDate.time}</time>}
                 </p>}
-                {current && canManage && renderAssignment(current.id)}
                 {management}
               </section>}
               {privateWorkflow && !requesterOnly && <div ref={setFeedbackHost} className="empty:hidden" />}
-              {!requesterOnly && <ContentSection title="메인 내용">
-                {detail.main.length ? renderBody(detail.main) : !mainReferences && <p className="text-sm text-muted-foreground">등록된 메인 내용이 없습니다.</p>}
+              {(!requesterOnly || renderMain) && <ContentSection title="메인 내용">
+                {renderMain ? renderMain(main) : main}
                 {mainReferences}
               </ContentSection>}
               {!requesterOnly && current && <ContentSection title={current.title}>
+                {canManage && <details className="max-w-md"><summary className="cursor-pointer text-sm font-medium">중간 관리자 지정</summary>
+                  <div className="pt-2">{renderAssignment(current.id)}</div>
+                </details>}
                 {!!current.fields.length && <dl className="space-y-1.5 text-[15px] leading-6">
                   {current.fields.map(field => <div key={field.id} className="relative wrap-anywhere pl-4 before:absolute before:left-1 before:content-['•']">
                     <dt className="inline font-medium">{field.label}</dt>

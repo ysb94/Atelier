@@ -14,6 +14,8 @@ export const VISUAL_CATEGORY_STATES = {
 export type VisualCategoryState = keyof typeof VISUAL_CATEGORY_STATES
 export type VisualCategoryStep = {
   state: VisualCategoryState
+  workState?: 'queued' | 'working' | 'paused'
+  revisionRequested?: boolean
   version: number
   workerId?: string
   resultId?: string

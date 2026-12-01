@@ -250,9 +250,9 @@ export function WorkRequestCompletedPanel({
                   onClick={() => onOpen(request)}
                 >
                   <td className="px-3 py-1.5">
-                    <span className="truncate font-medium">
-                      {request.values.title}
-                    </span>
+                    {request.owner === 'design' ? <button type="button" className="max-w-full truncate text-left font-medium hover:underline"
+                      onClick={event => { event.stopPropagation(); onOpen(request) }}>{request.values.title}</button>
+                      : <span className="truncate font-medium">{request.values.title}</span>}
                     {isLate(request) ? (
                       <Badge variant="danger" className="ml-1.5">
                         초과
@@ -338,9 +338,9 @@ function CompletedRow({
       onClick={() => onOpen(request)}
     >
       <td className="max-w-0 px-2 py-1">
-        <span className="block truncate font-medium">
-          {request.values.title}
-        </span>
+        {request.owner === 'design' ? <button type="button" className="block max-w-full truncate text-left font-medium hover:underline"
+          onClick={event => { event.stopPropagation(); onOpen(request) }}>{request.values.title}</button>
+          : <span className="block truncate font-medium">{request.values.title}</span>}
       </td>
       <td className="whitespace-nowrap px-2 py-1 tabular-nums">
         {periodLabel(request)}

@@ -11,9 +11,12 @@ import { usePagePreview } from '@/lib/company/page-preview-context'
 import { useAuth } from '@/lib/supabase/auth'
 import { diagnosticOperation } from '@/lib/diagnostics/workflow-trace'
 import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
-import { changeVisualCategoryWork, getVisualWorkflowReview } from '@/lib/supabase/visual-category-workflow'
+import { changeVisualCategoryWork, getVisualWorkflowReview, setVisualCategoryWorkState } from '@/lib/supabase/visual-category-workflow'
 import { submitVisualWorkFiles, validateVisualCommentFiles } from '@/lib/supabase/work-request-visual-comments'
 import { VisualWorkflowHistory } from './VisualWorkflowHistory'
+import { VisualWorkStatusPill } from './VisualWorkStatusPill'
+import { visualWorkStatusForCategory } from './visual-work-status'
+import { WORK_REQUEST_DEPARTMENT_IDS } from './work-request-form-config'
 import { visualFinalApprover } from './visual-final-approval'
 import { useReadVisualWorkflowNotices, visualWorkflowNoticesKey } from './use-visual-workflow-notices'
 import { VISUAL_CATEGORY_STATES, type VisualCategoryStep, type VisualCategoryWorkflow, type VisualWorkflowAction } from './visual-category-workflow'
@@ -23,7 +26,7 @@ const workerCompleteStates = ['supervisor_review', 'middle_revision', 'requester
 
 export function VisualCategoryWorkflowPanel({
   request, workflow, category, step, viewerId, canManage, supervisors, members, memberName, confirmationHost, requesterOnly,
-  feedbackHost,
+  feedbackHost, workerHost, statusHost,
 }: {
   request: Pick<WorkRequestRecord, 'id' | 'requesterId' | 'revision' | 'status'>
   workflow: VisualCategoryWorkflow
@@ -37,6 +40,8 @@ export function VisualCategoryWorkflowPanel({
   confirmationHost: HTMLDivElement | null
   requesterOnly: boolean
   feedbackHost: HTMLDivElement | null
+  workerHost?: HTMLDivElement | null
+  statusHost?: HTMLDivElement | null
 }) {
   const cache = useQueryClient()
   const active = useWorkspaceTabActivity()
@@ -66,6 +71,7 @@ export function VisualCategoryWorkflowPanel({
   const fileInput = useRef<HTMLInputElement>(null)
   const [person, setPerson] = useState<string | null>(null)
   const [choosingWorker, setChoosingWorker] = useState(false)
+  const [statusOpen, setStatusOpen] = useState(false)
   const [requestingRevision, setRequestingRevision] = useState(false)
   const [supervisorChoice, setSupervisorChoice] = useState('')
   const [saving, setSaving] = useState(false)
@@ -84,12 +90,17 @@ export function VisualCategoryWorkflowPanel({
     : state === 'supervisor_review' && canSupervise ? { approve: 'supervisor_approve', return: 'supervisor_return', label: '총괄 검수 통과 · 요청자에게 보내기' } as const
     : state === 'requester_review' && isRequester ? { approve: 'requester_confirm', return: 'requester_return', label: '이 분류 결과 확인' } as const
     : null
-  const canSubmit = workReady && state === 'working' && isWorker
+  const workState = step.workState ?? 'working'
+  const canSubmit = workReady && state === 'working' && workState === 'working' && isWorker
   const canForwardToMiddle = workReady && state === 'supervisor_revision' && canSupervise
   const canForwardToWorker = workReady && state === 'middle_revision' && isMiddle
   const showSupervisorConfirmation = !received && !closed && canSupervise
   const showMiddleConfirmation = !closed && isMiddle && state === 'assignment'
   const canReassignWorker = workReady && isMiddle && state === 'working'
+  const inlineWorker = Boolean(workerHost && !closed && (canReassignWorker || showMiddleConfirmation && workReady))
+  const workTransition = workReady && state === 'working' && step.workerId
+    && profile?.departmentId === WORK_REQUEST_DEPARTMENT_IDS.design && (isWorker || isMiddle || canSupervise)
+    ? workState === 'working' ? 'paused' : 'working' : null
   const showConfirmation = Boolean(confirmationHost && (showSupervisorConfirmation || showMiddleConfirmation))
   const canAssignSupervisor = !requesterOnly && canManage && !closed && supervisors.length > 0
     && (supervisors.length > 1 || Boolean(workflow.approverId && !supervisors.includes(workflow.approverId)))
@@ -106,6 +117,7 @@ export function VisualCategoryWorkflowPanel({
   const visibleNote = canSubmit || canForwardToMiddle || canForwardToWorker || (review && (!requesterReview || requestingRevision))
   const statusLabel = requesterOnly && !['confirmed', 'requester_review'].includes(state) && !closed
     ? '결과 준비 중' : workReady ? VISUAL_CATEGORY_STATES[state] : '총괄 접수 대기'
+  const shownStatus = visualWorkStatusForCategory(step)
   const refresh = () => Promise.all([
     cache.invalidateQueries({ queryKey: ['work-requests', viewerId] }),
     cache.invalidateQueries({ queryKey: ['department-work', viewerId] }),
@@ -163,12 +175,51 @@ export function VisualCategoryWorkflowPanel({
     }
   }
 
+  async function changeWorkState(state: 'working' | 'paused') {
+    if (!changeable || workTransition !== state || inFlight.current) return
+    const key = JSON.stringify([step.version, 'workState', state])
+    const id = command.current?.key === key ? command.current.id : crypto.randomUUID()
+    command.current = { key, id }
+    inFlight.current = true
+    setSaving(true)
+    setError('')
+    setSaveError('')
+    try {
+      await diagnosticOperation('app', 'visual_category_work_state', async trace => {
+        await trace.run('save', context => setVisualCategoryWorkState({ request: request.id, category: category.id, version: step.version, state, command: id }, context))
+        await trace.run('refresh_queries', refresh, { writeOutcome: 'committed' })
+      })
+      command.current = null
+      setStatusOpen(false)
+    } catch (failure) {
+      if (mounted.current && identity.current === viewerId) {
+        setError(failure instanceof Error ? failure.message : '분류 상태를 저장하지 못했습니다.')
+        setSaveError('분류 상태를 저장하지 못했습니다. 최신 내용을 다시 조회해 주세요.')
+      }
+    } finally {
+      inFlight.current = false
+      setSaving(false)
+    }
+  }
+
   const workerSelect = <label className="grid min-w-0 gap-1 text-sm">분류 작업자
-    <Select aria-label="분류 작업자" value={workerChoice} disabled={!changeable} autoFocus={choosingWorker} onChange={event => setPerson(event.target.value)}>
+    <Select className="w-full min-w-0" aria-label="분류 작업자" value={workerChoice} disabled={!changeable} autoFocus={choosingWorker} onChange={event => setPerson(event.target.value)}>
       <option value="">Visual 직원 선택</option>
       {members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
     </Select>
   </label>
+  const workerForm = <div className="mt-1 grid min-w-0 gap-1.5">
+    {workerSelect}
+    {canReassignWorker && workerChoice && workerChoice !== step.workerId && <label className="grid min-w-0 gap-1 text-xs">인계할 지시 (선택)
+      <Textarea className="min-w-0" rows={2} maxLength={2000} value={note} disabled={!changeable} onChange={event => setNote(event.target.value)} />
+    </label>}
+    <div className="flex flex-wrap justify-center gap-1">
+      <Button type="button" size="sm" className="h-7 px-2 text-xs" disabled={!changeable || !workerChoice || workerChoice === step.workerId}
+        onClick={() => void change('assign_worker', workerChoice)}>작업자 지정</Button>
+      <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={saving}
+        onClick={() => { setChoosingWorker(false); setPerson(null) }}>취소</Button>
+    </div>
+  </div>
   const saveFeedback = <>
     {saving && <p role="status" className="text-sm text-muted-foreground">저장 중입니다.</p>}
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">
@@ -183,7 +234,10 @@ export function VisualCategoryWorkflowPanel({
         {history.data?.role !== 'worker' && <p className="text-sm text-muted-foreground">전체 결과 확인 {confirmed}/{total}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={state === 'confirmed' ? 'success' : 'outline'}>{statusLabel}</Badge>
+        {requesterOnly || !workReady ? <Badge variant={state === 'confirmed' ? 'success' : 'outline'}>{statusLabel}</Badge>
+          : <><VisualWorkStatusPill status={shownStatus} />
+            {state !== 'working' && state !== 'confirmed'
+              && <span className="text-xs text-muted-foreground">{statusLabel}</span>}</>}
         {!requesterOnly && step.workerId && workerCompleteStates.includes(state) && <Badge variant="success">작업자 완료</Badge>}
       </div>
       {canAssignSupervisor && <details>
@@ -197,8 +251,8 @@ export function VisualCategoryWorkflowPanel({
             onClick={() => void change('assign_supervisor', supervisorChoice || approver || null)}>총괄 배정 저장</Button>
         </div>
       </details>}
-      {!requesterOnly && canManage && workReady && !closed && !category.assignment?.assigneeId && <p className="text-sm text-muted-foreground">업무 관리에서 이 분류의 중간 관리자를 먼저 지정해 주세요.</p>}
-      {!closed && (canReassignWorker || canForwardToWorker) && <div className="flex flex-wrap items-end gap-2">
+      {!requesterOnly && canManage && workReady && !closed && !category.assignment?.assigneeId && <p className="text-sm text-muted-foreground">이 분류의 중간 관리자를 먼저 지정해 주세요.</p>}
+      {!closed && ((canReassignWorker && !inlineWorker) || canForwardToWorker) && <div className="flex flex-wrap items-end gap-2">
         {workerSelect}
         {canReassignWorker && <Button type="button" disabled={!changeable || !workerChoice || workerChoice === step.workerId}
           onClick={() => void change('assign_worker', workerChoice)}>작업자 지정</Button>}
@@ -256,12 +310,23 @@ export function VisualCategoryWorkflowPanel({
       onRetry={saveError ? () => { setSaveError(''); void refresh() } : () => { void history.refetch() }}
     />
     {progress}
+    {workerHost && inlineWorker && createPortal(choosingWorker ? workerForm
+      : <button type="button" className="max-w-full cursor-pointer wrap-anywhere rounded px-1 hover:bg-muted hover:underline disabled:cursor-default"
+        disabled={!changeable} title="작업자 수정" aria-label={`작업자 수정: ${step.workerId ? memberName(step.workerId) : '미지정'}`}
+        onClick={() => setChoosingWorker(true)}>{step.workerId ? memberName(step.workerId) : '—'}</button>, workerHost)}
+    {statusHost && workTransition && !closed && valid && createPortal(
+      <div className="grid min-w-0 justify-items-center gap-1">
+        <button type="button" className="max-w-full cursor-pointer rounded-md" aria-label="분류 상태 변경" aria-expanded={statusOpen}
+          disabled={!changeable} onClick={() => setStatusOpen(open => !open)}><VisualWorkStatusPill status={visualWorkStatusForCategory(step)} /></button>
+        {statusOpen && <Button type="button" size="sm" variant="outline" className="h-7 max-w-full px-2 text-xs" disabled={!changeable}
+          onClick={() => void changeWorkState(workTransition)}>{workTransition === 'paused' ? '보류' : workState === 'queued' ? '작업 시작' : '다시 진행'}</Button>}
+      </div>, statusHost)}
     {confirmationHost && showConfirmation && createPortal(
       <section aria-label="업무 확인" className="space-y-2 border-t border-border bg-card px-4 py-3 sm:px-8 lg:px-10">
         {saveFeedback}
         <div className="flex flex-wrap items-end justify-end gap-2">
           {showSupervisorConfirmation && <Button type="button" disabled={!changeable} onClick={() => void change('receipt')}>총괄 확인</Button>}
-        {showMiddleConfirmation && (workReady && choosingWorker
+          {showMiddleConfirmation && (!choosingWorker || !inlineWorker) && (workReady && choosingWorker
             ? <form className="flex w-full flex-wrap items-end justify-end gap-2 sm:w-auto" onSubmit={event => {
               event.preventDefault()
               if (workerChoice) void change('assign_worker', workerChoice)

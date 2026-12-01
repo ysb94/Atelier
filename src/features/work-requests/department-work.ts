@@ -40,13 +40,13 @@ export function needsVisualReceipt(row: Pick<DepartmentWork, 'status' | 'visualR
   // The first version of the workflow summary omitted receipt state. A new workflow stays requested until receipt.
   return row.visualReceiptPending ?? (row.visualCategoryReview != null && row.status === 'requested')
 }
-export function filterDepartmentWork(rows: DepartmentWork[], filters: WorkFilters, search: string, assignmentKey: 'assigneeIds' | 'visualMiddleManagerIds' = 'assigneeIds') {
+export function filterDepartmentWork(rows: DepartmentWork[], filters: WorkFilters, search: string, assignmentKey: 'assigneeIds' | 'visualMiddleManagerIds' = 'assigneeIds', deleted = false) {
   return rows.filter(row => {
     const assignees = row[assignmentKey]
     return (!search || row.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
       && (!filters.requester.length || filters.requester.includes(row.requesterId))
       && (!filters.assignee.length || (assignees != null && (assignees.length ? assignees.some(id => filters.assignee.includes(id)) : filters.assignee.includes('unassigned'))))
       && (!filters.brand.length || filters.brand.includes(row.brandId || 'undecided'))
-      && (filters.status.length ? filters.status.includes(row.status) : !['completed', 'cancelled', 'rejected'].includes(row.status))
+      && (deleted ? row.status === 'cancelled' : filters.status.length ? filters.status.includes(row.status) : !['completed', 'cancelled', 'rejected'].includes(row.status))
   })
 }
