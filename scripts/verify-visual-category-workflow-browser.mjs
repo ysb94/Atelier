@@ -12,6 +12,11 @@ const end = source.indexOf(String.fromCharCode(96) + ' + original.slice', start 
 if (start < 0 || end < 0) throw new Error('Visual browser fixture not found')
 const checks = String.raw`
  const readSql=async path=>(await readFile(path,'utf8')).replace(/\r\n/g,'\n')
+ const asFixtureAdmin=operation=>{
+   const task=queue.then(async()=>{await db.exec('reset role');return operation()})
+   queue=task.catch(()=>{})
+   return task
+ }
  const supervisor=ids.manager, middle=ids.manager, worker=ids.design, requester=ids.planner
  async function configureMiddle(member, supervisorId=supervisor) {
    const settings=await command(supervisor,'get_work_request_settings',{p_owner:'design'})
@@ -295,7 +300,7 @@ const checks = String.raw`
  await chooseWorker.selectOption(worker)
  await assignWorker.click()
  await middleBadge.waitFor()
- await video.getByText('작업 중',{exact:true}).waitFor()
+ await video.getByText('진행 중',{exact:true}).waitFor()
  await page.goto(visual('design','video'),{waitUntil:'domcontentloaded'})
  const submitVideo=video.getByRole('button',{name:'결과물 제출',exact:true})
  await submitVideo.waitFor()
@@ -314,7 +319,7 @@ const checks = String.raw`
  await page.goto(origin+'/settings/profile?actor=planner',{waitUntil:'domcontentloaded'})
  await browserNotice.getByRole('button',{name:/분류별 배정 브라우저 검증 · 영상/}).click()
  await video.getByRole('region',{name:'검수 통과 결과물',exact:true})
-   .getByRole('button',{name:'영상 결과물.txt 다운로드',exact:true}).waitFor()
+   .getByRole('button',{name:'영상 결과물.txt 미리보기',exact:true}).waitFor()
  await video.getByRole('button',{name:'이 분류 결과 확인',exact:true}).click()
  await video.getByText('전체 결과 확인 2/2',{exact:true}).waitFor()
  assert.equal((await record()).status,'completed')
@@ -349,10 +354,11 @@ const checks = String.raw`
  console.log('PASS Visual category browser: early assignment, shared comments, result upload, nested revision counts, chronological history, desktop and mobile, alerts and completion')
  }
 
- await db.exec('reset role')
- await db.exec(await readSql('supabase/migrations/20261118104037_visual_self_assigned_supervisor_review.sql'))
- await db.exec(await readSql('supabase/migrations/20261118103641_sent_visual_request_content_edits.sql'))
- await db.exec(await readSql('supabase/migrations/20261201134928_visual_category_work_lifecycle.sql'))
+ await asFixtureAdmin(async()=>{
+   await db.exec(await readSql('supabase/migrations/20261118104037_visual_self_assigned_supervisor_review.sql'))
+   await db.exec(await readSql('supabase/migrations/20261118103641_sent_visual_request_content_edits.sql'))
+   await db.exec(await readSql('supabase/migrations/20261201134928_visual_category_work_lifecycle.sql'))
+ })
  await configureMiddle('')
  const inlineTitle='Visual 인라인 편집과 삭제 이력 검증'
  const base=origin+'/work-requests/design?actor=manager'
@@ -378,8 +384,7 @@ const checks = String.raw`
    values:{...inline.values,blocks:inline.values.blocks.filter(block=>block.id!==secondFile.id),referenceFiles:[{id:'reference',file:secondFile.file}]},
  }})
  await configureMiddle(middle)
- await db.exec('reset role')
- const repaired=(await db.query('select * from app.backfill_visual_internal_middle_managers(false)')).rows
+ const repaired=await asFixtureAdmin(async()=>(await db.query('select * from app.backfill_visual_internal_middle_managers(false)')).rows)
  assert.ok(repaired.some(row=>row.request_id===inlineId && row.category_id==='banner' && row.assignee_id===middle))
  await page.goto(base+'&requestId='+inlineId,{waitUntil:'domcontentloaded'})
  const drawer=page.getByRole('complementary',{name:inlineTitle+' 상세',exact:true})
@@ -474,6 +479,7 @@ const transformed = (source.slice(0,start) + 'const checks = String.raw' + Strin
   .replace("const origin='http://127.0.0.1:5196'", 'let origin')
   .replace('strictPort:true','strictPort:false')
   .replace('await server.listen();','await server.listen();origin="http://127.0.0.1:"+server.httpServer.address().port;')
+  .replace('data:{name,args}});const result=await response.json()', 'data:{name,args},maxRetries:1});const result=await response.json()')
   .replace(`)
   .replace("await fs.readFile('supabase/migrations/'+name+'.sql','utf8')", "(await readFile('supabase/migrations/'+name+'.sql','utf8')).replace(/\\\\r\\\\n/g,'\\\\n')")
   .replace(/^  \.replace\("!\[.*$/m, String.raw`  .replace(/!\[[^\n]+?\]\.includes\(body\.name\)(?=\)for\(const stream of events\))/, "!/^(get|list)_/.test(body.name)")`)
