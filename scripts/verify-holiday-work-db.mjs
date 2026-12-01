@@ -8,6 +8,7 @@ const company = 'e0000000-0000-4000-8000-000000000001', otherCompany = 'e0000000
 const staff = '10000000-0000-4000-8000-000000000001', approver = '10000000-0000-4000-8000-000000000002'
 const ops = '10000000-0000-4000-8000-000000000003', peer = '10000000-0000-4000-8000-000000000004', foreign = '10000000-0000-4000-8000-000000000005'
 const dept = 'd0000000-0000-4000-8000-000000000001', otherDept = 'd0000000-0000-4000-8000-000000000002'
+const operationsDept = '2e49ef43-75b9-4c89-b42d-9fd50ad9087b'
 const value = async (sql, args = []) => Object.values((await db.query(sql, args)).rows[0])[0]
 const as = async id => { await db.exec('reset role'); await db.query("select set_config('request.jwt.claim.sub',$1,false)", [id]); await db.exec('set role authenticated') }
 const call = async (action, payload = {}) => value('select public.holiday_work($1,$2)', [action, payload])
@@ -34,14 +35,15 @@ try {
     create function app.meeting_company_id() returns uuid language sql stable security definer set search_path='' as $$select company_id from public.profiles where id=auth.uid() and status='active'$$;
     create function app.can_edit_org_assignment() returns boolean language sql stable as $$select false$$;
     create function app.basic_work_allowed(text) returns boolean language sql stable as $$select auth.uid()='${ops}'::uuid$$;
+    create function app.work_department(text) returns uuid language sql immutable as $$select case when $1='operations' then '${operationsDept}'::uuid end$$;
     create function app.is_department_request_approver(uuid,uuid,text) returns boolean language sql stable security definer set search_path='' as $$select exists(select 1 from app.test_approvers a join public.profiles p on p.id=a.employee_id where a.employee_id=auth.uid() and a.department_id=$2 and p.company_id=$1 and $3='overtime')$$;
     create function app.save_employee_extra_leave(p_id uuid,p_employee uuid,p_days numeric,p_expires date,p_note text,p_version integer,p_delete boolean) returns uuid language plpgsql security definer set search_path='' as $$begin if not app.basic_work_allowed('operations') then raise exception 'not operations';end if;insert into app.employee_extra_leave values(p_id,p_employee,p_days,p_expires,p_note,null);return p_id;end$$;
     create function app.save_offsite_settlement(p_request uuid,p_mode text,p_minutes jsonb,p_days numeric,p_expires date,p_note text) returns void language plpgsql security definer set search_path='' as $$begin if not app.basic_work_allowed('operations') then raise exception 'not operations';end if;if not exists(select 1 from public.offsite_settlements where request_id=p_request) then insert into public.offsite_settlements(request_id,mode,minutes_by_date) values(p_request,p_mode,p_minutes);end if;end$$;
     create function public.list_my_home_work_notifications() returns jsonb language sql stable security invoker set search_path='' as $$select '[{"event_key":"old-event","entity_id":"old","read_at":"2026-09-01","event_type":"result"}]'::jsonb$$;
     create function public.read_my_home_work_notification(p_key text) returns void language plpgsql security definer set search_path='' as $$begin if not exists(select 1 from jsonb_array_elements(public.list_my_home_work_notifications()) e where e->>'event_key'=p_key) then raise exception '읽음 권한 없음' using errcode='42501';end if;insert into public.my_home_notification_reads values(auth.uid(),p_key,clock_timestamp()) on conflict do nothing;end$$;
     insert into public.companies values('${company}'),('${otherCompany}');
-    insert into public.departments values('${dept}','디자인'),('${otherDept}','기타');
-    insert into public.profiles values('${staff}','${company}','${dept}','active','직원'),('${approver}','${company}','${dept}','active','승인자'),('${ops}','${company}','${otherDept}','active','운영지원'),('${peer}','${company}','${otherDept}','active','무관한 직원'),('${foreign}','${otherCompany}','${dept}','active','다른 회사');
+    insert into public.departments values('${dept}','디자인'),('${otherDept}','기타'),('${operationsDept}','운영지원');
+    insert into public.profiles values('${staff}','${company}','${dept}','active','직원'),('${approver}','${company}','${dept}','active','승인자'),('${ops}','${company}','${operationsDept}','active','운영지원'),('${peer}','${company}','${otherDept}','active','무관한 직원'),('${foreign}','${otherCompany}','${dept}','active','다른 회사');
     insert into app.employee_roster values('${staff}',7);
     insert into app.test_approvers values('${approver}','${dept}');
     insert into app.leave_balance_calendar_years values(2026),(2027);
@@ -419,6 +421,7 @@ async function verifyNotificationReadCost() {
   assert.ok(after.staff.rows.filter(n => n.event_type?.startsWith('holiday-')).length > 5)
   assert.ok(after.staff.checks < before.staff.checks, 'ordinary employee with work history performs fewer actual permission checks')
   assert.ok(after.peer.checks < before.peer.checks, 'unrelated ordinary employee performs fewer actual permission checks')
+  await verifyOperationsNoticeRecipients()
   await db.exec('reset role;delete from app.test_approvers')
   await as(approver)
   assert.ok(!(await notices()).some(n => n.tab === 'approvals'), 'access revocation applies at the next read')
@@ -429,4 +432,89 @@ async function verifyNotificationReadCost() {
       beforeMedianMs:before[role].medianMs, afterMedianMs:after[role].medianMs,
     }])
   ))
+}
+
+async function verifyOperationsNoticeRecipients() {
+  const developer = '10000000-0000-4000-8000-000000000006', admin = '10000000-0000-4000-8000-000000000007'
+  const inactiveOps = '10000000-0000-4000-8000-000000000008', foreignOps = '10000000-0000-4000-8000-000000000009'
+  await db.exec(`reset role;
+    create or replace function app.can_edit_org_assignment() returns boolean language sql stable as $$
+      select auth.uid() in ('${developer}','${admin}','${inactiveOps}','${foreignOps}')
+    $$;
+    insert into public.profiles values
+      ('${developer}','${company}','${otherDept}','active','타부서 개발자'),
+      ('${admin}','${company}','${otherDept}','active','타부서 관리자'),
+      ('${inactiveOps}','${company}','${operationsDept}','inactive','비활성 운영지원'),
+      ('${foreignOps}','${otherCompany}','${operationsDept}','active','타사 운영지원');
+    with inserted as (
+      insert into app.holiday_work_days(company_id,employee_id,work_date,location,reason)
+      values ('${otherCompany}','${foreign}','2026-10-10','office','타사 근무'),
+             ('${otherCompany}','${staff}','2026-10-10','office','이전 회사의 근무')
+      returning id,employee_id
+    )
+    insert into app.holiday_work_events(event_key,work_id,kind,audience,report_version,body)
+    select case when employee_id='${foreign}' then 'foreign-settle' else 'previous-company-settle' end,
+      id,'settle','operations',0,'보상 정산 대기' from inserted;
+  `)
+  async function snapshot() {
+    return value(`select jsonb_build_object(
+      'events',(select jsonb_agg(e order by event_key) from app.holiday_work_events e),
+      'reads',(select jsonb_agg(r order by reader_id,event_key) from public.my_home_notification_reads r),
+      'days',(select jsonb_agg(d order by id) from app.holiday_work_days d),
+      'confirmations',(select jsonb_agg(c order by id) from app.holiday_work_confirmations c),
+      'settlements',(select jsonb_agg(s order by id) from app.holiday_work_settlements s),
+      'allocations',(select jsonb_agg(a order by settlement_id,work_id) from app.holiday_work_allocations a))`)
+  }
+  async function functionContracts() {
+    return value(`select jsonb_agg(case when p.proname='holiday_work_notifications' then to_jsonb(p)-'prosrc'
+        else to_jsonb(p) end order by p.oid)
+      from pg_proc p where p.oid in ('app.holiday_work_notifications()'::regprocedure,'app.holiday_work_ops()'::regprocedure,
+        'app.holiday_work_review(uuid)'::regprocedure,'app.holiday_work_can_view(uuid)'::regprocedure,
+        'public.list_my_home_work_notifications()'::regprocedure,'public.read_my_home_work_notification(text)'::regprocedure)`)
+  }
+  async function readActors() {
+    const rows = {}
+    for (const [role, actor] of Object.entries({ staff, approver, ops, developer, admin, inactiveOps, foreignOps })) {
+      await as(actor)
+      rows[role] = await notices()
+    }
+    await db.exec('reset role')
+    return rows
+  }
+  async function assertDenied(read, message) {
+    await db.exec('savepoint forbidden_read')
+    try { await assert.rejects(read, message) }
+    finally { await db.exec('rollback to savepoint forbidden_read; release savepoint forbidden_read') }
+  }
+  const before = await readActors()
+  for (const role of ['ops','developer','admin']) {
+    assert.ok(before[role].some(n => n.event_type==='holiday-confirmation-submitted' && n.tab==='holiday-work'))
+    assert.ok(before[role].some(n => n.event_type==='holiday-settle' && n.tab==='holiday-work'))
+  }
+  assert.ok(before.ops.some(n => n.event_key==='previous-company-settle'), 'old work company exposed through the current employee company')
+  assert.ok(before.staff.some(n => n.event_type==='holiday-confirmation-request' && n.tab==='my-attendance'))
+  assert.ok(before.approver.some(n => n.event_type==='holiday-submitted' && n.tab==='approvals'))
+  const data = await snapshot(), contracts = await functionContracts()
+  const migration = await readFile('supabase/migrations/20261201131712_holiday_work_operations_notice_recipients.sql','utf8')
+  await db.exec(migration)
+  await db.exec(migration)
+  assert.deepEqual(await snapshot(), data)
+  assert.deepEqual(await functionContracts(), contracts, 'preserve function identity, ACL, owner, execution context and all other definitions')
+  const after = await readActors()
+  const nonOperations = rows => rows.filter(n => n.tab!=='holiday-work')
+  for (const role of Object.keys(before)) assert.deepEqual(nonOperations(after[role]), nonOperations(before[role]), role+' retains non-operations events and reads')
+  assert.deepEqual(after.ops, before.ops.filter(n => n.event_key!=='previous-company-settle'), 'same-company operations events remain unchanged')
+  for (const role of ['developer','admin','inactiveOps']) assert.equal(after[role].some(n => n.tab==='holiday-work'), false, role+' has no operations notices')
+  assert.deepEqual(after.foreignOps.filter(n => n.tab==='holiday-work').map(n => n.event_key), ['foreign-settle'])
+  const event = after.ops.find(n => n.event_type==='holiday-confirmation-submitted')
+  for (const id of [developer,admin]) {
+    await as(id)
+    const rows = (await list('operations')).rows
+    assert.ok(rows.length > 0, 'existing operations work access still applies')
+    await assertDenied(() => db.query('select public.read_my_home_work_notification($1)',[event.event_key]), /권한/)
+  }
+  await db.exec('reset role;set role anon')
+  await assertDenied(() => db.exec('select app.holiday_work_notifications()'), /permission denied/)
+  await db.exec('reset role')
+  console.log('Holiday operations notice recipients: active department, company, legacy access and read records verified')
 }

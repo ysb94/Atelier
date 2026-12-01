@@ -7,7 +7,7 @@ export const profile = {
   position, jobGrade: params.get('grade')??'사원', hireDate:params.get('hire')??null,status: params.get('status') || 'active', isAdmin: params.get('admin')==='true', capabilities: [], memberships: [],
   departmentPersonnelScope: 'company', nameConfirmedAt: '2026-01-01', requestedAt: '2026-01-01',
   permissionGrants: params.has('organization-editor')
-    ? [{permission:'org.manage',scopeKind:'company',scopeId:'e0000000-0000-4000-8000-000000000001'}]
+    ? ['org.manage', ...(params.has('member-editor') ? ['personnel.manage'] : [])].map(permission => ({permission,scopeKind:'company',scopeId:'e0000000-0000-4000-8000-000000000001'}))
     : [],
 }
 export function useAuth() { return { ready: true, profile, session: { user: { id: profile.id } }, email: profile.email } }

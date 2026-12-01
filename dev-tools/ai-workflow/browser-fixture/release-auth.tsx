@@ -6,6 +6,10 @@ const departmentFixtures = {
   planning: {id:RELEASE_DEPARTMENT_SITES.find(site=>site.title==='기획')!.id,name:'기획팀'},
   md: {id:RELEASE_DEPARTMENT_SITES.find(site=>site.title==='MD')!.id,name:'MD Team'},
   china: {id:RELEASE_DEPARTMENT_SITES.find(site=>site.title==='중국팀')!.id,name:'중국팀'},
+  'china-part': {id:'1709c913-0000-4000-8000-000000000001',name:'광저우'},
+  'planning-part': {id:'1709c913-0000-4000-8000-000000000002',name:'APPAREL'},
+  'md-part': {id:'1709c913-0000-4000-8000-000000000003',name:'AMD'},
+  'china-unmapped-part': {id:'1709c913-0000-4000-8000-000000000004',name:'중국팀'},
   contents: {id:'contents-department',name:'Contents Team'},
   global: {id:'global-department',name:'Global Online'},
   visual: {id:'visual-department',name:'Visual Team'},
@@ -24,12 +28,16 @@ export function fixtureProfile(role = currentRole) {
   const department = role==='operations'?{id:RELEASE_OPERATIONS_ID,name:'운영지원팀'}
     : role.startsWith('logistics')?{id:RELEASE_LOGISTICS_ID,name:'물류팀'}
       : departmentFixtures[role as keyof typeof departmentFixtures]??{id:'other-department',name:'일반팀'}
+  const parentId = role === 'china-part' ? departmentFixtures.china.id
+    : role === 'planning-part' ? departmentFixtures.planning.id
+      : role === 'md-part' ? departmentFixtures.md.id : null
   return {
     id:index>=0?RELEASE_EXCEPTION_IDS[index]:role==='coworker'?'fixture-coworker':'fixture-user',email:index>=0?'owner@example.invalid':'staff@example.invalid',displayName:role==='coworker'?'부서원':role,
     companyId:RELEASE_COMPANY_ID,status:'active',departmentId:department.id,
     departmentName:department.name,position:'사원',jobGrade:'사원',isAdmin:true,capabilities:[],memberships:[],
+    departmentWorkParents: parentId ? new Map([[department.id, parentId]]) : undefined,
     nameConfirmedAt:'2026-01-01',permissionMode:'assigned',
-    permissionGrants:(role==='staff'||role==='coworker'||role==='approver'||role==='substitute'?PERMISSION_CATALOG.filter(([key])=>key==='basic.use'):PERMISSION_CATALOG).map(([permission])=>({permission,scopeKind:'company',scopeId:RELEASE_COMPANY_ID})),
+    permissionGrants:(role==='staff'||role==='coworker'||role==='approver'||role==='substitute'||role.endsWith('-part')?PERMISSION_CATALOG.filter(([key])=>key==='basic.use'):PERMISSION_CATALOG).map(([permission])=>({permission,scopeKind:'company',scopeId:RELEASE_COMPANY_ID})),
   } as unknown as Profile
 }
 const Auth = createContext(fixtureProfile())

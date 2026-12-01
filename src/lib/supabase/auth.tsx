@@ -67,7 +67,7 @@ function boundedAuthRead<T>(request: Promise<T>): Promise<T> {
 
 async function loadProfileSafe(): Promise<{ profile: Profile | null; error: string | null }> {
   try {
-    return { profile: await boundedAuthRead(getMyProfile()), error: null }
+    return { profile: await boundedAuthRead(getMyProfile({ includeDepartmentWorkParents: true })), error: null }
   } catch (error) {
     console.warn('[auth] 프로필·지정 권한 조회 실패', error)
     return { profile: null, error: PROFILE_LOAD_ERROR }

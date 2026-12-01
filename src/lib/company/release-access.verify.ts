@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { RELEASE_COMPANY_ID, RELEASE_DEPARTMENT_SITES, RELEASE_EXCEPTION_IDS, RELEASE_HOME, RELEASE_LOGISTICS_ID, RELEASE_LOGISTICS_PAGES, RELEASE_OPERATIONS_ID, releaseAccess, releaseHref, releasePersonalPart } from './release-access.ts'
+import { RELEASE_COMPANY_ID, RELEASE_DEPARTMENT_SITES, RELEASE_EXCEPTION_IDS, RELEASE_HOME, RELEASE_LOGISTICS_ID, RELEASE_LOGISTICS_PAGES, RELEASE_MD_ID, RELEASE_OPERATIONS_ID, releaseAccess, releaseHref, releasePersonalPart } from './release-access.ts'
+import { CHINA_DEPARTMENT_ID, workforceMode } from './workforce-management.ts'
+import { isWorkRequestDepartmentMember, resolveWorkRequestViewRole } from '../../features/work-requests/work-request-form-config.ts'
 import { companyNavGroupsForProfile, companyTopNavForProfile } from '../../components/layout/company-workspace-nav.ts'
 import { MATERIAL_REQUESTS_PATH, materialNudgeHref, materialNudgeTarget } from '../workspace/material-request-navigation.ts'
 const staff = { id:'employee',companyId:RELEASE_COMPANY_ID,status:'active',departmentId:'other',email:'staff@invalid' }
@@ -14,7 +16,7 @@ assert.equal(materialNudgeTarget(new URLSearchParams('nudge=invalid')),null)
 assert.equal(releaseHref(staff,nudgeLink),null)
 assert.equal(releaseHref(staff,nudgeLink,false,true),nudgeLink)
 assert.deepEqual(companyNavGroupsForProfile(staff,true).flatMap(group=>group.items.map(item=>item.to)),[MATERIAL_REQUESTS_PATH])
-for(const path of ['/drafts','/work-requests/planning','/planning/material-requests/unreleased']) assert.equal(releaseHref(staff,path,false,true),null)
+for(const path of ['/work-requests/planning','/planning/material-requests/unreleased']) assert.equal(releaseHref(staff,path,false,true),null)
 for(const profile of [{...staff,status:'pending'},{...staff,companyId:'other'},{...staff,email:'ui-preview@example.invalid'}]) {
   assert.equal(releaseHref(profile,nudgeLink,false,true),null)
 }
@@ -39,7 +41,12 @@ assert.equal(releasePersonalPart(staff,'attendance'),false,'일반 직원에게 
 assert.equal(releasePersonalPart(staff,'attendance',true),true,'지정 승인자는 담당 부서 설정을 연다')
 assert.equal(releaseHref(staff,'/settings/profile?part=attendance'),null)
 assert.equal(releaseHref(staff,'/settings/profile?part=attendance',true),'/settings/profile?part=attendance')
-for(const path of ['/','/operations','/products','/data/all','/drafts','/settings/access-ip','/brands','/settings/ai','/org-chart']) assert.equal(releaseHref(staff,path),null)
+for(const path of ['/','/operations','/products','/data/all','/drafts-other','/settings/access-ip','/brands','/settings/ai','/org-chart']) assert.equal(releaseHref(staff,path),null)
+for (const path of ['/drafts', '/drafts/example?scope=all']) {
+  assert.equal(releaseHref(staff, path), path)
+  for (const profile of [null, {...staff,status:'pending'}, {...staff,status:'disabled'}, {...staff,companyId:'other'}])
+    assert.equal(releaseHref(profile, path), null)
+}
 for(const path of ['/operations-support/people','/settings/permissions']) { assert.ok(links(ops).includes(path)); assert.equal(releaseHref(logistics,path),null) }
 for(const path of ['/operations-support','/operations-support/attendance','/members']) { assert.equal(releaseHref(ops,path),path,'운영지원 공개 경로·옛 주소는 화면 안에서 권한으로 거른다'); assert.equal(releaseHref(logistics,path),null) }
 assert.equal(releaseHref(ops,'/org-chart'),'/operations-support/people')
@@ -69,9 +76,17 @@ assert.equal(releaseAccess({...staff,email:'dev@atelier.local',isAdmin:true,posi
 assert.equal(releaseAccess({...staff,departmentName:'운영지원팀'} as typeof staff).operations,false,'부서 이름이 아닌 지정 UUID')
 for (const site of RELEASE_DEPARTMENT_SITES) {
   const member = {...staff,departmentId:site.id}
-  assert.ok(companyNavGroupsForProfile(member).some(group=>group.title===site.title),site.title+' 부서 탭')
+  const groups = companyNavGroupsForProfile(member)
+  const draftsGroups = groups.filter(group => group.items.some(item => item.to === '/drafts')).map(group => group.title)
+  assert.deepEqual(draftsGroups, site.title === '중국팀' ? [] : [site.title])
+  if (site.title === '중국팀') {
+    assert.deepEqual(links(member), [RELEASE_HOME, '/china/work-orders'])
+    assert.equal(releaseHref(member, '/china/work-orders'), '/china/work-orders')
+    assert.equal(releaseHref(member, '/drafts'), '/drafts')
+    assert.equal(releaseHref(member, '/drafts/example?scope=all'), '/drafts/example?scope=all')
+  }
   for (const target of RELEASE_DEPARTMENT_SITES) for (const path of target.pages) {
-    assert.equal(releaseHref(member,path),target.id===site.id?path:null,'타부서 화면 공개 방지: '+site.title+' → '+path)
+    assert.equal(releaseHref(member,path),target.id===site.id||path==='/drafts'?path:null,'타부서 화면 공개 방지: '+site.title+' → '+path)
   }
   assert.equal(releaseHref({...member,status:'disabled'},site.pages[0]??'/drafts'),null)
   assert.equal(releaseHref({...member,companyId:'other-company'},site.pages[0]??'/drafts'),null)
@@ -81,8 +96,8 @@ for (const [departmentName,title] of [
   ['B2B 사업팀','B2B 사업'],['OFF LINE TEAM','OFF LINE'],['CHINA','CHINA'],['마케팅팀','마케팅'],
 ]) {
   const member={...staff,departmentName}
-  assert.deepEqual(companyNavGroupsForProfile(member),[{title,items:[]}],'전용 화면이 없는 부서는 자기 부서 준비 중 탭')
-  assert.deepEqual(links(member),[RELEASE_HOME])
+  assert.deepEqual(companyNavGroupsForProfile(member).map(group=>[group.title,group.items.map(item=>item.to)]),[[title,['/drafts']]])
+  assert.deepEqual(links(member),[RELEASE_HOME,'/drafts'])
   assert.deepEqual(companyNavGroupsForProfile({...member,status:'pending'}),[])
   assert.deepEqual(companyNavGroupsForProfile({...member,companyId:'other-company'}),[])
 }
@@ -96,12 +111,58 @@ for (const path of ['/work-requests/design','/design/work-request-management','/
   assert.equal(releaseHref(visual,path),path,'Visual 팀은 공개된 자기 메뉴를 연다')
   assert.equal(releaseHref(staff,path),null)
 }
-assert.deepEqual(companyNavGroupsForProfile(visual).find(group=>group.title==='Visual')?.items.map(item=>item.to),['/work-requests/design','/design/work-request-management','/design/styled-cuts','/design/file-manager'])
-assert.equal(releaseHref(visual,'/drafts'),null,'Visual 팀은 기획 화면을 열지 않는다')
+assert.deepEqual(companyNavGroupsForProfile(visual).find(group=>group.title==='Visual')?.items.map(item=>item.to),['/drafts','/work-requests/design','/design/work-request-management','/design/styled-cuts','/design/file-manager'])
+assert.equal(releaseHref(visual,'/drafts'),'/drafts')
 assert.equal(releaseHref({...staff,departmentId:RELEASE_DEPARTMENT_SITES.find(site=>site.title==='기획')!.id},'/work-requests/planning-malicious'),null)
 assert.equal(releaseHref({...staff,departmentId:RELEASE_DEPARTMENT_SITES.find(site=>site.title==='중국팀')!.id},'/china/work-orders-malicious'),null)
 const b2b={...staff,departmentId:RELEASE_DEPARTMENT_SITES.find(site=>site.title==='B2B 사업')!.id}
-assert.deepEqual(companyNavGroupsForProfile(b2b).find(group=>group.title==='B2B 사업')?.items.map(item=>item.to),['/b2b/duty-free'])
+assert.deepEqual(companyNavGroupsForProfile(b2b).find(group=>group.title==='B2B 사업')?.items.map(item=>item.to),['/drafts','/b2b/duty-free'])
 assert.equal(releaseHref(staff,'/b2b/duty-free'),null,'다른 부서는 면세를 열지 않는다')
 assert.equal(releaseHref(b2b,'/b2b/duty-free-malicious'),null)
+
+const partCases = [
+  { departmentId: '1709c913-0000-4000-8000-000000000001', parent: CHINA_DEPARTMENT_ID, title: '중국팀', href: '/china/work-orders', departmentName: '광저우' },
+  { departmentId: '1709c913-0000-4000-8000-000000000002', parent: RELEASE_DEPARTMENT_SITES.find(site => site.title === '기획')!.id, title: '기획', href: '/work-requests/planning', departmentName: 'APPAREL' },
+  { departmentId: '1709c913-0000-4000-8000-000000000003', parent: RELEASE_MD_ID, title: 'MD', href: '/product-work/md', departmentName: 'AMD' },
+] as const
+const departmentWorkParents = new Map<string, string>(partCases.map(part => [part.departmentId, part.parent]))
+for (const { departmentId, parent, title, href, departmentName } of partCases) {
+  const profile = { ...staff, departmentId, departmentName, departmentWorkParents }
+  assert.equal(releaseAccess(profile).departmentSite?.id, parent)
+  assert.equal(releaseHref(profile, href), href)
+  const menus = companyNavGroupsForProfile(profile)
+  assert.ok(menus.find(group => group.title === title)?.items.some(item => item.to === href))
+  assert.equal(releaseHref(profile, '/operations-support/people'), null)
+  assert.equal(releaseHref(profile, '/test/sabangnet'), null)
+  const mismatch = new Map([['1709c913-0000-4000-8000-000000000000', parent]])
+  for (const denied of [
+    { ...profile, departmentWorkParents: undefined },
+    { ...profile, departmentWorkParents: mismatch },
+    { ...profile, departmentWorkParents: new Map([[departmentId, 'unknown-parent']]) },
+    { ...profile, companyId: 'other' },
+    { ...profile, status: 'disabled' },
+    { ...profile, email: 'ui-preview@example.invalid' },
+  ]) {
+    assert.equal(releaseHref(denied, href), null)
+  }
+  assert.equal(releaseHref({ ...profile, departmentId: parent, departmentWorkParents: undefined }, href), href)
+  if (parent === CHINA_DEPARTMENT_ID) {
+    assert.equal(workforceMode(profile), 'external')
+    assert.equal(workforceMode({ ...profile, workforceMode: 'local' }), 'local')
+    assert.equal(releasePersonalPart(profile, 'overtime'), false)
+    assert.equal(releasePersonalPart(profile, 'attendance', true), false)
+  }
+  if (parent === RELEASE_MD_ID) {
+    assert.equal(resolveWorkRequestViewRole('md', departmentName, null, [], profile), 'employee')
+    assert.equal(resolveWorkRequestViewRole('md', 'MD Team', null, [], { ...profile, departmentWorkParents: undefined }), 'requester')
+  }
+}
+const operationsPart = { ...staff, departmentWorkParents: new Map([['other', RELEASE_OPERATIONS_ID]]) }
+assert.equal(releaseAccess(operationsPart).operations, false)
+assert.equal(releaseHref(operationsPart, '/operations-support/people'), null)
+const preview = { ...staff, departmentId: RELEASE_MD_ID, departmentName: '기획팀', email: 'ui-preview@example.invalid' }
+assert.equal(resolveWorkRequestViewRole('planning', preview.departmentName, null, [], preview), 'employee')
+assert.equal(resolveWorkRequestViewRole('md', preview.departmentName, null, [], preview), 'requester')
+assert.equal(isWorkRequestDepartmentMember(preview, 'planning'), false)
+assert.equal(releaseHref(preview, '/work-requests/planning'), null)
 console.log('release-access: 자기 부서 메뉴·준비 중 탭·타부서 차단·부서 UUID·직원/승인자·예외 3계정·직접 주소·상세 경로·업무 권한 분리 통과')

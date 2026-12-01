@@ -67,6 +67,7 @@ export type Profile = {
   departmentName?: string | null
   departmentDisplayName?: string | null
   departmentOrganizationName?: string | null
+  departmentWorkParents?: ReadonlyMap<string, string>
   departmentPersonnelScope: PersonnelScope | null
   capabilities: WorkCapability[]
   memberships: BrandMembership[]
@@ -147,7 +148,7 @@ type BrandDirectoryRow = {
 }
 
 const PROFILE_COLUMNS =
-  'id, email, display_name, name_confirmed_at, avatar_url, company_id, department_id, position, job_grade, hire_date, is_admin, status, requested_at, approved_by, approved_at, request_note, created_at, updated_at, departments(*)'
+  'id, email, display_name, name_confirmed_at, avatar_url, company_id, department_id, position, job_grade, hire_date, is_admin, status, requested_at, approved_by, approved_at, request_note, created_at, updated_at, departments(name, personnel_scope, is_active, organization_group, organization_part)'
 
 function departmentEmbedFrom(
   value: ProfileRow['departments'],
@@ -164,7 +165,9 @@ function toProfile(
 ): Profile {
   const department = departmentEmbedFrom(row.departments)
   const organization = department && {
-    name: department.name, organizationGroup: department.organization_group, organizationPart: department.organization_part,
+    name: department.name,
+    organizationGroup: department.organization_group,
+    organizationPart: department.organization_part,
   }
   return {
     id: row.id,
@@ -466,6 +469,7 @@ export async function listDepartments(
   let query = getSupabase()
     .from('departments')
     .select()
+    .eq('company_id', DEFAULT_COMPANY_ID)
     .order('sort_order', { ascending: true })
 
   if (activeOnly) query = query.eq('is_active', true)
@@ -483,6 +487,23 @@ export async function listDepartments(
     organizationGroup: row.organization_group,
     organizationPart: row.organization_part,
   }))
+}
+
+export async function saveDepartmentWorkPart(input: {
+  referenceId: string; name: string; isActive: boolean
+  previous?: { name: string; isActive: boolean }
+}): Promise<void> {
+  const { error } = await getSupabase().rpc('save_department_work_part', {
+    p_reference_id: input.referenceId,
+    p_part_name: input.name.trim(),
+    p_is_active: input.isActive,
+    p_previous_name: input.previous?.name ?? null,
+    p_previous_active: input.previous?.isActive ?? null,
+  })
+  if (!error) return
+  if (error.code === '23505') throw new Error('같은 이름의 업무 파트가 이미 있습니다.')
+  if (error.code === 'PGRST202') throw new Error('업무 파트 저장 기능이 아직 연결되지 않았습니다.')
+  throw toStoreError(error)
 }
 
 /** 승인 전에도 쓸 수 있는 브랜드 이름 목록 */
@@ -504,7 +525,44 @@ export async function listBrandDirectory(): Promise<BrandDirectoryItem[]> {
   }))
 }
 
-export async function getMyProfile(): Promise<Profile | null> {
+async function listDepartmentWorkParents(): Promise<ReadonlyMap<string, string>> {
+  const parents = new Map<string, string>()
+  const conflicts = new Set<string>()
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+  try {
+    const { data, error } = await getSupabase().rpc('list_department_work_parents')
+      .abortSignal(AbortSignal.timeout(5_000))
+    if (error) {
+      if (error.code !== 'PGRST202' && error.code !== '42883') {
+        console.warn('[auth] 업무 파트 부서 조회 실패', { code: error.code })
+      }
+      return parents
+    }
+    if (!Array.isArray(data)) return parents
+    for (const row of data) {
+      const departmentId = row?.department_id
+      const parentId = row?.permission_department_id
+      if (typeof departmentId !== 'string' || !uuid.test(departmentId) || typeof parentId !== 'string' || !uuid.test(parentId)) continue
+      if (parents.has(departmentId) && parents.get(departmentId) !== parentId) conflicts.add(departmentId)
+      parents.set(departmentId, parentId)
+    }
+    for (const departmentId of conflicts) parents.delete(departmentId)
+  } catch {
+    console.warn('[auth] 업무 파트 부서 조회 실패', { code: 'lookup' })
+  }
+  return parents
+}
+
+export async function getMyProfile({ includeDepartmentWorkParents = false } = {}): Promise<Profile | null> {
+  if (!includeDepartmentWorkParents) return readMyProfile()
+  const parents = listDepartmentWorkParents()
+  const profile = await readMyProfile()
+  if (profile?.status !== 'active' || profile.companyId !== DEFAULT_COMPANY_ID
+    || profile.email === 'ui-preview@example.invalid') return profile
+  return { ...profile, departmentWorkParents: await parents }
+}
+
+async function readMyProfile(): Promise<Profile | null> {
   const { data: userData, error: userError } = await getSupabase().auth.getUser()
   if (userError) throw toStoreError(userError)
   const userId = userData.user?.id
@@ -685,6 +743,38 @@ export async function saveMemberAccount(input: ApproveMemberInput): Promise<Prof
   return hydrateProfile(data)
 }
 
+export type MemberDepartmentChange = {
+  profileId: string
+  departmentId: string | null
+  previousDepartmentId: string | null
+}
+
+export async function saveMemberDepartment(input: MemberDepartmentChange): Promise<void> {
+  const update = getSupabase().from('profiles')
+    .update({ department_id: input.departmentId })
+    .eq('id', input.profileId)
+    .eq('company_id', DEFAULT_COMPANY_ID)
+    .in('status', ['active', 'disabled'])
+  const { data, error } = await (input.previousDepartmentId === null
+    ? update.is('department_id', null)
+    : update.eq('department_id', input.previousDepartmentId))
+    .select('id').maybeSingle()
+  if (error) throw toStoreError(error)
+  if (!data) throw new Error('현재 소속이 바뀌었거나 저장 권한이 없습니다. 새로고침 후 다시 확인해 주세요.')
+}
+
+export async function saveMemberDepartmentAssignments(changes: MemberDepartmentChange[]): Promise<void> {
+  const { error } = await getSupabase().rpc('save_member_department_assignments', {
+    p_changes: changes.map(change => ({
+      profile_id: change.profileId,
+      previous_department_id: change.previousDepartmentId,
+      department_id: change.departmentId,
+    })),
+  })
+  if (error?.code === 'PGRST202') throw new Error('배치 저장 기능이 아직 연결되지 않았습니다.')
+  if (error) throw toStoreError(error)
+}
+
 export async function setMemberDisabled(
   profileId: string,
   disabled: boolean,
@@ -754,6 +844,7 @@ export async function updateDepartment(
     .from('departments')
     .update(payload)
     .eq('id', id)
+    .eq('company_id', DEFAULT_COMPANY_ID)
     .select('id, company_id, name, sort_order, is_active, personnel_scope')
     .single()
 

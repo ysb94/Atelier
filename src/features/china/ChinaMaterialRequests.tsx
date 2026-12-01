@@ -21,7 +21,7 @@ import { readMaterialDetail } from '@/lib/supabase/material-requests'
 import { latestMaterialAssignee, managerMaterialGroups, workerMaterialGroups } from './china-material-workload'
 
 type Props =
-  | { assignees: readonly { id: string; name: string }[]; activeAssigneeIds: ReadonlySet<string> | null; selectedAssigneeId: string | null; showHistory?: boolean }
+  | { assignees: readonly { id: string; name: string }[]; activeAssigneeIds: ReadonlySet<string> | null; selectedAssigneeId: string | null; selfAssigneeId: string | null; showHistory?: boolean }
   | { accountId: string }
 
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
@@ -43,6 +43,7 @@ export function ChinaMaterialRequests(props: Props) {
   const [now, setNow] = useState(Date.now)
   const assignees = 'assignees' in props ? props.assignees : null
   const accountId = 'accountId' in props ? props.accountId : null
+  const workerId = 'accountId' in props ? props.accountId : props.selfAssigneeId
   const currentScope = 'assignees' in props ? props.selectedAssigneeId : null
   const showHistory = 'assignees' in props && Boolean(props.showHistory)
   const activeAssigneeIds = 'assignees' in props ? props.activeAssigneeIds : null
@@ -58,6 +59,10 @@ export function ChinaMaterialRequests(props: Props) {
   const visible = rowGroups.flatMap(({ request, rounds }) => rounds.map(round => ({ request, round })))
   const hasPending = visible.some(({ round }) => !round.shippedAt)
   const reviewing = detail && visible.some(({ request }) => request.id === detail.requestId) ? detail : null
+  const reviewingRound = reviewing && visible.find(({ request, round }) => request.id === reviewing.requestId && round.number === reviewing.roundNumber)
+  const detailRound = reviewing?.request.rounds.find(round => round.number === reviewing.roundNumber)
+  const isOwnOpenRound = (request: MaterialRequest, round: MaterialRequest['rounds'][number]) =>
+    Boolean(workerId && round.assigneeId === workerId && !round.shippedAt && request.status !== '완료')
   useEffect(() => {
     if (!hasPending) return
     const timer = window.setInterval(() => setNow(Date.now()), 60_000)
@@ -109,9 +114,13 @@ export function ChinaMaterialRequests(props: Props) {
 
   async function act(action: 'assign' | 'review' | 'confirm' | 'ship', request: MaterialRequest, round: MaterialRequest['rounds'][number], assignee?: string) {
     if (writing.current) return
-    if (action === 'ship' && !round.assigneeRead) {
-      setWarning({ heading: '한국 발송 전 확인', messages: ['요청 내용을 열고 확인을 눌러 주세요.'] })
-      return
+    if (action === 'ship' || action === 'confirm') {
+      const current = visible.find(item => item.request.id === request.id && item.round.number === round.number)
+      if (!current || !isOwnOpenRound(current.request, current.round)) return
+      if (action === 'ship' && !current.round.assigneeRead) {
+        setWarning({ heading: '한국 발송 전 확인', messages: ['요청 내용을 열고 확인을 눌러 주세요.'] })
+        return
+      }
     }
     const inDetail = action === 'review' || action === 'confirm'
     writing.current = true
@@ -177,7 +186,8 @@ export function ChinaMaterialRequests(props: Props) {
                   <tbody key={request.id} className="border-b border-primary/35 last:border-b-0">
                     {rounds.map((round, index) => {
                       const days = elapsedMaterialRequestDays(round.requestedAt, round.shippedAt ?? now)
-                      const read = assignees ? Boolean(round.reviewedAt) : round.assigneeRead
+                      const ownRound = isOwnOpenRound(request, round)
+                      const read = !assignees || ownRound ? round.assigneeRead : Boolean(round.reviewedAt)
                       return <tr key={round.number} className="border-t border-border first:border-t-0">
                       {index === 0 && <td rowSpan={rounds.length} className="border-r border-border px-3 py-4 text-center align-middle">
                         <BrandAvatar brand={brandById.get(latest.brandId) ?? { name: '미정', color: 'gray', logoUrl: null }} className="mx-auto size-8 rounded-full text-[10px]" />
@@ -230,6 +240,8 @@ export function ChinaMaterialRequests(props: Props) {
                             {read && <Badge variant="success" className="h-8 shrink-0 gap-1 rounded-md">
                               <Check className="size-3.5" aria-hidden="true" />읽음
                             </Badge>}
+                            {assignees && ownRound && <Button type="button" size="sm" variant="outline" disabled={mutation.isPending}
+                              onClick={() => void act('ship', request, round)}>발송 처리</Button>}
                           </div>
                         </div>
                         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -257,26 +269,30 @@ export function ChinaMaterialRequests(props: Props) {
       {warning && <ChinaAssignmentWarning {...warning} onClose={() => setWarning(null)} />}
       {reviewing && <WorkspaceTabOverlay>
         <MaterialRequestReview request={reviewing.request} roundNumber={reviewing.roundNumber} loading={loadingDetail}
-          brandName={brandById.get(reviewing.request.rounds.find(round => round.number === reviewing.roundNumber)?.brandId ?? '')?.name ?? '브랜드 미정'}
-          busy={mutation.isPending} error={detailError} isWorker={Boolean(accountId)} onClose={() => setDetail(null)}
+          brandName={brandById.get(detailRound?.brandId ?? '')?.name ?? '브랜드 미정'}
+          busy={mutation.isPending} error={detailError} isWorker={Boolean(accountId || (workerId && detailRound?.assigneeId === workerId))}
+          canConfirm={Boolean(reviewingRound && isOwnOpenRound(reviewingRound.request, reviewingRound.round))}
+          canReview={Boolean(assignees && detailRound && !detailRound.reviewedAt && !detailRound.shippedAt)} onClose={() => setDetail(null)}
           onSelectRound={number => void openRequest(reviewing.request, number)}
-          onConfirm={round => void act(accountId ? 'confirm' : 'review', reviewing.request, round)} />
+          onConfirm={(round, action) => void act(action, reviewing.request, round)} />
       </WorkspaceTabOverlay>}
     </div>
   )
 }
 
-function MaterialRequestReview({ request, roundNumber, brandName, isWorker, busy, loading, error, onClose, onSelectRound, onConfirm }: {
+function MaterialRequestReview({ request, roundNumber, brandName, isWorker, canConfirm, canReview, busy, loading, error, onClose, onSelectRound, onConfirm }: {
   request: MaterialRequest
   roundNumber: number
   brandName: string
   isWorker: boolean
+  canConfirm: boolean
+  canReview: boolean
   busy: boolean
   loading: boolean
   error: string
   onClose: () => void
   onSelectRound: (number: number) => void
-  onConfirm: (round: MaterialRequest['rounds'][number]) => void
+  onConfirm: (round: MaterialRequest['rounds'][number], action: 'confirm' | 'review') => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const round = request.rounds.find(item => item.number === roundNumber) ?? request.rounds.at(-1)!
@@ -312,8 +328,9 @@ function MaterialRequestReview({ request, roundNumber, brandName, isWorker, busy
         </div>
         <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-3">
           {isWorker && <Button type="button" variant="outline" disabled={busy} onClick={onClose}>닫기</Button>}
+          {canReview && <Button type="button" disabled={busy || loading} onClick={() => onConfirm(round, 'review')}>{isWorker ? '관리자 확인' : '확인'}</Button>}
           {confirmed ? <StatusPill tone="success">확인했습니다</StatusPill>
-            : !round.shippedAt && <Button type="button" disabled={busy || loading} onClick={() => onConfirm(round)}>확인</Button>}
+            : canConfirm && <Button type="button" disabled={busy || loading} onClick={() => onConfirm(round, 'confirm')}>확인</Button>}
         </footer>
       </div>
     </dialog>

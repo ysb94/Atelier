@@ -3,7 +3,7 @@ import { ChevronDown, RotateCcw, Users } from 'lucide-react'
 import { EmployeeDirectoryColumns } from '@/components/ui/employee-directory-columns'
 import { useAuth } from '@/lib/supabase/auth'
 import { canPreviewProfile } from '@/lib/company/profile-preview'
-import { departmentDisplayName, type OrganizationDepartment } from '@/lib/company/department-organization'
+import { departmentDisplayName, departmentLabels, type OrganizationDepartment } from '@/lib/company/department-organization'
 import { PagePreviewContext } from '@/lib/company/page-preview-context'
 import { PreviewContext } from '@/lib/company/developer-preview-context'
 import { useRenderWatch } from '@/lib/diagnostics'
@@ -42,10 +42,11 @@ export function DeveloperPreviewPage({ children }: { children: ReactNode }) {
   return <PagePreviewContext.Provider value={preview}>{children}</PagePreviewContext.Provider>
 }
 
-const emptyDepartments: OrganizationDepartment[] = []
+type DirectoryDepartment = OrganizationDepartment & { id: string }
+const emptyDepartments: DirectoryDepartment[] = []
 
 export function DeveloperPreviewBar({ scope = 'page', departments = emptyDepartments }: {
-  scope?: 'page' | 'chat'; departments?: OrganizationDepartment[]
+  scope?: 'page' | 'chat'; departments?: DirectoryDepartment[]
 }) {
   useRenderWatch('DeveloperPreviewBar')
   if (scope === 'chat') return <ImpersonationChatNotice />
@@ -59,7 +60,7 @@ function ImpersonationChatNotice() {
   return <p className="shrink-0 border-b border-border bg-muted/30 px-4 py-2 text-xs text-warning">{stored.targetName} 계정으로 보는 중</p>
 }
 
-function EmployeeImpersonationBar({ departments }: { departments: OrganizationDepartment[] }) {
+function EmployeeImpersonationBar({ departments }: { departments: DirectoryDepartment[] }) {
   const auth = useAuth()
   const sessionUserId = auth.session?.user.id ?? null
   const allowed = Boolean(canPreviewProfile(auth.profile, auth.session?.user.email ?? null))
@@ -72,10 +73,12 @@ function EmployeeImpersonationBar({ departments }: { departments: OrganizationDe
   const impersonating = Boolean(stored && sessionUserId && stored.operatorId !== sessionUserId && stored.targetId === sessionUserId)
   const [open, setOpen] = useState(false)
   const directoryPeople = useMemo(() => {
-    const byName = new Map(departments.map(department => [department.name.trim(), departmentDisplayName(department)]))
+    const labels = departmentLabels(departments)
+    const byName = new Map(departments.map(department => [department.name.trim(), labels.get(department.id)]))
     return targets.map(target => {
       const name = target.department?.trim()
-      return name ? { ...target, department: byName.get(name) ?? departmentDisplayName({ name }) } : target
+      if (!name) return target
+      return { ...target, department: byName.get(name) ?? departmentDisplayName({ name }) }
     })
   }, [departments, targets])
 

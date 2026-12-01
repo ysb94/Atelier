@@ -1,5 +1,6 @@
 import type { DraftColorRow, DraftColorSampleRound, DraftSpecs } from '../types'
 import { canReceiveSample } from './sample-receipt'
+import { parseLegacySampleTransfer, sampleHistoryDay } from './sample-work-order'
 
 export function isColorSampleOrdered(draft: {
   orderInProgress?: boolean
@@ -81,6 +82,35 @@ function colorSampleTimestamp(value: unknown) {
   return typeof value === 'string' && value.trim() ? value : null
 }
 
+type ColorSampleTransfer = Pick<DraftColorSampleRound, 'round' | 'originCountry' | 'legacyTransfer'> & { url?: string | null }
+type ColorSampleReceipt = ColorSampleTransfer & Pick<DraftColorSampleRound, 'receivedAt' | 'returnedAt' | 'shippedAt' | 'passed'>
+
+export function isLegacyColorSampleRound(round: ColorSampleTransfer | null | undefined) {
+  return Boolean(round && round.round === 0 && !round.url?.trim() && round.originCountry === '중국'
+    && parseLegacySampleTransfer(round.legacyTransfer))
+}
+
+export function isColorSampleReceived(round: ColorSampleReceipt | null | undefined) {
+  return Boolean(round && (round.receivedAt || (isLegacyColorSampleRound(round) && (round.legacyTransfer?.state === 'received' || round.passed))))
+}
+
+export function isColorSampleComplete(round: ColorSampleReceipt, colors: readonly Pick<DraftColorRow, 'id' | 'name'>[], doneIds: readonly string[] = []) {
+  if (!isColorSampleReceived(round)) return false
+  const registeredColors = colors.filter(color => color.name.trim())
+  if (!registeredColors.length) return isLegacyColorSampleRound(round) && round.passed
+  const done = new Set(doneIds)
+  return registeredColors.every(color => done.has(color.id))
+}
+
+export function colorSampleReadyForNextRound(round: ColorSampleReceipt | null | undefined) {
+  return Boolean(round && (isLegacyColorSampleRound(round) ? isColorSampleReceived(round) : round.url?.trim() && (round.receivedAt || round.passed)))
+}
+
+export function canReceiveColorSample(round: ColorSampleReceipt, country: string) {
+  if (isLegacyColorSampleRound(round)) return !isColorSampleReceived(round) && Boolean(sampleHistoryDay(round.returnedAt))
+  return canReceiveSample({ ...round, url: round.url ?? null, shipped: Boolean(round.returnedAt) }, country)
+}
+
 export function normalizeColorSampleRounds(raw: unknown): DraftColorSampleRound[] {
   if (!Array.isArray(raw)) return []
   const rounds: DraftColorSampleRound[] = []
@@ -89,12 +119,14 @@ export function normalizeColorSampleRounds(raw: unknown): DraftColorSampleRound[
     const row = item as Partial<DraftColorSampleRound>
     const url = typeof row.url === 'string' ? row.url.trim() : ''
     const round = Number(row.round)
-    if (!url || !Number.isFinite(round) || round < 1) continue
+    const legacyTransfer = row.round === 0 && !url && row.originCountry === '중국' ? parseLegacySampleTransfer(row.legacyTransfer) : undefined
+    if (!legacyTransfer && (!url || !Number.isFinite(round) || round < 1)) continue
     rounds.push({
       id: typeof row.id === 'string' && row.id.trim() ? row.id : `csr-${round}`,
       originCountry: typeof row.originCountry === 'string' ? row.originCountry : undefined,
       round,
       url,
+      ...(legacyTransfer ? { legacyTransfer } : {}),
       name: typeof row.name === 'string' ? row.name : '',
       shippedAt: colorSampleTimestamp(row.shippedAt),
       returnedAt: colorSampleTimestamp(row.returnedAt),
@@ -131,11 +163,12 @@ export function resolveColorSampleRounds(draft: {
   colors: readonly DraftColorRow[]
 }): DraftColorSampleRound[] {
   const stored = normalizeColorSampleRounds(draft.specs.colorSampleRounds)
-  if (stored.length) return stored
+  if (stored.some(round => round.url)) return stored
   const color = draft.colors.find((item) => item.sampleWorkOrderUrl?.trim())
   const url = color?.sampleWorkOrderUrl?.trim()
-  if (!color || !url) return []
+  if (!color || !url) return stored
   return [
+    ...stored,
     {
       id: 'csr-legacy-1',
       round: 1,
@@ -209,7 +242,7 @@ export function requestNextColorSampleRound(
   const latest = list[list.length - 1]
   const url = file.url.trim()
   const name = file.name.trim()
-  if (!url || !latest?.url || !(latest.receivedAt || latest.passed)) return list
+  if (!url || !colorSampleReadyForNextRound(latest)) return list
   const round = Math.max(0, ...list.map((item) => item.round)) + 1
   return [
     ...list,
@@ -236,18 +269,18 @@ export function receiveColorSample(
 ): DraftColorSampleRound[] {
   const latest = rounds.at(-1)
   if (latest?.id !== id) throw new Error('현재 진행 중인 컬러샘플만 수령 확인할 수 있습니다.')
-  if (latest.receivedAt) return [...rounds]
-  if (!canReceiveSample({ ...latest, shipped: Boolean(latest.returnedAt) }, country)) throw new Error('작업지시서 등록과 발송 상태를 먼저 확인해 주세요.')
+  if (isColorSampleReceived(latest)) return [...rounds]
+  if (!canReceiveColorSample(latest, country)) throw new Error('작업지시서 등록과 발송 상태를 먼저 확인해 주세요.')
   if (Number.isNaN(Date.parse(at))) throw new Error('수령 날짜를 확인해 주세요.')
   return rounds.map(round => round.id === id ? { ...round, receivedAt: at, originCountry: round.originCountry || country } : { ...round })
 }
 
 export type ColorSampleLineStatus = 'waiting' | 'sampling' | 'done'
 
-/** 컬러샘플이 시작되면 샘플중이다. 수령 확인 뒤에 완료로 표시한 컬러만 완료다. */
-export function colorSampleLineStatus(started: boolean, received: boolean, done: boolean): ColorSampleLineStatus {
+/** 검수 완료로 저장된 색은 새 지시서에서도 수령 전부터 완료로 읽는다. */
+export function colorSampleLineStatus(started: boolean, done: boolean): ColorSampleLineStatus {
   if (!started) return 'waiting'
-  if (received && done) return 'done'
+  if (done) return 'done'
   return 'sampling'
 }
 
@@ -257,7 +290,8 @@ export function normalizeColorSampleDone(raw: unknown): Record<string, string[]>
   for (const [roundId, colors] of Object.entries(raw)) {
     if (!roundId.trim() || !Array.isArray(colors)) continue
     const ids = [...new Set(colors.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map(id => id.trim()))]
-    if (ids.length) done[roundId] = ids
+    // An explicit empty array can clear all carried or imported completions.
+    if (ids.length || colors.length === 0) done[roundId] = ids
   }
   return done
 }
@@ -268,11 +302,10 @@ export function setColorSampleDone(
   colorId: string,
   complete: boolean,
 ): Record<string, string[]> {
-  const next = { ...normalizeColorSampleDone(done) }
+  const next = normalizeColorSampleDone(done)
   const ids = new Set(next[roundId] ?? [])
   if (complete) ids.add(colorId)
   else ids.delete(colorId)
-  if (ids.size) next[roundId] = [...ids]
-  else delete next[roundId]
+  next[roundId] = [...ids]
   return next
 }
