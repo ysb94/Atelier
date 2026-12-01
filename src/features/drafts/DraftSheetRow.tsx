@@ -15,8 +15,8 @@ import {
   type InformationDrafts, type ReopenDraftInformation, type SaveColorSpec, type UpdateInformationEdits,
 } from '@/lib/drafts/color-spec'
 import { formatSizeSpecLabel } from '@/lib/drafts/spec-format'
-import { colorSampleLineStatus, resolveColorSampleRounds } from '@/lib/drafts/draft-flow'
-import { CHINA_TEAM_DESTINATION, sampleCountry, sampleReadyForNextStage } from '@/lib/drafts/sample-receipt'
+import { colorSampleLineStatus, isColorSampleReceived, isLegacyColorSampleRound, resolveColorSampleRounds } from '@/lib/drafts/draft-flow'
+import { CHINA_TEAM_DESTINATION, sampleCountry } from '@/lib/drafts/sample-receipt'
 import { colorSampleLabel, sampleOrderLabel } from '@/lib/drafts/sample-registration'
 import { currentDraftManualPrice, draftPriceDestinationLabel, type DraftPriceDestinationChoice } from '@/lib/drafts/manual-price'
 import { filledSampleWorkOrders, sheetRegisteredDay } from '@/lib/drafts/sample-work-order'
@@ -29,7 +29,7 @@ import { UNASSIGNED_DRAFT_FOLDER_LABEL } from './draft-folder-filter'
 import { formatReleaseGroupLabel } from './release-schedule-preview'
 import { useDraftLoading } from './DraftLoading'
 import './draft-board.css'
-import { chinaDraftSampleStatus, DraftSampleProgress, legacyDraftSampleStatus } from './DraftSampleProgress'
+import { chinaDraftSampleStatus, DraftSampleProgress, legacyColorSampleStatus, legacyDraftSampleStatus } from './DraftSampleProgress'
 import { DraftColorSampleProgress } from './DraftColorSampleProgress'
 import { DraftPriceRequestButton, type DraftPriceControls } from './DraftPriceRequestButton'
 import { DraftInformationPanel } from './DraftInformationPanel'
@@ -716,14 +716,16 @@ function InformationButton({ label, value, tone, temporarilySaved, expanded, pan
 
 function SampleStatus({
   status,
+  label: statusLabel,
   canToggle,
   onToggle,
 }: {
   status: 'waiting' | 'sampling' | 'done'
+  label?: string
   canToggle: boolean
   onToggle?: () => void
 }) {
-  const label = status === 'done' ? '완료' : status === 'sampling' ? '샘플중' : '대기'
+  const label = statusLabel ?? (status === 'done' ? '완료' : status === 'sampling' ? '샘플중' : '대기')
   const tone = status === 'done' ? 'done' : status === 'sampling' ? 'pending' : 'neutral'
   const title = status === 'waiting'
     ? '컬러샘플 시작 전'
@@ -842,8 +844,9 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
   const orders = filledSampleWorkOrders(draft.sampleWorkOrders).sort((a, b) => a.round - b.round)
   const latestOrder = orders[orders.length - 1]
   const colorRounds = resolveColorSampleRounds(draft)
-  const sampleReady = sampleReadyForNextStage(latestOrder) || colorRounds.length > 0
   const latestColorRound = colorRounds[colorRounds.length - 1]
+  const showColorHistory = colorRounds.length > 0 && (orders.length > 0 || colorRounds.some(isLegacyColorSampleRound))
+  const legacyColorState = isLegacyColorSampleRound(latestColorRound) ? legacyColorSampleStatus(latestColorRound) : undefined
   const orderRegisteredAt = Date.parse(latestOrder?.shippedAt ?? '')
   const colorRegisteredAt = Date.parse(latestColorRound?.shippedAt ?? '')
   const currentColorRound = latestColorRound && !(orderRegisteredAt > colorRegisteredAt) ? latestColorRound : undefined
@@ -853,14 +856,15 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
   let sampleStatus = '등록 전'
   if (currentSample) {
     const china = sampleCountry(currentSample.originCountry || draft.originCountry).code === 'CN'
-    if (latestOrder && currentSample === latestOrder && !latestOrder.url?.trim()) sampleStatus = legacyDraftSampleStatus(latestOrder)
+    if (currentColorRound && legacyColorState) sampleStatus = legacyColorState
+    else if (latestOrder && currentSample === latestOrder && !latestOrder.url?.trim()) sampleStatus = legacyDraftSampleStatus(latestOrder)
     else if (china) sampleStatus = chinaDraftSampleStatus(currentSample)
     else if (currentSample.receivedAt) sampleStatus = '수령 완료'
     else if (currentSample.passed) sampleStatus = '이전 기록'
     else sampleStatus = '수령 대기'
   }
-  const colorSampleStarted = Boolean(latestColorRound?.url.trim())
-  const colorSampleReceived = Boolean(latestColorRound?.receivedAt)
+  const colorSampleStarted = Boolean(latestColorRound)
+  const colorSampleReceived = isColorSampleReceived(latestColorRound)
   const doneColorIds = new Set(latestColorRound ? draft.specs.colorSampleDone?.[latestColorRound.id] ?? [] : [])
   const [pendingDone, setPendingDone] = useState<Record<string, boolean>>({})
   useDraftLoading(Object.keys(pendingDone).length > 0 && '컬러샘플 진행 상태를 저장하는 중…', true)
@@ -1004,13 +1008,13 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
   const sampleContent = <>
       {registeredDay && <p className="draft-sheet-registered">등록일 : {registeredDay}</p>}
       {(draft.status !== 'open' || draft.held) && <div className="draft-sheet-status">{draft.status !== 'open' ? DRAFT_STATUS_LABEL[draft.status] : ''}{draft.held ? ' · 보류' : ''}</div>}
-      {orders.length > 0 ? (
-        <div className={`draft-sheet-samples${colorRounds.length ? ' has-color-sample' : ''}`} aria-label="샘플 진행 이력">
-          <DraftSampleProgress orders={orders} joined={colorRounds.length > 0} originCountry={draft.originCountry} readOnly={readOnly} onReceive={onReceiveSample} onNext={onRequestNextSampleRound} onOpen={onNextSample ?? onOpen} onRevise={onReviseSample} />
-          {sampleReady && colorRounds.length ? (
+      {orders.length > 0 || showColorHistory ? (
+        <div className={`draft-sheet-samples${showColorHistory ? ' has-color-sample' : ''}`} aria-label="샘플 진행 이력">
+          {orders.length > 0 && <DraftSampleProgress orders={orders} joined={showColorHistory} originCountry={draft.originCountry} readOnly={readOnly} onReceive={onReceiveSample} onNext={onRequestNextSampleRound} onOpen={onNextSample ?? onOpen} onRevise={onReviseSample} />}
+          {showColorHistory && (
             <DraftColorSampleProgress rounds={colorRounds} originCountry={draft.originCountry} readOnly={readOnly}
               onReceive={onReceiveColorSample} onOpen={onNextSample ?? onOpen} onRevise={onReviseSample} />
-          ) : null}
+          )}
         </div>
       ) : (
         <div className="draft-sheet-actions draft-sheet-sample-launch"><SampleWorkOrderButton readOnly={readOnly} onUpload={onUploadSampleWorkOrder} onOpen={onOpen} /></div>
@@ -1118,14 +1122,16 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
                   }} />
               )
             }
+            const done = Boolean(color && colorSampleDone(color.id))
             return (
               <ColorLine key={color?.id ?? 'none'} index={index}>
                 <div className="draft-sheet-info">
-                  <SampleStatus
-                    status={colorSampleLineStatus(colorSampleStarted, colorSampleReceived, Boolean(color && colorSampleDone(color.id)))}
+                  {!color && legacyColorState ? <span className={`draft-sheet-action draft-sheet-status-badge ${latestColorRound?.passed ? 'is-done' : 'is-pending'}`}>{legacyColorState}</span> : <SampleStatus
+                    status={colorSampleLineStatus(colorSampleStarted, colorSampleReceived, done)}
+                    label={legacyColorState && (colorSampleReceived ? done ? '완료' : '입고 · 판정 전' : legacyColorState)}
                     canToggle={!readOnly && Boolean(color) && colorSampleReceived}
                     onToggle={color ? () => toggleColorSampleDone(color.id, !colorSampleDone(color.id)) : undefined}
-                  />
+                  />}
                   <div className="draft-sheet-specs">
                     {(['size', 'fabric'] as const).map(informationButton)}
                   </div>

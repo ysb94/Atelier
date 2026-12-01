@@ -155,7 +155,7 @@ export function LegacySampleAssignee({ row, disabled = false }: { row: WorkOrder
     setError('')
     const trace = startWorkflow('app', 'china_work_assign')
     try {
-      await trace.run('save', context => applyChinaWorkOrder(row.draft, row.rowId, 'sample', 'assign', selected, context))
+      await trace.run('save', context => applyChinaWorkOrder(row.draft, row.rowId, row.kind, 'assign', selected, context))
       await trace.run('refresh', () => Promise.all([
         cache.invalidateQueries({ queryKey: ['product-drafts'] }),
         cache.invalidateQueries({ queryKey: ['china-work-screen'] }),

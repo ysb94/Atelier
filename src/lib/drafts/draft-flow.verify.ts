@@ -15,6 +15,10 @@ import {
   requestNextColorSampleRound,
   receiveColorSample,
   colorSampleLineStatus,
+  canReceiveColorSample,
+  colorSampleReadyForNextRound,
+  isColorSampleReceived,
+  isLegacyColorSampleRound,
   normalizeColorSampleDone,
   setColorSampleDone,
   normalizeColorSampleRounds,
@@ -131,5 +135,35 @@ const marked = setColorSampleDone({}, received[0]!.id, 'color-1', true)
 assert(marked[received[0]!.id]?.includes('color-1') === true, '완료 컬러를 차수에 남긴다')
 assert(setColorSampleDone(marked, received[0]!.id, 'color-1', false)[received[0]!.id] == null, '완료를 해제하면 차수 기록을 지운다')
 assert(normalizeColorSampleDone({ [received[0]!.id]: ['color-1', 'color-1', ' '] })[received[0]!.id]?.join() === 'color-1', '완료 컬러는 비운 값 없이 한 번만 남긴다')
+
+const legacyColor = { id: 'sheet-color', round: 0, originCountry: '중국', legacyTransfer: { state: 'working', assigneeName: '담당자', sourceDate: '2026-11-20' } }
+const [working] = normalizeColorSampleRounds([legacyColor])
+assert(working && isLegacyColorSampleRound(working) && working.url === '' && working.round === 0, '이관 컬러는 파일과 차수가 없는 기록으로 보존')
+assert(working.legacyTransfer?.sourceDate === '2026-11-20' && !working.shippedAt && !working.returnedAt, '시트 기록일과 실제 발송일 분리')
+assert(!canReceiveColorSample(working, '중국') && !colorSampleReadyForNextRound(working), '시트 기록일만으로 수령하거나 다음 차수를 등록하지 않음')
+assert(normalizeColorSampleRounds([{ ...legacyColor, round: 1 }, { ...legacyColor, url: 'file' }, { ...legacyColor, originCountry: '한국' }]).length === 0, '유효한 이관 컬러만 파일 없이 포함')
+assert(normalizeColorSampleRounds([{ ...legacyColor, legacyTransfer: { ...legacyColor.legacyTransfer, sourceDate: '2026-02-30' } }])[0]?.legacyTransfer?.sourceDate === undefined, '유효하지 않은 시트 날짜는 보존하지 않음')
+const [arrived] = normalizeColorSampleRounds([{ ...legacyColor, legacyTransfer: { ...legacyColor.legacyTransfer, state: 'received' } }])
+assert(arrived && isColorSampleReceived(arrived) && !arrived.receivedAt && !arrived.passed, '입고·판정 전에는 수령일과 합격을 만들지 않음')
+assert(colorSampleReadyForNextRound(arrived) && !canReceiveColorSample(arrived, '중국'), '이미 입고된 기록은 중복 수령 없이 후속 지시서 등록 가능')
+const [complete] = normalizeColorSampleRounds([{ ...arrived, passed: true }])
+assert(complete && isColorSampleReceived(complete) && complete.passed, '완료는 시트의 별도 판정값을 사용')
+assert(setColorSampleDone({}, complete.id, 'c1', true)[complete.id]?.[0] === 'c1', '완료한 컬러는 실제 컬러 ID에 남김')
+const importedDone = { [complete.id]: ['c1'] }
+const cleared = setColorSampleDone(importedDone, complete.id, 'c1', false, [complete])
+assert(Object.hasOwn(cleared, complete.id) && cleared[complete.id]?.length === 0, '이관 회차의 마지막 완료 해제를 빈 배열로 저장')
+const reloadedDone = normalizeColorSampleDone(JSON.parse(JSON.stringify(cleared)), [complete])
+assert(Object.hasOwn(reloadedDone, complete.id) && reloadedDone[complete.id]?.length === 0, '재조회 후에도 이관 초기 완료값을 복원하지 않음')
+const otherDone = setColorSampleDone(reloadedDone, received[0]!.id, 'other', true, [complete, received[0]!])
+assert(Object.hasOwn(otherDone, complete.id) && otherDone[received[0]!.id]?.[0] === 'other', '다른 실제 회차를 변경해도 기존 해제 배열 보존')
+assert(!Object.hasOwn(normalizeColorSampleDone({ [received[0]!.id]: [] }, [received[0]!]), received[0]!.id), '기존 실제 회차 빈 배열은 이전과 같이 제거')
+assert(!Object.hasOwn(normalizeColorSampleDone({ [complete.id]: [' '] }, [complete]), complete.id), '손상된 배열을 명시적 전체 해제로 취급하지 않음')
+assert(complete.passed && complete.legacyTransfer?.state === 'received' && importedDone[complete.id]?.length === 1, '시트 원본과 이전 입력 보존')
+const dispatched = { ...working, returnedAt: '2026-11-25T01:00:00Z' }
+assert(canReceiveColorSample(dispatched, '중국'), '실제 발송 뒤 기획안 수령 버튼을 사용')
+const [receivedLegacy] = receiveColorSample([dispatched], dispatched.id, '중국', '2026-11-26T01:00:00Z')
+assert(receivedLegacy?.receivedAt === '2026-11-26T01:00:00Z' && !receivedLegacy.passed && receivedLegacy.legacyTransfer?.state === 'working', '실제 수령일을 저장하고 이관 이력 자체는 보존')
+const withLegacyAndFile = resolveColorSampleRounds({ specs: { colorSampleRounds: [arrived] }, colors: [withFile] })
+assert(withLegacyAndFile.map(round => round.round).join() === '0,1' && withLegacyAndFile[1]?.url === withFile.sampleWorkOrderUrl, '이관 기록이 기존 컬러 파일을 가리지 않음')
 
 console.log('draft-flow.verify ok')

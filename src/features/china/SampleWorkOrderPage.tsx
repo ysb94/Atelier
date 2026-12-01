@@ -14,7 +14,7 @@ import '@/features/drafts/draft-board.css'
 import { getCompanyProductDrafts } from '@/lib/api'
 import { DEFAULT_COMPANY_ID } from '@/lib/company/capabilities'
 import { useRenderWatch } from '@/lib/diagnostics'
-import { resolveColorSampleRounds } from '@/lib/drafts/draft-flow'
+import { isLegacyColorSampleRound, resolveColorSampleRounds } from '@/lib/drafts/draft-flow'
 import { CHINA_EXTERNAL_DESTINATION, sampleCountry, sampleSentToChinaTeam } from '@/lib/drafts/sample-receipt'
 import { colorSampleLabel, sampleOrderLabel } from '@/lib/drafts/sample-registration'
 import {
@@ -90,6 +90,7 @@ function flattenDraftWorkOrders(draft: ProductDraft): WorkOrderRow[] {
   }))
   const colors = resolveColorSampleRounds(draft).filter(round => !isRecordedOnly(round.originCountry)).map((round) => {
     const returned = Boolean(round.returnedAt)
+    const legacyTransfer = isLegacyColorSampleRound(round) ? round.legacyTransfer : undefined
     return {
       china: sampleSentToChinaTeam(round.originCountry, draft.originCountry),
       row: {
@@ -98,9 +99,10 @@ function flattenDraftWorkOrders(draft: ProductDraft): WorkOrderRow[] {
         stageLabel: colorSampleLabel(round.round),
         rowId: round.id,
         url: round.url,
+        legacyTransfer,
         fileName: round.name.trim() || `${round.round}차 컬러 샘플 작업 지시서`,
         shipped: returned,
-        shippedAt: round.shippedAt ?? draft.specs.colorSampleRequestedAt ?? null,
+        shippedAt: round.shippedAt ?? (legacyTransfer ? null : draft.specs.colorSampleRequestedAt ?? null),
         returnedAt: round.returnedAt,
         receivedAt: round.receivedAt ?? null,
         passed: round.passed,

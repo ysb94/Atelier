@@ -1,7 +1,7 @@
 import type { DraftSampleWorkOrder, ProductDraftInput } from '../types'
 import { latestFilledSampleWorkOrder, legacyWorkOrderFields } from './sample-work-order'
 import { isSampleDestination, registerNextReceivedSample, sampleReadyForNextStage } from './sample-receipt'
-import { newColorSampleRound, publishNextColorSampleRound, resolveColorSampleRounds } from './draft-flow'
+import { isLegacyColorSampleRound, newColorSampleRound, publishNextColorSampleRound, resolveColorSampleRounds } from './draft-flow'
 
 export type SampleRegistrationStage = 'next' | 'final' | 'color'
 
@@ -12,7 +12,7 @@ export function finalSampleLabel(depth: number) {
   return `${'최'.repeat(Math.max(0, Math.floor(depth)))}최종 샘플`
 }
 
-export function colorSampleLabel(round: number) { return `${round}차 컬러샘플` }
+export function colorSampleLabel(round: number) { return round === 0 ? '컬러 샘플' : `${round}차 컬러샘플` }
 
 export function sampleRegistrationLabel(stage: SampleRegistrationStage, nextRound: number, finalCount = 0, nextColorRound = 1) {
   if (stage === 'color') return nextColorRound > 1 ? colorSampleLabel(nextColorRound) : '컬러샘플'
@@ -46,9 +46,9 @@ export function registerDraftSampleStage(
     const sampleWorkOrders = orders.map(order => order.id === nextId ? { ...order, sampleStage: stage === 'final' ? 'final' as const : 'numbered' as const } : order)
     return { ...input, originCountry: country, sampleWorkOrders, ...legacyWorkOrderFields(sampleWorkOrders) }
   }
-  if (!sampleReadyForNextStage(latest)) throw new Error('실물 수령을 확인한 뒤 컬러샘플을 등록해 주세요.')
-  if (!input.specs.colorsConfirmed || !input.colors.some(color => color.name.trim())) throw new Error('컬러 구성을 먼저 등록·확정해 주세요.')
   const before = resolveColorSampleRounds(input)
+  if (!sampleReadyForNextStage(latest) && !before.some(isLegacyColorSampleRound)) throw new Error('실물 수령을 확인한 뒤 컬러샘플을 등록해 주세요.')
+  if (!input.specs.colorsConfirmed || !input.colors.some(color => color.name.trim())) throw new Error('컬러 구성을 먼저 등록·확정해 주세요.')
   const published = before.length ? publishNextColorSampleRound(input.colors, before, file, at) : {
     rounds: [newColorSampleRound(1, file, at)],
     colors: input.colors.map(color => ({ ...color, sampleWorkOrderUrl: file.url, sampleWorkOrderName: file.name, sampleWorkOrderShipped: false, sampleWorkOrderShippedAt: null, sampleInProgress: true })),
@@ -68,7 +68,7 @@ export function registerDraftSampleStage(
 export function updateDraftColorSample(input: ProductDraftInput, id: string, change: { file?: { url: string; name: string }; country?: string }): ProductDraftInput {
   const rounds = resolveColorSampleRounds(input)
   const latest = rounds.at(-1)
-  if (latest?.id !== id || latest.returnedAt || latest.receivedAt || latest.passed) throw new Error('진행 중인 미발송 컬러샘플만 수정할 수 있습니다.')
+  if (latest?.id !== id || !latest.url || latest.returnedAt || latest.receivedAt || latest.passed) throw new Error('진행 중인 미발송 컬러샘플만 수정할 수 있습니다.')
   if (change.file && (!change.file.url.trim() || !change.file.name.trim())) throw new Error('작업지시서 파일을 선택해 주세요.')
   if (change.country !== undefined && !isSampleDestination(change.country)) throw new Error('샘플 진행처를 선택해 주세요.')
   return { ...input,

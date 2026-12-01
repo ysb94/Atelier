@@ -1,9 +1,9 @@
-import type { DraftSampleWorkOrder, ProductDraft } from '@/lib/types'
+import type { DraftLegacySampleTransfer, ProductDraft } from '@/lib/types'
 import type { AssignedChinaOrder, ChinaSampleRoundKey } from '@/lib/supabase/china-assigned-work-orders'
 
 export type ChinaSampleRoundState = 'unassigned' | 'waiting' | 'working' | 'inTransit' | 'received' | 'history'
-export type ChinaLegacySampleTransfer = NonNullable<DraftSampleWorkOrder['legacyTransfer']>
-export type ChinaAssignedSampleOrder = AssignedChinaOrder & { legacyTransfer?: ChinaLegacySampleTransfer }
+export type ChinaLegacySampleTransfer = DraftLegacySampleTransfer
+export type ChinaAssignedSampleOrder = AssignedChinaOrder & { legacyTransfer?: ChinaLegacySampleTransfer; passed?: boolean }
 
 export function chinaSampleRoundKey({ draftId, orderId, kind }: ChinaSampleRoundKey) {
   return `${draftId}:${kind}:${orderId}`

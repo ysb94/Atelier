@@ -33,19 +33,23 @@ const workTabs = [
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 function legacyTransfer(order: ChinaAssignedSampleOrder) {
-  return order.kind === 'sample' && order.sampleStage !== 'final' && !order.packId ? order.legacyTransfer : undefined
+  if (order.packId || order.fileName?.trim()) return undefined
+  const isTransferRound = order.kind === 'color' ? order.round === 0 : order.sampleStage !== 'final'
+  return isTransferRound ? order.legacyTransfer : undefined
 }
 
 function orderClosed(order: ChinaAssignedSampleOrder) {
-  return order.closed || legacyTransfer(order)?.state === 'received'
+  const transfer = legacyTransfer(order)
+  return order.closed || transfer?.state === 'received' || Boolean(transfer && order.kind === 'color' && order.passed)
 }
 
 function orderStatus(order: ChinaAssignedSampleOrder, sampleWorkflow: boolean) {
   const transfer = legacyTransfer(order)
+  const transferReceived = transfer?.state === 'received' || Boolean(transfer && order.kind === 'color' && order.passed)
+  if (transferReceived && !order.receivedAt) return '본사 수령 완료'
   const timestamp = order.receivedAt ?? order.returnedAt
-  if (transfer?.state === 'received') return '본사 수령 완료'
-  if (!timestamp && transfer && !order.closed) return order.assigneeCheckedAt ? '작업 중' : '기존 지시서 확인 대기'
-  if (!timestamp) return order.closed ? '처리 완료' : sampleWorkflow ? order.assigneeCheckedAt ? '작업 중' : '파일 받기 대기' : !order.assigneeCheckedAt ? '지시서 받기 대기'
+  if (!timestamp && transfer && !orderClosed(order)) return order.assigneeCheckedAt ? '작업 중' : '기존 지시서 확인 대기'
+  if (!timestamp) return orderClosed(order) ? '처리 완료' : sampleWorkflow ? order.assigneeCheckedAt ? '작업 중' : '파일 받기 대기' : !order.assigneeCheckedAt ? '지시서 받기 대기'
     : order.packId && !order.managerChecked ? '총괄 받기 대기' : '발송 대기'
   const date = new Date(timestamp)
   const label = order.receivedAt ? '본사 수령 완료' : '발송 · 본사로 이동 중'

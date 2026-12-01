@@ -13,7 +13,7 @@ export function legacyChinaRoundHandedOff(row: WorkOrderRow, assignedAt: string 
 }
 
 function chinaSampleRoundState(row: WorkOrderRow, sampleWorkflow: boolean, eligible: ReadonlySet<string> | null): ChinaSampleRoundState {
-  if (row.receivedAt || row.legacyTransfer?.state === 'received') return 'received'
+  if (row.receivedAt || row.legacyTransfer?.state === 'received' || (row.kind === 'color' && row.legacyTransfer && row.passed)) return 'received'
   if (row.shipped || row.returnedAt) return 'inTransit'
   if (row.passed || !row.china || (row.url ? sampleWorkflow && !row.shippedAt : row.legacyTransfer?.state !== 'working')
     || row.draft.status === 'confirmed') return 'history'

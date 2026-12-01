@@ -34,15 +34,15 @@ import { SampleWorkOrderRegistration } from './SampleWorkOrderRegistration'
 import { SAMPLE_WORK_ORDER_ACCEPT, SAMPLE_WORK_ORDER_MAX_BYTES, type SampleWorkOrderFile } from './SampleWorkOrderFileField'
 import { SampleWorkOrderPackField } from './SampleWorkOrderPackField'
 import { SampleWorkOrderPackDetails } from './SampleWorkOrderPackDetails'
-import { samplePackId } from '@/lib/supabase/sample-work-order-packs'
+import { getSamplePack, samplePackId, samplePackPrefix } from '@/lib/supabase/sample-work-order-packs'
 import { RegisteredSampleCard } from './RegisteredSampleCard'
-import { legacyDraftSampleStatus } from './DraftSampleProgress'
+import { legacyColorSampleStatus, legacyDraftSampleStatus } from './DraftSampleProgress'
 import { RegisteredColorSampleCards } from './RegisteredColorSampleCards'
 import { DraftProposerPicker } from './DraftProposerPicker'
 import { useDraftSabangnetPartners, withSavedDraftPartner } from './use-draft-sabangnet-partners'
 import { SampleDestinationSelect } from './SampleDestinationSelect'
-import { resolveColorSampleRounds } from '@/lib/drafts/draft-flow'
-import { registerDraftSampleStage, updateDraftColorSample } from '@/lib/drafts/sample-registration'
+import { colorSampleReadyForNextRound, colorWorkOrderFileName, isLegacyColorSampleRound, resolveColorSampleRounds } from '@/lib/drafts/draft-flow'
+import { colorSampleLabel, registerDraftSampleStage, sampleOrderLabel, updateDraftColorSample, type SampleRegistrationStage } from '@/lib/drafts/sample-registration'
 import {
   COST_CURRENCY_LABEL,
   DRAFT_OPEN_TYPE_OPTIONS,
@@ -60,11 +60,7 @@ import { DEFAULT_COMPANY_ID } from '@/lib/company/capabilities'
 import {
   DRAFT_NAMES_REQUIRED, hasBothDraftNames, requiresDraftBrand, UNASSIGNED_DRAFT_BRAND,
 } from '@/lib/drafts/company-draft'
-import {
-  colorWorkOrderFileName,
-} from '@/lib/drafts/draft-flow'
 import { applySampleOrigin, isSampleDestination, sampleCountry, sampleReadyForNextStage } from '@/lib/drafts/sample-receipt'
-import { sampleOrderLabel } from '@/lib/drafts/sample-registration'
 import {
   attachSampleWorkOrderFile,
   draftToInput,
@@ -327,6 +323,32 @@ function NewDraft() {
   return <DraftEditor initialBrandId={brand?.id} initialFolder={folder} initialListPath={listPath} />
 }
 
+function LegacyFirstSampleAttachments({ draftId, actor, active }: { draftId: string; actor: string; active: boolean }) {
+  const [open, setOpen] = useState(false)
+  const cache = useQueryClient()
+  const query = useQuery({
+    queryKey: [...samplePackPrefix, actor, 'draft', draftId, 'first'],
+    queryFn: async () => {
+      const pack = await getSamplePack(null, draftId, 'first')
+      if (pack && !pack.published) cache.setQueryData([...samplePackPrefix, actor, pack.id], pack)
+      return pack
+    },
+    enabled: open && active,
+    retry: false,
+    staleTime: 0,
+  })
+  const pack = query.data
+  return <div className="mt-2 space-y-2 border-t border-border pt-5 text-sm">
+    <Button type="button" size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      {open ? '미발행 첨부 접기' : '미발행 첨부 보기'}
+    </Button>
+    {open && (query.isPending ? <p role="status" className="text-muted-foreground">첨부 목록을 불러오는 중…</p>
+      : query.isError ? <p role="alert" className="text-danger">첨부 목록을 불러오지 못했습니다. <Button type="button" size="sm" variant="ghost" onClick={() => void query.refetch()}>다시 조회</Button></p>
+      : pack && !pack.published && pack.files.length ? <SampleWorkOrderPackDetails key={pack.id} id={pack.id} label="미발행 작업지시서" initiallyExpanded />
+      : <p className="text-muted-foreground">미발행 첨부가 없습니다.</p>)}
+  </div>
+}
+
 function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   initialBrandId?: string
   initialFolder?: Season
@@ -334,7 +356,8 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
 }) {
   useRenderWatch('DraftEditPage')
   const { brands, brandById } = useCompanyBrandScope()
-  const { profile } = useAuth()
+  const { profile, session } = useAuth()
+  const actor = profile?.id === session?.user.id ? profile?.id : undefined
   const workAccess = useBasicWorkAccess()
   const { draftId } = useParams()
   const navigate = useNavigate()
@@ -360,6 +383,7 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   const [editorPart, setEditorPart] = useState<'basic' | 'pending'>('basic')
   const [draggingImage, setDraggingImage] = useState(false)
   const [readingImage, setReadingImage] = useState(false)
+  const [nextColorDestination, setNextColorDestination] = useState<{ draft: string | undefined; country: string } | null>(null)
   const partners = useDraftSabangnetPartners(form.brandId, editorPart === 'pending')
   const openChannelId = form.specs.openChannelTargetId ?? null
   const openChannel = withSavedDraftPartner(
@@ -456,12 +480,17 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   const latestSavedSample = savedSamples.at(-1)
   const canRegisterNextSample = sampleReadyForNextStage(latestSavedSample)
   const savedColorSamples = resolveColorSampleRounds(form)
+  const legacyColorSamples = savedColorSamples.filter(isLegacyColorSampleRound)
+  const showLegacyFirstAttachments = editable && savedSamples.length > 0 && (savedSamples.some(order => order.legacyTransfer) || legacyColorSamples.length > 0)
+  const canRegisterColorOnly = !canRegisterNextSample && legacyColorSamples.length > 0 && colorSampleReadyForNextRound(savedColorSamples.at(-1))
+  const nextColorRound = Math.max(0, ...savedColorSamples.map(round => round.round)) + 1
+  const nextColorCountry = nextColorDestination && nextColorDestination.draft === draftId ? nextColorDestination.country : form.originCountry
   const workspaceActive = useWorkspaceTabActivity()
   const editingSampleId = [...savedSamples, ...savedColorSamples].find(order => location.hash === `#sample-history-${encodeURIComponent(order.id)}`)?.id
   useEffect(() => {
-    if (location.hash !== '#next-sample' || !canRegisterNextSample) return
+    if (location.hash !== '#next-sample' || (!canRegisterNextSample && !canRegisterColorOnly)) return
     document.getElementById('next-sample')?.scrollIntoView({ block: 'start' })
-  }, [location.hash, loaded?.id, canRegisterNextSample])
+  }, [location.hash, loaded?.id, canRegisterNextSample, canRegisterColorOnly])
   useEffect(() => {
     if (!workspaceActive || !editingSampleId) return
     if (editorPart !== 'basic') { setEditorPart('basic'); return }
@@ -472,6 +501,17 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
     const saved = await saveMutation.mutateAsync(nextForm)
     if (isNew) navigate(draftDetailPath(saved.id), { replace: true })
     else setForm(draftToInput(saved))
+  }
+
+  async function registerNextSample(stage: SampleRegistrationStage, file: SampleWorkOrderFile, country: string) {
+    if (isNew || !draftId) throw new Error('기획안을 먼저 저장해 주세요.')
+    const current = await getProductDraftById(draftId)
+    if (!current) throw new Error('기획안을 다시 조회해 주세요.')
+    const nextForm = registerDraftSampleStage(draftToInput(current), stage, file, country)
+    const saved = await saveMutation.mutateAsync({ ...nextForm, expectedUpdatedAt: current.updatedAt })
+    setForm(draftToInput(saved))
+    const registeredId = stage === 'color' ? resolveColorSampleRounds(saved).at(-1)?.id : latestFilledSampleWorkOrder(saved.sampleWorkOrders)?.id
+    if (registeredId) window.requestAnimationFrame(() => document.getElementById(`sample-history-${registeredId}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
   }
 
   async function registerFirstSample(file: SampleWorkOrderFile) {
@@ -958,7 +998,8 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
                 <section key={order.id} id={`sample-history-${order.id}`} aria-label={sampleOrderLabel(order, savedSamples)}
                   className="mt-2 space-y-1 scroll-mt-20 border-t border-border pt-5 text-sm">
                   <p className="font-medium">{sampleOrderLabel(order, savedSamples)} · 기존 방식으로 전달</p>
-                  <p className="text-muted-foreground">{legacyDraftSampleStatus(order)}{order.legacyTransfer?.assigneeName && ` · ${order.legacyTransfer.assigneeName}`}</p>
+                  <p className="text-muted-foreground">{legacyDraftSampleStatus(order)}{order.legacyTransfer?.assigneeName && ` · ${order.legacyTransfer.assigneeName}`}
+                    {order.legacyTransfer?.sourceDate && ` · 시트 기록일 ${order.legacyTransfer.sourceDate}`}</p>
                 </section>
               ) : (
                 <RegisteredSampleCard key={order.id} draftId={draftId ?? null} id={order.id} label={sampleOrderLabel(order, savedSamples)} initiallyEditing={editingSampleId === order.id}
@@ -967,28 +1008,36 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
                   locked={Boolean(order.shipped || order.receivedAt || order.passed)} readOnly={!editable} saving={saveMutation.isPending}
                   onRegister={file => replaceSavedSampleFile(order.id, file)} onCountry={country => updateSavedSampleCountry(order.id, country)} />
               ))}
-              <RegisteredColorSampleCards draftId={draftId ?? null} rounds={savedColorSamples} originCountry={form.originCountry} readOnly={!editable} saving={saveMutation.isPending} editingSampleId={editingSampleId}
+              {showLegacyFirstAttachments && draftId && actor && <LegacyFirstSampleAttachments key={`${actor}:${draftId}`} draftId={draftId} actor={actor} active={workspaceActive} />}
+              {legacyColorSamples.map(round => <section key={round.id} id={`sample-history-${round.id}`} aria-label={colorSampleLabel(round.round)}
+                className="mt-2 space-y-1 scroll-mt-20 border-t border-border pt-5 text-sm">
+                <p className="font-medium">{colorSampleLabel(round.round)} · 기존 방식으로 전달</p>
+                <p className="text-muted-foreground">{legacyColorSampleStatus(round)}{round.legacyTransfer?.assigneeName && ` · ${round.legacyTransfer.assigneeName}`}
+                  {round.legacyTransfer?.sourceDate && ` · 시트 기록일 ${round.legacyTransfer.sourceDate}`}</p>
+              </section>)}
+              <RegisteredColorSampleCards draftId={draftId ?? null} rounds={savedColorSamples.filter(round => round.url)} originCountry={form.originCountry} readOnly={!editable} saving={saveMutation.isPending} editingSampleId={editingSampleId}
                 onRegister={replaceSavedColorSampleFile} onCountry={updateSavedColorSampleCountry} />
               {canRegisterNextSample && (
                 <div id="next-sample">
                   <SampleWorkOrderRegistration draftId={draftId ?? null} originCountry={form.originCountry}
                     nextRound={(latestSavedSample?.round ?? 1) + 1}
-                    nextColorRound={Math.max(0, ...savedColorSamples.map(round => round.round)) + 1}
+                    nextColorRound={nextColorRound}
                     latestIsFinal={latestSavedSample?.sampleStage === 'final'}
                     finalCount={savedSamples.filter((order) => order.sampleStage === 'final').length}
                     readOnly={!editable} saving={saveMutation.isPending}
-                    onRegister={async (stage, file, country) => {
-                      if (isNew || !draftId) throw new Error('1차 작업지시서를 먼저 저장해 주세요.')
-                      const current = await getProductDraftById(draftId)
-                      if (!current) throw new Error('기획안을 다시 조회해 주세요.')
-                      const nextForm = registerDraftSampleStage(draftToInput(current), stage, file, country)
-                      const saved = await saveMutation.mutateAsync({ ...nextForm, expectedUpdatedAt: current.updatedAt })
-                      setForm(draftToInput(saved))
-                      const registeredId = stage === 'color' ? resolveColorSampleRounds(saved).at(-1)?.id : latestFilledSampleWorkOrder(saved.sampleWorkOrders)?.id
-                      if (registeredId) window.requestAnimationFrame(() => document.getElementById(`sample-history-${registeredId}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
-                    }} />
+                    onRegister={registerNextSample} />
                 </div>
               )}
+              {canRegisterColorOnly && <div id="next-sample" className="mt-2 border-t border-border pt-5">
+                <SampleWorkOrderPackField label={colorSampleLabel(nextColorRound)} draftId={draftId ?? null} slot="color" readOnly={!editable}
+                  saving={saveMutation.isPending} onRegister={file => registerNextSample('color', file, nextColorCountry)}
+                  validateRegistration={() => {
+                    if (!isSampleDestination(nextColorCountry)) throw new Error('샘플 진행처를 먼저 선택해 주세요.')
+                    if (!form.specs.colorsConfirmed || !form.colors.some(color => color.name.trim())) throw new Error('컬러 구성을 먼저 등록·확정해 주세요.')
+                  }}
+                  side={<SampleDestinationSelect label="다음 샘플 진행처" value={nextColorCountry} disabled={!editable || saveMutation.isPending}
+                    onChange={country => setNextColorDestination({ draft: draftId, country })} />} />
+              </div>}
             </div>
           </div>
 
@@ -1049,7 +1098,7 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
                 }
               }}
             />
-            {canRegisterNextSample ? <Button type="button" size="sm" variant="outline" onClick={() => { setEditorPart('basic'); window.requestAnimationFrame(() => document.getElementById('next-sample')?.scrollIntoView({ block: 'start' })) }}>다음 샘플 진행</Button> : null}
+            {canRegisterNextSample || canRegisterColorOnly ? <Button type="button" size="sm" variant="outline" onClick={() => { setEditorPart('basic'); window.requestAnimationFrame(() => document.getElementById('next-sample')?.scrollIntoView({ block: 'start' })) }}>다음 샘플 진행</Button> : null}
           </div>
 
           <div className="space-y-1.5">

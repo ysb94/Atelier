@@ -76,6 +76,22 @@ assert.deepEqual(legacyNext.sampleWorkOrders[0],legacyInput.sampleWorkOrders[0],
 assert.equal(legacyNext.sampleWorkOrders[1]!.passed,false)
 assert.equal(registerDraftSampleStage(legacyInput,'color',file,'중국',at).specs.colorSampleRounds!.length,1,'과거 완료 기록도 진행 가능')
 assert.throws(()=>registerDraftSampleStage({...receivedInput,sampleWorkOrders:shipped},'color',file,'중국'),/실물 수령/)
+assert.equal(colorSampleLabel(0), '컬러 샘플')
+const legacyColors = normalizeColorSampleRounds([{ id: 'color-sheet', round: 0, url: '', originCountry: '중국', legacyTransfer: { state: 'received', assigneeName: '담당자' } }])
+const colorOnly = { ...receivedInput, sampleWorkOrders: [], specs: { ...receivedInput.specs, colorSampleRounds: legacyColors } }
+assert.throws(() => registerDraftSampleStage(colorOnly, 'next', file, '중국'), /실물 수령/, '이관 컬러가 일반 차수의 수령 요건을 바꾸지 않음')
+assert.throws(() => registerDraftSampleStage(colorOnly, 'color', { url: '', name: '' }, '중국'), /파일/, '새 컬러 작업지시서 파일은 필수')
+assert.throws(() => registerDraftSampleStage({ ...colorOnly, colors: [] }, 'color', file, '중국'), /컬러 구성/, '기존 컬러 구성 확인 유지')
+const fileAfterLegacy = registerDraftSampleStage(colorOnly, 'color', file, '한국', at)
+const mergedColorRounds = normalizeColorSampleRounds(JSON.parse(JSON.stringify(fileAfterLegacy.specs.colorSampleRounds)))
+assert.deepEqual(mergedColorRounds.map(round => round.round), [0, 1], '이관 기록 뒤 첫 실제 차수는 1부터')
+assert.deepEqual(mergedColorRounds[0], legacyColors[0], '시트 이관 기록을 등록 후에도 유지')
+assert.equal(mergedColorRounds[1]?.url, file.url)
+assert.equal(mergedColorRounds[1]?.originCountry, '한국')
+assert.equal(mergedColorRounds[1]?.legacyTransfer, undefined)
+const continueRealColor = { ...fileAfterLegacy, specs: { ...fileAfterLegacy.specs, colorSampleRounds: receiveColorSample(mergedColorRounds, mergedColorRounds[1]!.id, '한국', at) } }
+assert.deepEqual(registerDraftSampleStage(continueRealColor, 'color', file, '한국', at).specs.colorSampleRounds?.map(round => round.round), [0, 1, 2])
+assert.throws(() => updateDraftColorSample(colorOnly, 'color-sheet', { file }), /미발송/, '이관 기록에 실제 파일을 덮어쓰지 않음')
 for (const round of [2, 3]) {
   const transferred = normalizeSampleWorkOrders([{ id: `old-${round}`, round, legacyTransfer: { state: 'received', assigneeName: '담당자' } }])
   const transferInput = { ...input, sampleWorkOrders: transferred }

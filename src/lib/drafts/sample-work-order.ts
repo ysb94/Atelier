@@ -1,5 +1,6 @@
 import type {
   DraftSampleWorkOrder,
+  DraftLegacySampleTransfer,
   ProductDraft,
   ProductDraftInput,
 } from '@/lib/types'
@@ -80,7 +81,7 @@ export function draftStatePercent(draft: {
   colors: readonly unknown[]
   sampleDone: boolean
   sampleWorkOrders?: readonly DraftSampleWorkOrder[]
-  specs?: { colorSampleRounds?: readonly { url: string }[] }
+  specs?: { colorSampleRounds?: readonly { url?: string | null }[] }
   orderInProgress: boolean
   orderDone: boolean
   photoSampleDone: boolean
@@ -90,7 +91,7 @@ export function draftStatePercent(draft: {
   const flags = [
     Boolean(draft.nameKo.trim() || draft.nameEn.trim()),
     draft.colors.length > 0,
-    Boolean(draft.sampleWorkOrders?.some(order => order.receivedAt || wasLegacySampleReceived(order)) || draft.specs?.colorSampleRounds?.some(round => round.url.trim()) || draft.sampleDone),
+    Boolean(draft.sampleWorkOrders?.some(order => order.receivedAt || wasLegacySampleReceived(order)) || draft.specs?.colorSampleRounds?.some(round => round.url?.trim()) || draft.sampleDone),
     draft.orderInProgress,
     draft.orderDone,
     draft.photoSampleDone,
@@ -171,10 +172,12 @@ export function sampleWorkOrderFileName(order: DraftSampleWorkOrder) {
 
 type SampleWorkOrderRecord = Pick<DraftSampleWorkOrder, 'url' | 'round' | 'sampleStage' | 'legacyTransfer'>
 
-function parseLegacySampleTransfer(value: unknown): DraftSampleWorkOrder['legacyTransfer'] {
+export function parseLegacySampleTransfer(value: unknown): DraftLegacySampleTransfer | undefined {
   if (!value || typeof value !== 'object' || !('state' in value) || !('assigneeName' in value)) return undefined
   if ((value.state !== 'working' && value.state !== 'received') || typeof value.assigneeName !== 'string') return undefined
-  return { state: value.state, assigneeName: value.assigneeName }
+  const sourceDate = 'sourceDate' in value && typeof value.sourceDate === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(value.sourceDate) && sampleDate(value.sourceDate) ? value.sourceDate : undefined
+  return { state: value.state, assigneeName: value.assigneeName, ...(sourceDate ? { sourceDate } : {}) }
 }
 
 function legacySampleTransfer(order: SampleWorkOrderRecord) {

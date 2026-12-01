@@ -262,6 +262,13 @@ export type DraftColorImageChoice = 'Image' | 'None'
 export type DraftColorNames = { nameEn: string; nameKo: string }
 
 /** 기획안에서 중국팀으로 보내는 샘플 작업 지시서 한 차수 */
+export type DraftLegacySampleTransfer = {
+  state: 'working' | 'received'
+  assigneeName: string
+  /** 시트에 남은 기록일. 작업지시서 발송일이나 실물 수령일과 구분한다. */
+  sourceDate?: string
+}
+
 export type DraftSampleWorkOrder = {
   id: string
   /** 명시적으로 등록한 샘플 종류. 기존 차수는 numbered로 표시한다. */
@@ -271,7 +278,7 @@ export type DraftSampleWorkOrder = {
   /** data URL */
   url: string | null
   /** 서버가 이관한 첨부 없는 일반 샘플의 전달 기록. */
-  legacyTransfer?: { state: 'working' | 'received'; assigneeName: string }
+  legacyTransfer?: DraftLegacySampleTransfer
   name: string
   shipped: boolean
   /** 작업지시서를 올려 중국팀에 요청한 시각 */
@@ -375,9 +382,10 @@ export type DraftColorSampleRound = {
   id: string
   /** 차수별 제조국. 기존 기록은 기획안 제조국을 따른다. */
   originCountry?: string
-  /** 1부터. 1차, 2차, 3차… */
+  /** 실제 차수는 1부터 시작한다. 차수가 없는 이관 컬러 샘플은 0이다. */
   round: number
   url: string
+  legacyTransfer?: DraftLegacySampleTransfer
   name: string
   /** 작업지시서를 올려 중국팀에 요청한 시각 */
   shippedAt: string | null
