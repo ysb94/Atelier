@@ -36,6 +36,7 @@ import { SampleWorkOrderPackField } from './SampleWorkOrderPackField'
 import { SampleWorkOrderPackDetails } from './SampleWorkOrderPackDetails'
 import { samplePackId } from '@/lib/supabase/sample-work-order-packs'
 import { RegisteredSampleCard } from './RegisteredSampleCard'
+import { legacyDraftSampleStatus } from './DraftSampleProgress'
 import { RegisteredColorSampleCards } from './RegisteredColorSampleCards'
 import { DraftProposerPicker } from './DraftProposerPicker'
 import { useDraftSabangnetPartners, withSavedDraftPartner } from './use-draft-sabangnet-partners'
@@ -500,7 +501,7 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
 
   async function replaceSavedSampleFile(orderId: string, file: SampleWorkOrderFile) {
     const order = form.sampleWorkOrders.find((item) => item.id === orderId)
-    if (!order || order.shipped || order.receivedAt || order.passed) {
+    if (!order?.url?.trim() || order.shipped || order.receivedAt || order.passed) {
       throw new Error('발송 전 작업지시서만 교체할 수 있습니다.')
     }
     const sampleWorkOrders = patchSampleWorkOrder(form.sampleWorkOrders, orderId, {
@@ -514,7 +515,7 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
 
   function updateSavedSampleCountry(orderId: string, originCountry: string) {
     const china = sampleCountry(originCountry).code === 'CN'
-    const sampleWorkOrders = form.sampleWorkOrders.map((order) => order.id === orderId && !order.shipped && !order.receivedAt && !order.passed ? {
+    const sampleWorkOrders = form.sampleWorkOrders.map((order) => order.id === orderId && order.url?.trim() && !order.shipped && !order.receivedAt && !order.passed ? {
       ...order,
       originCountry,
       assigneeId: china ? order.assigneeId : null,
@@ -953,7 +954,13 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
                   validateRegistration={() => {
                     if (!isSampleDestination(form.originCountry)) throw new Error('샘플 진행처를 먼저 선택해 주세요.')
                   }} />
-              ) : savedSamples.map((order) => (
+              ) : savedSamples.map((order) => !order.url?.trim() ? (
+                <section key={order.id} id={`sample-history-${order.id}`} aria-label={sampleOrderLabel(order, savedSamples)}
+                  className="mt-2 space-y-1 scroll-mt-20 border-t border-border pt-5 text-sm">
+                  <p className="font-medium">{sampleOrderLabel(order, savedSamples)} · 기존 방식으로 전달</p>
+                  <p className="text-muted-foreground">{legacyDraftSampleStatus(order)}{order.legacyTransfer?.assigneeName && ` · ${order.legacyTransfer.assigneeName}`}</p>
+                </section>
+              ) : (
                 <RegisteredSampleCard key={order.id} draftId={draftId ?? null} id={order.id} label={sampleOrderLabel(order, savedSamples)} initiallyEditing={editingSampleId === order.id}
                   status={order.receivedAt ? '수령' : order.shipped ? '발송' : '진행'}
                   country={order.originCountry || form.originCountry} url={order.url} name={sampleWorkOrderFileName(order)}

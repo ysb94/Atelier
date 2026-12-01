@@ -9,6 +9,7 @@ import {
   canPassLatestSampleWorkOrder,
   draftHasSampleWorkOrder,
   failLatestSampleWorkOrder,
+  hasSampleWorkOrder,
   latestFilledSampleWorkOrder,
   legacyWorkOrderFields,
   normalizeSampleWorkOrders,
@@ -28,6 +29,7 @@ import {
   setLatestSampleWorkOrderShipped,
   setSampleWorkOrderShipped,
   withPendingNextSampleWorkOrder,
+  wasLegacySampleReceived,
 } from './sample-work-order'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -35,6 +37,19 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 assert(sampleWorkOrderLabel(2) === '2차', '차수 라벨')
+
+const transferred = normalizeSampleWorkOrders([
+  { id: 'old-2', round: 2, legacyTransfer: { state: 'received', assigneeName: ' 담당자 ' }, passed: true },
+  { id: 'invalid-3', round: 3, legacyTransfer: { state: 'unexpected', assigneeName: '담당자' } },
+  { id: 'final-4', round: 4, sampleStage: 'final', legacyTransfer: { state: 'received', assigneeName: '담당자' } },
+  { id: 'invalid-round', round: 1.5, legacyTransfer: { state: 'working', assigneeName: '담당자' } },
+])
+const carried = transferred[0]!
+assert(transferred.length === 1 && hasSampleWorkOrder(carried) && wasLegacySampleReceived(carried), '유효한 일반 샘플 전달 기록만 포함')
+assert(carried.round === 2 && carried.url === null && carried.legacyTransfer?.assigneeName === ' 담당자 ', '원래 차수와 담당자 원문을 보존')
+assert(!carried.passed && !carried.receivedAt && !carried.returnedAt && !carried.shippedAt, '날짜 없는 기수령을 합격이나 날짜로 기록하지 않음')
+assert(!legacyWorkOrderFields(transferred).sampleWorkOrderUrl && draftHasSampleWorkOrder({ sampleWorkOrders: transferred }), '지시서 URL 없이 등록 이력만 존재')
+assert(!wasLegacySampleReceived({ ...carried, url: 'data:text/plain,real' }), '실첨부 샘플은 기존 파일 상태를 사용')
 
 const attached = attachSampleWorkOrderFile(
   [],

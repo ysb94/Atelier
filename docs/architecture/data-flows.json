@@ -607,15 +607,16 @@
   {
     "id": "sample-packs",
     "label": "샘플 회차, 중국 작업지시서, 받기 확인",
-    "origin": "기획안 ID, 샘플 종류·회차 ID, 지시서 파일 버전을 기준으로 삼는다. 관리자 샘플 현황은 기획안과 회차의 담당자 일치 여부, 재직·중국팀 담당자 목록, get_my_china_work_orders의 배정 대기 상품, 회차별 파일 받기·발송·수령 기록을 사용한다. 재직 중인 파트 직원은 등록된 상위 업무 부서 연결을 기준으로 중국팀 담당자 후보에 포함한다. 담당자는 기획안 전체에 지정하고 발송한 회차의 담당자는 해당 회차에 남긴다. 실제 첨부는 비공개 sample-work-orders 버킷에 있다.",
-    "write": "기획안 수정 권한자가 회차별 최신 묶음을 등록한다. 중국팀 관리자는 미배정 회차가 있는 상품을 목록에서 배정하고, 예외 담당자 변경은 권한 있는 작업지시서 상세에서 기존 apply_china_work_order handoff를 호출한다. 재직 중인 중국팀 관리자는 담당자 목록에 본인을 추가해 직접 배정할 수 있다. 발송 전 회차와 향후 지시서에 담당자를 반영하고 발송 당시 담당자는 보존한다. 관리자의 파일 버전 확인과 작업자의 최신 파일 받기·발송은 별도로 기록한다. 본인 배정 회차도 같은 받기와 발송 순서를 따른다. 알림 읽음은 권한 있는 상세가 표시되면 별도로 저장한다.",
-    "propagation": "기획안 SAMPLE 열에는 샘플 진행과 발송·수령 상태를 표시한다. 관리자 샘플 현황 전체는 상품별로 미배정, 발송 전 배정, 이력 순으로 표시한다. 진행 중과 새로운 지시서 보기는 각각 발송 전 배정 회차와 미배정 회차만 표시한다. 관리자에게 배정된 회차에서만 그 관리자가 작업자 받기와 발송을 처리한다. 배정·발송·수령 결과는 기존 조회를 갱신해 반영하며, 발송 이력은 이동 중과 수령 완료를 구분한다. 해당 역할과 수신자가 접근 가능한 알림은 중국팀 탭과 종합 알림에 같이 나타난다.",
-    "copies": "회차의 담당자와 묶음 참조, 파일 이력, 파일 버전별 수령·관리자 확인, 수신자별 알림과 그 읽음·처리 시각을 보존한다.",
-    "reason": "수정된 파일이나 재배정된 담당자에 맞춰 필요한 확인과 파일 받기를 다시 요청하고, 이전 작업의 담당자와 파일을 열람하기 위해서다. 알림 읽음과 작업 처리는 별도로 추적한다.",
+    "origin": "기획안 ID, 샘플 종류·회차 ID, 지시서 파일 버전을 기준으로 삼는다. 기존 방식으로 지시서를 전달한 일반 샘플은 비공개 app.legacy_sample_transfers에 승인된 차수·시트 상태·담당자 이름을 기록하고 같은 sample_work_orders 회차로 읽는다. 관리자 샘플 현황은 기획안과 회차의 담당자 일치 여부, 재직·중국팀 담당자 목록, get_my_china_work_orders의 배정 대기 상품, 회차별 파일 받기·기존 지시서 확인·발송·수령 기록을 사용한다. 재직 중인 파트 직원은 등록된 상위 업무 부서 연결을 기준으로 중국팀 담당자 후보에 포함한다. 담당자는 기획안 전체에 지정하고 발송한 회차의 담당자는 해당 회차에 남긴다. 실제 첨부는 비공개 sample-work-orders 버킷에 있다.",
+    "write": "기획안 수정 권한자가 회차별 최신 묶음을 등록한다. 기존 방식 전달 이력은 승인된 이관에서만 생성하고, 중국팀에 배정된 사람이 기존 지시서를 확인하면 현재 확인 시각을 기록한다. 중국팀 관리자는 미배정 회차가 있는 상품을 목록에서 배정하고, 예외 담당자 변경은 권한 있는 작업지시서 상세에서 기존 apply_china_work_order handoff를 호출한다. 재직 중인 중국팀 관리자는 담당자 목록에 본인을 추가해 직접 배정할 수 있다. 발송 전 회차와 향후 지시서에 담당자를 반영하고 발송 당시 담당자는 보존한다. 관리자의 파일 버전 확인과 작업자의 최신 파일 받기·발송은 별도로 기록한다. 본인 배정 회차도 같은 확인과 발송 순서를 따른다. 알림 읽음은 권한 있는 상세가 표시되면 별도로 저장한다.",
+    "propagation": "기획안 SAMPLE 열과 중국 업무는 같은 회차를 읽으며 이관한 일반 샘플을 기존 방식으로 전달한 기록으로 표시한다. 이미 수령한 이관 회차는 과거 이력에서 확인하고, 진행 중인 회차는 중국팀 발송과 본사 수령 결과를 양쪽에 표시한다. 관리자 샘플 현황 전체는 상품별로 미배정, 발송 전 배정, 이력 순으로 표시한다. 진행 중과 새로운 지시서 보기는 각각 발송 전 배정 회차와 미배정 회차만 표시한다. 관리자에게 배정된 회차에서만 그 관리자가 작업자 확인과 발송을 처리한다. 해당 역할과 수신자가 접근 가능한 알림은 중국팀 탭과 종합 알림에 같이 나타난다.",
+    "copies": "기존 전달 기록을 sample_work_orders에서 기존 첨부 회차와 함께 보여줄 수 있게 서버가 읽기 형태로 반영한다. 회차의 담당자와 묶음 참조, 파일 이력, 파일 버전별 수령·관리자 확인, 수신자별 알림과 그 읽음·처리 시각을 보존한다.",
+    "reason": "기존 화면에서 기획안을 다시 저장해도 승인된 이관 기록과 실제 발송·수령 결과가 보존된다. 시트에 기록된 상태와 Atelier에서 수행한 확인·발송·수령을 구분하며, 수정된 파일이나 재배정된 담당자에 맞춰 새 확인을 요청한다. 알림 읽음과 작업 처리는 별도로 추적한다.",
     "resources": [
       "table:public.product_drafts",
       "table:public.china_work_assignees",
       "table:public.china_sample_work_notices",
+      "table:app.legacy_sample_transfers",
       "rpc:public.apply_china_work_order",
       "rpc:public.get_my_china_work_orders",
       "rpc:public.list_department_work_parents",
@@ -635,13 +636,17 @@
       "src/features/china/SampleWorkOrderPage.tsx",
       "src/features/china/china-sample-overview.ts",
       "src/features/china/use-china-sample-notices.ts",
+      "src/features/drafts/DraftSampleProgress.tsx",
+      "src/lib/drafts/sample-receipt.ts",
+      "src/lib/drafts/sample-work-order.ts",
       "src/lib/supabase/china-assigned-work-orders.ts",
       "src/lib/supabase/china-work-assignees.ts",
       "src/lib/supabase/sample-work-order-packs.ts",
       "supabase/migrations/20261126081745_draft_planning_collaboration.sql",
       "supabase/migrations/20261130062500_department_part_work_access.sql",
       "supabase/migrations/20261130064720_china_sample_workflow.sql",
-      "supabase/migrations/20261201104500_china_manager_self_assignment.sql"
+      "supabase/migrations/20261201104500_china_manager_self_assignment.sql",
+      "supabase/migrations/20261201111500_legacy_sample_transfers.sql"
     ]
   },
   {

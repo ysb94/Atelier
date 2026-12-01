@@ -2,8 +2,8 @@ import type { ChinaSampleRoundState, WorkOrderGroup, WorkOrderRow } from './work
 
 export type ChinaSampleView = 'all' | 'active' | 'unassigned'
 
-export function chinaSampleRoundClosed(row: Pick<WorkOrderRow, 'shipped' | 'returnedAt' | 'receivedAt' | 'passed'>) {
-  return Boolean(row.shipped || row.returnedAt || row.receivedAt || row.passed)
+export function chinaSampleRoundClosed(row: Pick<WorkOrderRow, 'shipped' | 'returnedAt' | 'receivedAt' | 'passed' | 'legacyTransfer'>) {
+  return Boolean(row.shipped || row.returnedAt || row.receivedAt || row.passed || row.legacyTransfer?.state === 'received')
 }
 
 export function legacyChinaRoundHandedOff(row: WorkOrderRow, assignedAt: string | null | undefined) {
@@ -13,12 +13,13 @@ export function legacyChinaRoundHandedOff(row: WorkOrderRow, assignedAt: string 
 }
 
 function chinaSampleRoundState(row: WorkOrderRow, sampleWorkflow: boolean, eligible: ReadonlySet<string> | null): ChinaSampleRoundState {
-  if (row.receivedAt) return 'received'
+  if (row.receivedAt || row.legacyTransfer?.state === 'received') return 'received'
   if (row.shipped || row.returnedAt) return 'inTransit'
-  if (row.passed || !row.china || !row.url || (sampleWorkflow && !row.shippedAt) || row.draft.status === 'confirmed') return 'history'
+  if (row.passed || !row.china || (row.url ? sampleWorkflow && !row.shippedAt : row.legacyTransfer?.state !== 'working')
+    || row.draft.status === 'confirmed') return 'history'
   const assignment = row.draft.specs.chinaWorkAssignment
   const matchesAssignment = sampleWorkflow ? row.assigneeId === assignment?.assigneeId : legacyChinaRoundHandedOff(row, assignment?.assignedAt)
-  const assignee = matchesAssignment ? assignment?.assigneeId : null
+  const assignee = row.legacyTransfer?.state === 'working' ? row.assigneeId : matchesAssignment ? assignment?.assigneeId : null
   if (!assignee || (eligible && !eligible.has(assignee))) return 'unassigned'
   return row.assigneeCheckedAt ? 'working' : 'waiting'
 }
@@ -28,21 +29,26 @@ export const chinaSampleRoundLabels: Record<ChinaSampleRoundState, string> = {
   inTransit: '본사로 이동 중', received: '본사 수령 완료', history: '이전 기록',
 }
 
+export function chinaSampleRoundLabel(row: WorkOrderRow) {
+  return row.overviewState === 'waiting' && !row.url && row.legacyTransfer?.state === 'working'
+    ? '기존 지시서 확인 대기' : chinaSampleRoundLabels[row.overviewState ?? 'history']
+}
+
 function isInProgress(row: WorkOrderRow) {
   return row.overviewState === 'waiting' || row.overviewState === 'working'
 }
 
 export function classifyChinaSampleGroup(group: WorkOrderGroup, sampleWorkflow: boolean, eligible: ReadonlySet<string> | null, serverPending: boolean): WorkOrderGroup {
   let rows = group.rows.map(row => ({ ...row, overviewState: chinaSampleRoundState(row, sampleWorkflow, eligible) }))
-  if (sampleWorkflow && serverPending && !rows.some(row => row.overviewState === 'unassigned')) {
-    const open = rows.filter(isInProgress)
+  if (sampleWorkflow && serverPending && !rows.some(row => !row.legacyTransfer && row.overviewState === 'unassigned')) {
+    const open = rows.filter(row => !row.legacyTransfer && isInProgress(row))
     // The server reports pending by draft. Open rounds in managerPendingRounds are known to be assigned.
     const unknown = open.filter(row => !row.managerPending)
     const legacyCandidates = unknown.filter(row => !legacyChinaRoundHandedOff(row, group.draft.specs.chinaWorkAssignment?.assignedAt))
     const pending = new Set(legacyCandidates.length ? legacyCandidates : unknown.length ? unknown : open)
     rows = rows.map(row => pending.has(row) ? { ...row, overviewState: 'unassigned' } : row)
   }
-  const inProgressAssigneeId = rows.some(isInProgress) ? group.draft.specs.chinaWorkAssignment?.assigneeId : undefined
+  const inProgressAssigneeId = rows.some(row => !row.legacyTransfer && isInProgress(row)) ? group.draft.specs.chinaWorkAssignment?.assigneeId : undefined
   return { ...group, rows, inProgressAssigneeId }
 }
 

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useDraftLoading } from './DraftLoading'
 import { Button } from '@/components/ui/button'
 import type { DraftSampleWorkOrder } from '@/lib/types'
-import { sampleElapsedDays, sampleHistoryDay, sampleTripSpanDays } from '@/lib/drafts/sample-work-order'
+import { hasSampleWorkOrder, sampleElapsedDays, sampleHistoryDay, sampleTripSpanDays, wasLegacySampleReceived } from '@/lib/drafts/sample-work-order'
 import { CHINA_EXTERNAL_DESTINATION, canReceiveSample, sampleCountry, sampleReadyForNextStage } from '@/lib/drafts/sample-receipt'
 import { colorSampleLabel, sampleOrderLabel } from '@/lib/drafts/sample-registration'
 import { samplePackId } from '@/lib/supabase/sample-work-order-packs'
@@ -23,8 +23,14 @@ export function chinaDraftSampleStatus(order: ChinaSampleState) {
   return order.assigneeId ? '파일 받기 대기' : '중국팀 배정 대기'
 }
 
+export function legacyDraftSampleStatus(order: Pick<DraftSampleWorkOrder, 'url' | 'round' | 'sampleStage' | 'legacyTransfer' | 'receivedAt' | 'returnedAt'>) {
+  if (order.receivedAt) return '수령 완료'
+  if (wasLegacySampleReceived(order)) return '수령 완료 · 수령일 기록 없음'
+  return order.returnedAt ? '본사로 이동 중' : '제작 중'
+}
+
 type Props = {
-  orders: readonly (Pick<DraftSampleWorkOrder, 'id' | 'round' | 'url' | 'name' | 'originCountry' | 'shippedAt' | 'returnedAt' | 'receivedAt' | 'shipped' | 'passed' | 'sampleStage' | 'assigneeCheckedAt'>
+  orders: readonly (Pick<DraftSampleWorkOrder, 'id' | 'round' | 'url' | 'name' | 'originCountry' | 'shippedAt' | 'returnedAt' | 'receivedAt' | 'shipped' | 'passed' | 'sampleStage' | 'assigneeCheckedAt' | 'legacyTransfer'>
     & { assigneeId?: string | null })[]
   kind?: 'sample' | 'color'
   /** 다음 단계 목록이 이미 아래에 있으면 경과·다음샘플을 샘플 줄처럼 붙여 둔다. */
@@ -44,7 +50,7 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
   const bulk = useSamplePackDownload()
   useDraftLoading(busy && !bulk.dialog && '샘플 작업을 처리하는 중…', true)
   const pending = useRef(false)
-  const list = orders.filter(order => order.url?.trim()).slice().sort((a, b) => a.round - b.round)
+  const list = orders.filter(order => kind === 'color' ? order.url?.trim() : hasSampleWorkOrder(order)).sort((a, b) => a.round - b.round)
   const latest = list.at(-1)
 
   async function run(action: () => Promise<void>) {
@@ -71,14 +77,16 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
 
   return <div className={`draft-sample-progress${joined ? ' is-joined' : ''}`} aria-label={kind === 'color' ? '컬러샘플 등록·수령 이력' : '샘플 등록·수령 이력'}>
     {list.map(order => {
+      const legacy = kind === 'sample' && !order.url?.trim()
       const country = sampleCountry(order.originCountry || originCountry)
       const isExternalSample = country.code === CHINA_EXTERNAL_DESTINATION.value
-      const registered = order.receivedAt ? sampleTripSpanDays(order.shippedAt, order.receivedAt) : sampleElapsedDays(order.shippedAt)
+      const registered = legacy ? null : order.receivedAt ? sampleTripSpanDays(order.shippedAt, order.receivedAt) : sampleElapsedDays(order.shippedAt)
       const received = sampleElapsedDays(order.receivedAt ?? null)
       const current = order.id === latest?.id
       const awaitingChinaDispatch = country.code === 'CN' && !order.shipped && !order.receivedAt
-      const showReceipt = current && !order.passed && !order.receivedAt
-      const showRevision = showReceipt && awaitingChinaDispatch
+      const canReceive = canReceiveSample(order, originCountry)
+      const showReceipt = current && !order.passed && !order.receivedAt && (!legacy || canReceive)
+      const showRevision = !legacy && showReceipt && awaitingChinaDispatch
       const label = kind === 'color' ? colorSampleLabel(order.round) : sampleOrderLabel(order, list)
       const pack = samplePackId(order.url)
       const title = `${label} ${sampleHistoryDay(order.shippedAt).slice(2) || '등록일 기록 없음'}`
@@ -89,7 +97,7 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
               {country.code === 'CN' || isExternalSample ? country.label : country.code}
               <span aria-hidden="true"> | </span>
             </span>
-            {pack
+            {legacy ? <span>{label} · 기존 방식으로 전달</span> : pack
               ? <button type="button" className="text-left underline-offset-2 hover:underline" title="작업지시서 전체 받기" disabled={busy}
                 onClick={() => void downloadPack(pack, label)}>{title}</button>
               : <a href={order.url!} download={order.name} title="작업지시서 내려받기">{title}</a>}
@@ -98,14 +106,15 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
               {`${order.receivedAt ? '' : '+'}${registered} day`}
             </span>}
           </div>
-          {(!order.receivedAt || country.code === 'CN') && <p className="draft-sample-dispatch">{country.code === 'CN'
+          {legacy ? <p className="draft-sample-dispatch">{legacyDraftSampleStatus(order)}{order.legacyTransfer?.assigneeName && ` · ${order.legacyTransfer.assigneeName}`}</p>
+          : (!order.receivedAt || country.code === 'CN') && <p className="draft-sample-dispatch">{country.code === 'CN'
             ? chinaDraftSampleStatus(order)
             : country.code === 'PROMO' ? '프로모션 샘플 · 기록용'
               : isExternalSample ? '외부 업체 샘플 · 기록용' : '국내 샘플'}</p>}
           {showReceipt && <div className="draft-sample-receipt-actions">
             {showRevision && <Button type="button" size="sm" variant="outline" className="draft-sample-revision-preview"
               disabled={readOnly || saving || busy || !onRevise} onClick={() => onRevise?.(order.id)}>수정 작업지시서</Button>}
-            <Button type="button" size="sm" variant="outline" disabled={readOnly || saving || busy || !canReceiveSample(order, originCountry)}
+            <Button type="button" size="sm" variant="outline" disabled={readOnly || saving || busy || !canReceive}
               title="실물을 받은 뒤 수령일을 기록하세요." onClick={() => void run(() => onReceive(order.id))}>{busy ? '저장 중' : '수령 확인'}</Button>
           </div>}
         </div>
@@ -115,7 +124,7 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
             {sampleReadyForNextStage(order) && <div className="draft-sample-next-actions">
               <Button type="button" size="sm" variant="outline" onClick={onOpen}>다음샘플</Button>
             </div>}
-          </> : <><span className="draft-sample-waiting">{order.passed ? '이전 기록 · 수령일 기록 없음' : '실물 수령 대기'}</span>{sampleReadyForNextStage(order) && <Button type="button" size="sm" variant="outline" onClick={onOpen}>다음샘플</Button>}</>}
+          </> : <>{!legacy && <span className="draft-sample-waiting">{order.passed ? '이전 기록 · 수령일 기록 없음' : '실물 수령 대기'}</span>}{sampleReadyForNextStage(order) && <Button type="button" size="sm" variant="outline" onClick={onOpen}>다음샘플</Button>}</>}
         </div> : null}
       </section>
     })}

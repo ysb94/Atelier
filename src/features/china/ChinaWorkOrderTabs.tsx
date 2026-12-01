@@ -35,13 +35,14 @@ const workTabs: { value: WorkTab; label: string }[] = [
   { value: 'outbound', label: '출고작업' },
 ]
 
-export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived, sampleWorkflow, pendingAssignmentDraftIds, sampleNoticeId, priceDrafts, brandById }: {
+export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived, sampleWorkflow, pendingAssignmentDraftIds, legacyPendingDraftIds, sampleNoticeId, priceDrafts, brandById }: {
   children: (scope: { assigneeId: string | null; eligibleAssigneeIds: ReadonlySet<string> | null; selfAssigneeId: string | null }) => ReactNode
   workloads?: readonly ChinaAssigneeWorkload[]
   unchecked: ReadonlyMap<string, number>
   unreceived: number
   sampleWorkflow: boolean
   pendingAssignmentDraftIds?: readonly string[]
+  legacyPendingDraftIds?: readonly string[]
   sampleNoticeId?: string
   priceDrafts?: readonly ProductDraft[]
   brandById?: ReadonlyMap<string, { name: string }>
@@ -104,13 +105,15 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   const isMaterials = workTab === 'materials'
   const isPrices = workTab === 'prices'
   const showAssignees = workTab === 'orders' || isMaterials
+  const sampleOverviewCount = sampleWorkflow ? new Set([...(pendingAssignmentDraftIds ?? []), ...(legacyPendingDraftIds ?? [])]).size
+    : unreceived + new Set(legacyPendingDraftIds).size
   const workTabItems = workTabs.map(tab => {
     const unread = tab.value === 'orders' ? unreceived : tab.value === 'materials' ? unreadMaterials : tab.value === 'prices' ? pendingPrices : 0
     return unread > 0 ? { ...tab, aboveCount: unread } : tab
   })
   const assigneeTabs: FilterTab<string>[] = [
     { value: NEW_ASSIGNEE, label: isMaterials ? '새로운 자재요청' : '샘플 현황',
-      parenCount: isMaterials ? newMaterials : sampleWorkflow ? new Set(pendingAssignmentDraftIds).size : unreceived },
+      parenCount: isMaterials ? newMaterials : sampleOverviewCount },
     ...assignees.filter(row => isMaterials || !sampleWorkflow || !eligibleAssigneeIds || eligibleAssigneeIds.has(row.profileId)).map(row => {
       const pending = (isMaterials ? materialUnchecked : unchecked).get(row.profileId) ?? 0
       const label = names.get(row.profileId) || '담당자'

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { CHINA_EXTERNAL_DESTINATION, applySampleOrigin, canReceiveSample, isSampleDestination, receiveSample, registerNextReceivedSample, sampleCountry, sampleSentToChinaTeam } from './sample-receipt'
+import { CHINA_EXTERNAL_DESTINATION, applySampleOrigin, canReceiveSample, isSampleDestination, receiveSample, registerNextReceivedSample, sampleCountry, sampleReadyForNextStage, sampleSentToChinaTeam } from './sample-receipt'
 import { attachSampleWorkOrderFile, normalizeSampleWorkOrders, sampleElapsedDays, sanitizeSampleWorkOrders, setLatestSampleWorkOrderPassed, setLatestSampleWorkOrderShipped } from './sample-work-order'
 
 const initial = attachSampleWorkOrderFile([], { url: 'data:file,first', name: 'first.xlsx' }, '2026-10-20T01:00:00Z')
@@ -60,4 +60,19 @@ const recorded = applySampleOrigin(initial, '한국')
 assert.equal(recorded[0]?.originCountry, '한국')
 assert.equal(recorded[0]?.assigneeName, '')
 assert.equal(applySampleOrigin(setLatestSampleWorkOrderShipped(applySampleOrigin(initial, '중국'), true), '한국')[0]?.originCountry, '중국', '중국 발송 뒤에는 한국으로 되돌리지 않는다')
+const transferred = normalizeSampleWorkOrders([{ id: 'old-3', round: 3, legacyTransfer: { state: 'working', assigneeName: '담당자' } }])
+assert.equal(canReceiveSample(transferred[0]!, '중국'), false)
+assert.equal(sampleReadyForNextStage(transferred[0]), false)
+assert.equal(canReceiveSample({ ...transferred[0]!, returnedAt: 'invalid' }, '중국'), false)
+const returned = normalizeSampleWorkOrders([{ ...transferred[0], returnedAt: '2026-11-26T03:10:00Z' }])
+assert.equal(canReceiveSample(returned[0]!, '중국'), true)
+const receivedTransfer = receiveSample(returned, 'old-3', '중국', '2026-11-27T03:10:00Z')
+const reloaded = normalizeSampleWorkOrders(JSON.parse(JSON.stringify(sanitizeSampleWorkOrders(receivedTransfer))))
+assert.equal(reloaded[0]!.returnedAt, '2026-11-26T03:10:00Z')
+assert.equal(reloaded[0]!.receivedAt, '2026-11-27T03:10:00Z')
+assert.equal(reloaded[0]!.legacyTransfer?.state, 'working', '수령일을 기록해도 이관 원본 표시값은 유지')
+assert.equal(reloaded[0]!.passed, false)
+assert.equal(sampleReadyForNextStage(reloaded[0]), true)
+const historicallyReceived = [{ ...transferred[0]!, legacyTransfer: { state: 'received' as const, assigneeName: '담당자' } }]
+assert.deepEqual(receiveSample(historicallyReceived, 'old-3', '중국'), historicallyReceived, '이미 수령한 과거 회차는 현재 날짜로 다시 저장하지 않음')
 console.log('sample-receipt: 등록·발송·수령 분리, 수령 반복, 새 차수 실등록, 과거 이력, 국내 샘플, 저장·재조회 검증 통과')

@@ -76,4 +76,17 @@ assert.deepEqual(legacyNext.sampleWorkOrders[0],legacyInput.sampleWorkOrders[0],
 assert.equal(legacyNext.sampleWorkOrders[1]!.passed,false)
 assert.equal(registerDraftSampleStage(legacyInput,'color',file,'중국',at).specs.colorSampleRounds!.length,1,'과거 완료 기록도 진행 가능')
 assert.throws(()=>registerDraftSampleStage({...receivedInput,sampleWorkOrders:shipped},'color',file,'중국'),/실물 수령/)
+for (const round of [2, 3]) {
+  const transferred = normalizeSampleWorkOrders([{ id: `old-${round}`, round, legacyTransfer: { state: 'received', assigneeName: '담당자' } }])
+  const transferInput = { ...input, sampleWorkOrders: transferred }
+  assert.throws(() => registerDraftSampleStage(transferInput, 'next', { url: '', name: '' }, '중국', at), /파일/)
+  const registered = registerDraftSampleStage(transferInput, 'next', file, '중국', at)
+  const persisted = normalizeSampleWorkOrders(JSON.parse(JSON.stringify(sanitizeSampleWorkOrders(registered.sampleWorkOrders))))
+  assert.deepEqual(persisted.map(order => order.round), [round, round + 1])
+  assert.deepEqual(persisted[0]!.legacyTransfer, transferred[0]!.legacyTransfer)
+  assert.equal(persisted[0]!.receivedAt, null)
+  assert.equal(persisted[0]!.passed, false)
+  assert.equal(persisted[1]!.url, file.url)
+  assert.equal(persisted[1]!.legacyTransfer, undefined)
+}
 console.log('sample-registration: 차수·최종·컬러 분리, 저장·재조회, 국가·기존 기록 보존, 미수령·중복·무파일 차단 통과')

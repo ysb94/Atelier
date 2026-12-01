@@ -90,7 +90,7 @@ export function draftStatePercent(draft: {
   const flags = [
     Boolean(draft.nameKo.trim() || draft.nameEn.trim()),
     draft.colors.length > 0,
-    Boolean(draft.sampleWorkOrders?.some(order => order.receivedAt) || draft.specs?.colorSampleRounds?.some(round => round.url.trim()) || draft.sampleDone),
+    Boolean(draft.sampleWorkOrders?.some(order => order.receivedAt || wasLegacySampleReceived(order)) || draft.specs?.colorSampleRounds?.some(round => round.url.trim()) || draft.sampleDone),
     draft.orderInProgress,
     draft.orderDone,
     draft.photoSampleDone,
@@ -125,7 +125,7 @@ export function samplePhase(
 ): SamplePhase {
   const latest = latestFilledSampleWorkOrder(orders)
   if (!latest) return 'empty'
-  if (latest.receivedAt || latest.passed) return 'received'
+  if (latest.receivedAt || latest.passed || wasLegacySampleReceived(latest)) return 'received'
   if (latest.shipped) return 'shipped'
   return 'in_progress'
 }
@@ -169,10 +169,33 @@ export function sampleWorkOrderFileName(order: DraftSampleWorkOrder) {
   )
 }
 
+type SampleWorkOrderRecord = Pick<DraftSampleWorkOrder, 'url' | 'round' | 'sampleStage' | 'legacyTransfer'>
+
+function parseLegacySampleTransfer(value: unknown): DraftSampleWorkOrder['legacyTransfer'] {
+  if (!value || typeof value !== 'object' || !('state' in value) || !('assigneeName' in value)) return undefined
+  if ((value.state !== 'working' && value.state !== 'received') || typeof value.assigneeName !== 'string') return undefined
+  return { state: value.state, assigneeName: value.assigneeName }
+}
+
+function legacySampleTransfer(order: SampleWorkOrderRecord) {
+  if (order.url?.trim() || order.sampleStage === 'final' || !Number.isSafeInteger(order.round) || order.round < 1) return undefined
+  return parseLegacySampleTransfer(order.legacyTransfer)
+}
+
+export function hasSampleWorkOrder(order: SampleWorkOrderRecord | null | undefined) {
+  return Boolean(order && (order.url?.trim() || legacySampleTransfer(order)))
+}
+
+export function wasLegacySampleReceived(order: SampleWorkOrderRecord | null | undefined) {
+  return Boolean(order && legacySampleTransfer(order)?.state === 'received')
+}
+
 export function filledSampleWorkOrders(
   orders: readonly DraftSampleWorkOrder[] | null | undefined,
 ) {
-  return (orders ?? []).filter((order) => Boolean(order.url?.trim()))
+  const recorded = (orders ?? []).filter(hasSampleWorkOrder)
+  if (recorded.some(order => legacySampleTransfer(order))) recorded.sort((left, right) => left.round - right.round)
+  return recorded
 }
 
 export function latestFilledSampleWorkOrder(
@@ -202,8 +225,8 @@ export function canPassLatestSampleWorkOrder(
 
 export function addNextSampleWorkOrder(orders: DraftSampleWorkOrder[]) {
   if (!canAddNextSampleWorkOrder(orders)) return orders
-  if (orders.some((order) => !order.url?.trim())) return orders
-  return [...orders, newSampleWorkOrder(orders.length + 1)]
+  if (orders.some((order) => !hasSampleWorkOrder(order))) return orders
+  return [...orders, newSampleWorkOrder(Math.max(0, ...orders.map(order => order.round)) + 1)]
 }
 
 export function failLatestSampleWorkOrder(
@@ -214,14 +237,14 @@ export function failLatestSampleWorkOrder(
   const failReason = reason.trim()
   if (!failReason) return orders
   const latest = latestFilledSampleWorkOrder(orders)
-  if (!latest || orders.some((order) => !order.url?.trim())) return orders
+  if (!latest || orders.some((order) => !hasSampleWorkOrder(order))) return orders
   return [
     ...orders.map((order) =>
       order.id === latest.id
         ? { ...order, failReason, passed: false, passedAt: null }
         : order,
     ),
-    newSampleWorkOrder(orders.length + 1),
+    newSampleWorkOrder(Math.max(0, ...orders.map(order => order.round)) + 1),
   ]
 }
 
@@ -245,9 +268,9 @@ export function withPendingNextSampleWorkOrder(
     latest?.shipped &&
     !latest.passed &&
     latest.failReason.trim() &&
-    !list.some((order) => !order.url?.trim())
+    !list.some((order) => !hasSampleWorkOrder(order))
   ) {
-    return [...list, newSampleWorkOrder(list.length + 1)]
+    return [...list, newSampleWorkOrder(Math.max(0, ...list.map(order => order.round)) + 1)]
   }
   return list
 }
@@ -260,14 +283,18 @@ function sampleShipmentRecorded(shipped: unknown, returnedAt: unknown) {
 export function sanitizeSampleWorkOrders(
   orders: readonly DraftSampleWorkOrder[] | null | undefined,
 ) {
-  return filledSampleWorkOrders(orders).map((order, index) => {
-    const shipped = sampleShipmentRecorded(order.shipped, order.returnedAt)
+  const recorded = filledSampleWorkOrders(orders)
+  const preserveRounds = recorded.some(order => legacySampleTransfer(order))
+  return recorded.map(({ legacyTransfer, ...order }, index) => {
+    const transfer = legacySampleTransfer({ ...order, legacyTransfer })
+    const shipped = sampleShipmentRecorded(!transfer && order.shipped, order.returnedAt)
     return {
       ...order,
-      round: index + 1,
+      ...(transfer ? { legacyTransfer: transfer } : {}),
+      round: preserveRounds ? order.round : index + 1,
       name: order.name.trim(),
       shipped,
-      shippedAt: order.url?.trim() ? (order.shippedAt ?? null) : null,
+      shippedAt: order.shippedAt ?? null,
       returnedAt: shipped && order.returnedAt ? order.returnedAt : null,
       receivedAt: order.receivedAt ?? null,
       passed: Boolean((shipped || order.receivedAt) && order.passed),
@@ -283,7 +310,7 @@ export function sanitizeSampleWorkOrders(
 export function legacyWorkOrderFields(
   orders: readonly DraftSampleWorkOrder[] | null | undefined,
 ) {
-  const latest = latestFilledSampleWorkOrder(orders)
+  const latest = filledSampleWorkOrders(orders).reverse().find(order => order.url?.trim())
   return {
     sampleWorkOrderUrl: latest?.url ?? null,
     sampleWorkOrderName: latest?.name ?? '',
@@ -297,7 +324,7 @@ export function setSampleWorkOrderShipped(
   at = new Date().toISOString(),
 ) {
   return orders.map((order) => {
-    if (order.id !== id) return order
+    if (order.id !== id || wasLegacySampleReceived(order)) return order
     return {
       ...order,
       shipped,
@@ -349,7 +376,7 @@ export function attachSampleWorkOrderFile(
   const name = file.name.trim()
   const list = orders?.length ? orders.map((order) => ({ ...order })) : [newSampleWorkOrder(1)]
   if (!url) return list
-  const pendingIndex = list.findIndex((order) => !order.url?.trim())
+  const pendingIndex = list.findIndex((order) => !hasSampleWorkOrder(order))
   const attached = {
     url,
     name,
@@ -397,7 +424,7 @@ export function requestNextSampleRound(
   const url = file.url.trim()
   const name = file.name.trim()
   if (!url || !latest?.url || !latest.returnedAt || latest.passed || latest.failReason.trim()) return list
-  if (list.some((order) => !order.url?.trim())) return list
+  if (list.some((order) => !hasSampleWorkOrder(order))) return list
   const round = Math.max(0, ...list.map((order) => order.round)) + 1
   return [
     ...list,
@@ -448,9 +475,10 @@ export function patchSampleWorkOrder(
 ) {
   return orders.map((order) => {
     if (order.id !== id) return order
+    if (legacySampleTransfer(order) && patch.url?.trim()) throw new Error('기존 전달 기록은 보존하고 다음 차수에 파일을 등록해 주세요.')
     if (order.receivedAt && patch.url !== undefined && patch.url !== order.url) throw new Error('수령한 샘플의 작업지시서는 바꿀 수 없습니다. 다음 차수를 등록해 주세요.')
     const next = { ...order, ...patch }
-    if (!next.url?.trim()) {
+    if (!hasSampleWorkOrder(next)) {
       next.url = null
       next.name = ''
       next.shipped = false
@@ -470,10 +498,11 @@ export function removeSampleWorkOrder(
   id: string,
 ) {
   const removed = orders.find((order) => order.id === id)
+  if (removed && legacySampleTransfer(removed)) return orders
   const next = orders.filter((order) => order.id !== id)
   if (next.length === 0) return [newSampleWorkOrder(1)]
-  const remapped = next.map((order, index) => ({ ...order, round: index + 1 }))
-  if (removed && !removed.url?.trim()) {
+  const remapped = next.some(order => legacySampleTransfer(order)) ? next : next.map((order, index) => ({ ...order, round: index + 1 }))
+  if (removed && !hasSampleWorkOrder(removed)) {
     const last = remapped[remapped.length - 1]
     if (last?.failReason.trim()) {
       return remapped.map((order, index) =>
@@ -524,21 +553,24 @@ function parseSampleWorkOrder(value: unknown): DraftSampleWorkOrder | null {
   const row = value as Record<string, unknown>
   const url = typeof row.url === 'string' && row.url.trim() ? row.url : null
   const round = Number(row.round)
-  const receivedAt = url && typeof row.receivedAt === 'string' && !Number.isNaN(Date.parse(row.receivedAt)) ? row.receivedAt : null
-  const shipped = Boolean(url && sampleShipmentRecorded(row.shipped, row.returnedAt))
+  const sampleStage = row.sampleStage === 'final' ? 'final' : 'numbered'
+  const transfer = legacySampleTransfer({ url, round, sampleStage, legacyTransfer: parseLegacySampleTransfer(row.legacyTransfer) })
+  const recorded = Boolean(url || transfer)
+  const receivedAt = recorded && typeof row.receivedAt === 'string' && !Number.isNaN(Date.parse(row.receivedAt)) ? row.receivedAt : null
+  const shipped = recorded && sampleShipmentRecorded(!transfer && row.shipped, row.returnedAt)
   return {
     id: typeof row.id === 'string' && row.id ? row.id : newId(),
-    sampleStage: row.sampleStage === 'final' ? 'final' : 'numbered',
+    sampleStage,
     round: Number.isFinite(round) && round > 0 ? Math.floor(round) : 1,
     url,
+    ...(transfer ? { legacyTransfer: transfer } : {}),
     name: typeof row.name === 'string' ? row.name : '',
     shipped,
     shippedAt:
-      url && typeof row.shippedAt === 'string' && row.shippedAt
+      recorded && typeof row.shippedAt === 'string' && row.shippedAt
         ? row.shippedAt
         : null,
     returnedAt:
-      url &&
       shipped &&
       typeof row.returnedAt === 'string' &&
       row.returnedAt
@@ -546,13 +578,13 @@ function parseSampleWorkOrder(value: unknown): DraftSampleWorkOrder | null {
         : null,
     receivedAt,
     originCountry: typeof row.originCountry === 'string' ? row.originCountry : undefined,
-    passed: Boolean(url && (shipped || receivedAt) && row.passed),
+    passed: Boolean(recorded && (shipped || receivedAt) && row.passed),
     passedAt:
-      url && (shipped || receivedAt) && row.passed && typeof row.passedAt === 'string'
+      recorded && (shipped || receivedAt) && row.passed && typeof row.passedAt === 'string'
         ? row.passedAt
         : null,
     failReason:
-      url && !row.passed && typeof row.failReason === 'string'
+      recorded && !row.passed && typeof row.failReason === 'string'
         ? row.failReason
         : '',
     assigneeId:
@@ -578,7 +610,7 @@ export function draftHasSampleWorkOrder(draft: {
   colors?: { sampleWorkOrderUrl?: string | null }[]
 }) {
   return Boolean(
-    latestFilledSampleWorkOrder(draft.sampleWorkOrders)?.url ||
+    latestFilledSampleWorkOrder(draft.sampleWorkOrders) ||
       draft.sampleWorkOrderUrl?.trim() ||
       draft.colors?.some((color) => color.sampleWorkOrderUrl?.trim()),
   )

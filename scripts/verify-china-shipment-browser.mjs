@@ -20,7 +20,7 @@ const fixture = {
   },
   load(id) {
     if (id === '\0china-shipment-auth') return `
-      const id = new URLSearchParams(location.search).get('scenario') === 'manager' ? 'manager' : 'worker';
+      const id = ['manager','transfer-manager'].includes(new URLSearchParams(location.search).get('scenario')) ? 'manager' : 'worker';
       export const useAuth = () => ({ profile: { id, status: 'active', companyId: 'e0000000-0000-4000-8000-000000000001',
         departmentId: 'bf926822-910c-422f-9c17-5fd3d8ddb3ba', capabilities: [], roles: [] }, session: { user: { id } } });`
     if (id === '\0china-shipment-api') return `
@@ -61,19 +61,29 @@ const fixture = {
         sample('other-person',{name:'배정 불일치 파일',assigneeId:'b',assigneeName:'담당 B'}),
       ],fixed);
       const external = draft('external-draft','PL-EXTERNAL',[sample('external',{originCountry:'CN-EXT'})]);
+      const transferred = (id,overrides={}) => sample(id,{name:'',url:null,shippedAt:null,
+        legacyTransfer:{state:'working',assigneeName:'이관 담당자'},...overrides});
+      const transferDrafts = [
+        draft('transfer-open','PL-TRANSFER',[transferred('transfer-unassigned')]),
+        draft('transfer-other','PL-TRANSFER-OTHER',[transferred('transfer-other',{assigneeId:'a',assigneeName:'담당 A'})]),
+        draft('transfer-history','PL-TRANSFER-HISTORY',[transferred('transfer-history',{legacyTransfer:{state:'received',assigneeName:'이전 담당자'}})]),
+      ];
       const roundKey = (draftId,orderId) => ({draftId,orderId,kind:'sample'});
       const state = window.shipment = {
         order: { draftId: 'draft', orderId: 'sample', draftNo: 'PL-SHIP', kind: 'sample', round: 1,
           nameKo: '발송 검증 상품', owner: '기획 담당', fileName: 'sample.txt', revision: 'initial',
           shippedAt: '2026-10-20T00:00:00Z', assigneeCheckedAt: null, closed: false,
-          ...(scenario === 'pack-worker' || scenario === 'legacy-pack' ? {packId:'pack',managerChecked:false} : {}), ...JSON.parse(sessionStorage.getItem(key) ?? '{}') },
-        calls: [], reads: [], holdCheck: false, failCheck: false, failShip: false, failFile: false, confirmed: false, drafts:[history,assigned,first,serverOnly,mismatch,external],
+          ...(scenario === 'pack-worker' || scenario === 'legacy-pack' ? {packId:'pack',managerChecked:false} : {}),
+          ...(scenario === 'transfer-worker' ? {fileName:null,shippedAt:null,legacyTransfer:{state:'working',assigneeName:'이관 담당자'}} : {}),
+          ...JSON.parse(sessionStorage.getItem(key) ?? '{}') },
+        calls: [], transferCalls: [], orderListCalls: [], fileLookups:0, reads: [], holdCheck: false, failCheck: false, failShip: false, failFile: false, confirmed: false,
+        drafts:scenario==='transfer-manager'?[...transferDrafts,first]:[history,assigned,first,serverOnly,mismatch,external],
       }
       const notice = (id,draftId,orderId,event) => ({ id,draftId,orderId,kind:'sample',event,current:true,readAt:state.reads.includes(id)?'read':null,
         resolvedAt:null,audience:scenario==='manager'?'manager':'worker',title:'샘플 알림',body:event==='reassigned_away'?'새 담당자에게 업무가 넘어갔습니다.':'파일을 확인해 주세요.' });
       const response = data => ({data,error:null});
       export const isSupabaseConfigured = true;
-      const members = ['a','b'].map((id,index)=>({id, displayName:'담당 '+id.toUpperCase(), departmentId:'bf926822-910c-422f-9c17-5fd3d8ddb3ba', status:'active', sort_order:index}));
+      const members = (scenario==='transfer-manager'?['a','b','manager']:['a','b']).map((id,index)=>({id, displayName:'담당 '+id.toUpperCase(), departmentId:'bf926822-910c-422f-9c17-5fd3d8ddb3ba', status:'active', sort_order:index}));
       export function getSupabase() {
         function rpc(name, args) {
           const promise = respond(name,args);
@@ -82,13 +92,21 @@ const fixture = {
         }
         async function respond(name, args) {
           const order = state.order
+          if (name === 'get_my_china_work_orders') {
+            state.orderListCalls.push(args ?? null);
+            if (args?.p_include_legacy && !scenario?.startsWith('transfer-')) {
+              return {data:null,error:{code:scenario==='legacy-pack'?'42883':'PGRST202',message:'함수 오버로드 미설치'}};
+            }
+            if (scenario?.startsWith('transfer-') && args?.p_include_legacy!==true) throw Error('legacy opt-in missing');
+          }
+          if (name === 'get_my_china_work_orders' && scenario==='transfer-manager') return response({role:'manager',sampleWorkflowAvailable:false,orders:[],revision:state.drafts.map(d=>d.updatedAt).join(',')});
           if (name === 'get_my_china_work_orders') return response(scenario==='manager'?{
             role:'manager', sampleWorkflowAvailable:true, orders:[], revision:first.updatedAt+assigned.updatedAt,
             pendingAssignmentDraftIds:[serverOnly.id,mismatch.id,...(first.specs.chinaWorkAssignment?[]:[first.id])],
             managerInitialReceiptRounds:first.sampleWorkOrders[0].fileCheckedAt?[]:[roundKey(first.id,'first')],
             managerPendingRounds:[roundKey(serverOnly.id,'server-active'),...(state.confirmed?[]:[roundKey(assigned.id,'shipped')])],
             workloads:members.map(member=>({profileId:member.id,sampleOpen:0,sampleResting:0,materialOpen:0,materialResting:0})),
-          }:{role:'worker', sampleWorkflowAvailable:scenario!==null && scenario!=='legacy-pack',orders:[{...order}]});
+          }:{role:'worker', sampleWorkflowAvailable:scenario!==null && scenario!=='legacy-pack' && scenario!=='transfer-worker',orders:[{...order}]});
           if (name === 'list_my_china_sample_notices') return response(scenario==='manager'
             ?[notice('first-notice',first.id,'first','assignment_required'),notice('pending',assigned.id,'shipped','submitted')]
             :[notice('new',order.draftId,order.orderId,'assigned'),notice('away',order.draftId,order.orderId,'reassigned_away')]);
@@ -97,7 +115,21 @@ const fixture = {
           if (name === 'list_china_sample_work_order_versions') return response([{id:'previous',packId:null,url:'data:text/plain,old',fileName:'이전 단일 파일.txt',publishedAt:'2026-10-21',current:false}]);
           if (name === 'list_org_chart_members') return response(members.map(member=>({id:member.id,display_name:member.displayName,department_id:member.departmentId,status:'active'})));
           if (name === 'list_company_attendance_exempt') return response([]);
-          if (name === 'get_my_china_work_order_file') return response(state.failFile ? '/failed.txt' : 'data:text/plain,work-order');
+          if (name === 'get_my_china_work_order_file') { state.fileLookups++; return response(state.failFile ? '/failed.txt' : 'data:text/plain,work-order'); }
+          if (scenario==='transfer-manager' && name==='apply_china_work_order') {
+            const draft = state.drafts.find(d=>d.id===args.p_draft);
+            const row = draft?.sampleWorkOrders.find(sample=>sample.id===args.p_order);
+            if(!row || args.p_kind!=='sample' || args.p_revision!==draft.updatedAt || row.legacyTransfer.state!=='working' || row.shipped) throw Error('invalid transfer action');
+            state.transferCalls.push([args.p_order,args.p_action,args.p_assignee]);
+            if(args.p_action==='assign' && members.some(member=>member.id===args.p_assignee)) {
+              row.assigneeId=args.p_assignee;row.assigneeName=members.find(member=>member.id===args.p_assignee).displayName;row.assigneeCheckedAt=null;
+            } else if(row.assigneeId!=='manager') throw Error('not own transfer');
+            else if(args.p_action==='check') row.assigneeCheckedAt='2026-12-01T00:00:00Z';
+            else if(args.p_action==='ship' && row.assigneeCheckedAt) {row.returnedAt='2026-12-02T00:00:00Z';row.shipped=true;}
+            else throw Error('invalid transfer state');
+            draft.updatedAt=new Date().toISOString();
+            return response(null);
+          }
           if (name === 'receive_sample_work_order_pack') {
             state.calls.push('receive_pack');
             if(scenario==='manager'){first.sampleWorkOrders[0].fileCheckedAt='received';first.updatedAt='2026-11-04T00:00:00Z';}
@@ -254,6 +286,7 @@ try {
   await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '전체 받기', exact: true }).click()])
   await page.getByText('총괄 받기 대기', { exact: true }).waitFor()
   assert.equal(await ship.isDisabled(), true, '구 서버는 기존 총괄 받기 조건 유지')
+  assert.deepEqual(await page.evaluate(() => window.shipment.orderListCalls.slice(0, 2)), [{p_include_legacy:true}, null])
 
   await page.goto(`${origin}/china/work-orders?scenario=worker&sampleNotice=away`)
   const away = page.getByRole('dialog', { name: '작업지시서 인계 안내' })
@@ -331,8 +364,56 @@ try {
   await assigned.getByText('발송 당시 담당자 · 이전 담당자', {exact:true}).waitFor()
   assert.equal(await assigned.getByRole('combobox',{name:'담당자'}).count(),0)
   assert.deepEqual(await page.evaluate(() => window.shipment.calls), ['confirm','handoff'])
+
+  await page.goto(`${origin}/china/work-orders?scenario=transfer-manager`)
+  const unassignedTransfer = page.getByRole('rowgroup', { name: 'PL-TRANSFER 상품 묶음' })
+  const otherTransfer = page.getByRole('rowgroup', { name: 'PL-TRANSFER-OTHER 상품 묶음' })
+  const historicalTransfer = page.getByRole('rowgroup', { name: 'PL-TRANSFER-HISTORY 상품 묶음' })
+  await historicalTransfer.getByText('본사 수령 완료', { exact: true }).waitFor()
+  assert.match(await page.getByRole('button', { name: /샘플 현황/ }).innerText(), /2/)
+  assert.equal(await historicalTransfer.getByRole('button', { name: /발송 하기|업무 배정|기존 지시서 확인/ }).count(), 0)
+  await overview.getByRole('button', { name: '새로운 지시서', exact: true }).click()
+  await unassignedTransfer.getByText('기존 방식으로 전달', { exact: true }).waitFor()
+  assert.equal(await historicalTransfer.count(), 0)
+  await unassignedTransfer.getByRole('combobox', { name: '담당자', exact: true }).selectOption('manager')
+  await unassignedTransfer.getByRole('button', { name: '업무 배정', exact: true }).click()
+  await unassignedTransfer.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: /담당 A/ }).click()
+  await otherTransfer.getByText('기존 방식으로 전달', { exact: true }).waitFor()
+  assert.equal(await otherTransfer.getByRole('button', { name: /발송 하기|기존 지시서 확인/ }).count(), 0)
+  await otherTransfer.getByRole('button', { name: '상세', exact: true }).click()
+  await detail.getByText('담당자 변경', { exact: true }).click()
+  await detail.getByRole('combobox', { name: '새 담당자', exact: true }).selectOption('manager')
+  await detail.getByRole('button', { name: '담당자 변경 저장', exact: true }).click()
+  await detail.getByRole('button', { name: '기존 지시서 확인', exact: true }).waitFor()
+  await detail.getByRole('button', { name: '닫기', exact: true }).click()
+  await otherTransfer.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: /담당 MANAGER/ }).click()
+  await otherTransfer.getByText('기존 지시서 확인 대기', { exact: true }).waitFor()
+  const managerShip = unassignedTransfer.getByRole('button', { name: '발송 하기', exact: true })
+  assert.equal(await managerShip.isDisabled(), true)
+  await unassignedTransfer.getByRole('button', { name: '기존 지시서 확인', exact: true }).click()
+  await unassignedTransfer.getByText('작업 중', { exact: true }).waitFor()
+  await managerShip.click()
+  await unassignedTransfer.getByText(/본사로 이동 중/).waitFor()
+  assert.deepEqual(await page.evaluate(() => window.shipment.transferCalls), [
+    ['transfer-unassigned','assign','manager'], ['transfer-other','assign','manager'],
+    ['transfer-unassigned','check',null], ['transfer-unassigned','ship',null],
+  ])
+
+  await page.goto(`${origin}/china/work-orders?scenario=transfer-worker`)
+  await page.getByRole('button', { name: '상세', exact: true }).click()
+  await detail.getByText('기존 방식으로 전달', { exact: true }).waitFor()
+  const workerShip = detail.getByRole('button', { name: '발송 하기', exact: true })
+  assert.equal(await workerShip.isDisabled(), true)
+  await detail.getByRole('button', { name: '기존 지시서 확인', exact: true }).click()
+  await detail.getByText('작업 중', { exact: true }).waitFor()
+  await workerShip.click()
+  await detail.getByText(/본사로 이동 중/).waitFor()
+  assert.deepEqual(await page.evaluate(() => [window.shipment.calls, window.shipment.fileLookups]), [['check','ship'],0])
+  assert.equal(await page.evaluate(() => window.shipment.orderListCalls.every(args => args?.p_include_legacy === true)), true)
   assert.deepEqual(errors, [])
-  console.log('China shipment browser: overview priority, mixed/invalid assignments, receipt and shipping transitions, legacy compatibility, mobile and detail handoff passed')
+  console.log('China shipment browser: current file flow, legacy server, transfer assignment/reassignment and own check/ship with sample workflow disabled passed')
 } catch (error) {
   if (page) console.error({ pageErrors: errors, pageText: await page.locator('body').innerText().catch(() => '') })
   throw error

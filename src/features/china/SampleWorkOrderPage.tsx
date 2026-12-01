@@ -24,6 +24,8 @@ import {
 } from '@/lib/drafts/sample-work-order'
 import { useAuth } from '@/lib/supabase/auth'
 import { getMyChinaWorkOrders } from '@/lib/supabase/china-assigned-work-orders'
+import { getSupabase } from '@/lib/supabase/client'
+import { diagnosticQuery } from '@/lib/supabase/diagnostic-query'
 import { readPollInterval, sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { samplePackId } from '@/lib/supabase/sample-work-order-packs'
 import type { ProductDraft } from '@/lib/types'
@@ -34,7 +36,7 @@ import { ChinaAssignedWorkOrders } from './ChinaAssignedWorkOrders'
 import { ChinaSampleOrderDetail, type ChinaSampleDetail, type ChinaSampleNoticeDetail } from './ChinaSampleOrderDetail'
 import { useChinaSampleNotices } from './use-china-sample-notices'
 import { chinaSampleRoundKey, type WorkOrderGroup, type WorkOrderRow } from './work-order-types'
-import { chinaSampleOverview, chinaSampleRoundClosed, chinaSampleRoundLabels, classifyChinaSampleGroup, legacyChinaRoundHandedOff, type ChinaSampleView } from './china-sample-overview'
+import { chinaSampleOverview, chinaSampleRoundClosed, chinaSampleRoundLabel, classifyChinaSampleGroup, legacyChinaRoundHandedOff, type ChinaSampleView } from './china-sample-overview'
 
 type WorkOrderTab = 'all' | 'open' | 'done'
 
@@ -69,6 +71,7 @@ function flattenDraftWorkOrders(draft: ProductDraft): WorkOrderRow[] {
       stageLabel: sampleOrderLabel(order, allSamples),
       rowId: order.id,
       url: order.url,
+      legacyTransfer: !order.url?.trim() && order.sampleStage !== 'final' ? order.legacyTransfer : undefined,
       fileName: workOrderFileName(order.name),
       shipped: Boolean(order.shipped),
       shippedAt: order.shippedAt,
@@ -141,11 +144,14 @@ function assigneeUncheckedPlans(groups: readonly WorkOrderGroup[], workflow: boo
   const counts = new Map<string, number>()
   for (const group of groups) {
     const assignment = group.draft.specs.chinaWorkAssignment
-    const assigneeId = assignment?.assigneeId
-    if (!assigneeId || group.draft.status === 'confirmed') continue
-    const pending = group.rows.some(row => row.assigneeId === assigneeId && (workflow || legacyChinaRoundHandedOff(row, assignment.assignedAt)) && Boolean(row.url) && !chinaSampleRoundClosed(row) && !row.assigneeCheckedAt)
-    if (!pending) continue
-    counts.set(assigneeId, (counts.get(assigneeId) ?? 0) + 1)
+    if (group.draft.status === 'confirmed') continue
+    const pending = new Set<string>()
+    for (const row of group.rows) {
+      if (!row.assigneeId || chinaSampleRoundClosed(row) || row.assigneeCheckedAt) continue
+      if (row.legacyTransfer?.state === 'working' || (row.url && row.assigneeId === assignment?.assigneeId
+        && (workflow || legacyChinaRoundHandedOff(row, assignment.assignedAt)))) pending.add(row.assigneeId)
+    }
+    for (const assigneeId of pending) counts.set(assigneeId, (counts.get(assigneeId) ?? 0) + 1)
   }
   return counts
 }
@@ -160,6 +166,17 @@ function searchWorkOrders(group: WorkOrderGroup, keyword: string) {
   ].some(value => value.toLowerCase().includes(keyword))
 }
 
+async function getChinaWorkOrdersWithTransfers() {
+  try {
+    return await diagnosticQuery<Awaited<ReturnType<typeof getMyChinaWorkOrders>>>('app', 'china_assigned_work_list',
+      getSupabase().rpc('get_my_china_work_orders', { p_include_legacy: true }))
+  } catch (error) {
+    const code = (error as { cause?: { code?: string } }).cause?.code
+    if (code === 'PGRST202' || code === '42883') return getMyChinaWorkOrders()
+    throw error
+  }
+}
+
 export function CompanySampleWorkOrderPage() {
   useRenderWatch('CompanySampleWorkOrderPage')
   const { profile, session } = useAuth()
@@ -171,7 +188,7 @@ export function CompanySampleWorkOrderPage() {
   const enabled = Boolean(accountId && profile?.id === accountId && profile.status === 'active')
   const screen = useQuery({
     queryKey: ['china-work-screen', accountId],
-    queryFn: getMyChinaWorkOrders,
+    queryFn: getChinaWorkOrdersWithTransfers,
     ...sharedReadPolicy,
     enabled,
     refetchInterval: readPollInterval(30_000, active && enabled),
@@ -215,7 +232,7 @@ function managerDetail(row: WorkOrderRow, status: string): ChinaSampleDetail {
   return {
     draftId: row.draft.id, draftNo: row.draft.draftNo, productName: row.draft.nameKo || row.draft.nameEn,
     kind: row.kind, orderId: row.rowId, stageLabel: row.stageLabel, fileName: row.fileName,
-    packId: samplePackId(row.url), legacyUrl: row.url, managerRound: row,
+    packId: samplePackId(row.url), legacyUrl: row.url, legacyTransfer: row.url ? undefined : row.legacyTransfer, managerRound: row,
     status, note: chinaSampleRoundClosed(row) ? row.failReason : row.focusReason,
   }
 }
@@ -256,7 +273,7 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
       .flatMap(flattenDraftWorkOrders).map(row => {
         if (!sampleWorkflow) return row
         const key = chinaSampleRoundKey({ draftId: row.draft.id, orderId: row.rowId, kind: row.kind })
-        const initialReceipt = !row.fileCheckedAt && awaitingFirst.has(key)
+        const initialReceipt = Boolean(row.url && !row.fileCheckedAt && awaitingFirst.has(key))
         return { ...row, managerPending: pending.has(key), initialReceipt }
       }))
   }, [draftsQuery.data, managerPendingRounds, managerInitialReceiptRounds, sampleWorkflow])
@@ -276,6 +293,9 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
     })
   }, [workOrderGroups, listTab])
   const pendingAssignments = useMemo(() => new Set(pendingAssignmentDraftIds), [pendingAssignmentDraftIds])
+  const legacyPendingDraftIds = useMemo(() => workOrderGroups.filter(group =>
+    group.draft.status !== 'confirmed' && group.rows.some(row => row.legacyTransfer?.state === 'working' && !row.assigneeId && !chinaSampleRoundClosed(row)),
+  ).map(group => group.draft.id), [workOrderGroups])
   const keyword = search.trim().toLowerCase()
 
   return (
@@ -286,7 +306,8 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
       />
 
       <ChinaWorkOrderTabs workloads={workloads} unchecked={unchecked} unreceived={unreceived} sampleWorkflow={sampleWorkflow}
-        pendingAssignmentDraftIds={pendingAssignmentDraftIds} sampleNoticeId={noticeDetail?.id} priceDrafts={draftsQuery.data} brandById={brandById}>
+        pendingAssignmentDraftIds={pendingAssignmentDraftIds} legacyPendingDraftIds={legacyPendingDraftIds}
+        sampleNoticeId={noticeDetail?.id} priceDrafts={draftsQuery.data} brandById={brandById}>
       {({ assigneeId, eligibleAssigneeIds, selfAssigneeId }) => {
       const overviewGroups = workOrderGroups.map(group => classifyChinaSampleGroup(group, sampleWorkflow, eligibleAssigneeIds, pendingAssignments.has(group.draft.id)))
       const detailRow = detailKey && notice?.event !== 'reassigned_away' ? overviewGroups
@@ -297,14 +318,16 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
         if (sampleWorkflow) {
           const assigned = assignedTo && !pendingAssignments.has(group.draft.id)
             && (!eligibleAssigneeIds || eligibleAssigneeIds.has(assignedTo)) ? assignedTo : null
-          return assigned === assigneeId ? [group] : []
+          const rows = group.rows.filter(row => row.legacyTransfer ? row.assigneeId === assigneeId : assigned === assigneeId)
+          return rows.length ? [{ ...group, rows }] : []
         }
-        if (assignedTo !== assigneeId) return []
-        const rows = group.rows.filter(row => legacyChinaRoundHandedOff(row, assignment?.assignedAt))
+        const rows = group.rows.filter(row => row.legacyTransfer ? row.assigneeId === assigneeId
+          : assignedTo === assigneeId && legacyChinaRoundHandedOff(row, assignment?.assignedAt))
         return rows.length ? [{ ...group, rows }] : []
       })).filter(group => searchWorkOrders(group, keyword))
       const currentDetailAssignment = detailRow?.draft.specs.chinaWorkAssignment?.assigneeId
-      const canReassign = Boolean(sampleWorkflow && detailRow?.china && detailRow.draft.status !== 'confirmed' && currentDetailAssignment
+      const canReassign = Boolean(sampleWorkflow && detailRow?.china && !detailRow.legacyTransfer
+        && detailRow.draft.status !== 'confirmed' && currentDetailAssignment
         && (detailRow.overviewState === 'waiting' || detailRow.overviewState === 'working' || !pendingAssignments.has(detailRow.draft.id))
         && (!eligibleAssigneeIds || eligibleAssigneeIds.has(currentDetailAssignment)))
       const scopedRounds = scopedGroups.reduce((count, group) => count + group.rows.length, 0)
@@ -338,7 +361,7 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
           : overviewView === 'active' ? '진행 중인 작업지시서가 없습니다.' : overviewView === 'unassigned' ? '배정할 작업지시서가 없습니다.' : '등록된 작업지시서가 없습니다.'
       } />
       {active && (noticeDetail || selectedRound) && <ChinaSampleOrderDetail key={noticeDetail?.id ?? selectedRound}
-        detail={detailRow ? managerDetail(detailRow, chinaSampleRoundLabels[detailRow.overviewState ?? 'history']) : undefined} notice={notice} canReassign={canReassign}
+        detail={detailRow ? managerDetail(detailRow, chinaSampleRoundLabel(detailRow)) : undefined} notice={notice} canReassign={canReassign}
         selfAssigneeId={selfAssigneeId}
         loading={noticeDetail?.loading || draftsQuery.isPending} loadError={noticeDetail?.loadError || draftsQuery.isError}
         retry={() => { refreshWorkOrders(); noticeDetail?.retry() }} onClose={noticeDetail?.onClose ?? (() => setSelectedRound(null))} />}

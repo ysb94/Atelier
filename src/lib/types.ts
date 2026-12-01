@@ -270,6 +270,8 @@ export type DraftSampleWorkOrder = {
   round: number
   /** data URL */
   url: string | null
+  /** 서버가 이관한 첨부 없는 일반 샘플의 전달 기록. */
+  legacyTransfer?: { state: 'working' | 'received'; assigneeName: string }
   name: string
   shipped: boolean
   /** 작업지시서를 올려 중국팀에 요청한 시각 */

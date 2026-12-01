@@ -19,7 +19,7 @@ import { colorSampleLineStatus, resolveColorSampleRounds } from '@/lib/drafts/dr
 import { CHINA_TEAM_DESTINATION, sampleCountry, sampleReadyForNextStage } from '@/lib/drafts/sample-receipt'
 import { colorSampleLabel, sampleOrderLabel } from '@/lib/drafts/sample-registration'
 import { currentDraftManualPrice, draftPriceDestinationLabel, type DraftPriceDestinationChoice } from '@/lib/drafts/manual-price'
-import { sheetRegisteredDay } from '@/lib/drafts/sample-work-order'
+import { filledSampleWorkOrders, sheetRegisteredDay } from '@/lib/drafts/sample-work-order'
 import { readFileAsDataUrl } from '@/lib/images'
 import type { DraftInformationTemporaryStore } from '@/lib/supabase/draft-information-temporary'
 import type { DraftColorEdit } from '@/lib/supabase/product-drafts'
@@ -29,7 +29,7 @@ import { UNASSIGNED_DRAFT_FOLDER_LABEL } from './draft-folder-filter'
 import { formatReleaseGroupLabel } from './release-schedule-preview'
 import { useDraftLoading } from './DraftLoading'
 import './draft-board.css'
-import { chinaDraftSampleStatus, DraftSampleProgress } from './DraftSampleProgress'
+import { chinaDraftSampleStatus, DraftSampleProgress, legacyDraftSampleStatus } from './DraftSampleProgress'
 import { DraftColorSampleProgress } from './DraftColorSampleProgress'
 import { DraftPriceRequestButton, type DraftPriceControls } from './DraftPriceRequestButton'
 import { DraftInformationPanel } from './DraftInformationPanel'
@@ -839,9 +839,7 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
   onSetColorSampleDone: (colorId: string, done: boolean) => Promise<void>
   onToggleConfirm: (flag: DraftConfirmFlag, next: boolean) => Promise<void>
 }) {
-  const orders = [...(draft.sampleWorkOrders ?? [])]
-    .filter((order) => order.url?.trim())
-    .sort((a, b) => a.round - b.round)
+  const orders = filledSampleWorkOrders(draft.sampleWorkOrders).sort((a, b) => a.round - b.round)
   const latestOrder = orders[orders.length - 1]
   const colorRounds = resolveColorSampleRounds(draft)
   const sampleReady = sampleReadyForNextStage(latestOrder) || colorRounds.length > 0
@@ -855,7 +853,8 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
   let sampleStatus = '등록 전'
   if (currentSample) {
     const china = sampleCountry(currentSample.originCountry || draft.originCountry).code === 'CN'
-    if (china) sampleStatus = chinaDraftSampleStatus(currentSample)
+    if (latestOrder && currentSample === latestOrder && !latestOrder.url?.trim()) sampleStatus = legacyDraftSampleStatus(latestOrder)
+    else if (china) sampleStatus = chinaDraftSampleStatus(currentSample)
     else if (currentSample.receivedAt) sampleStatus = '수령 완료'
     else if (currentSample.passed) sampleStatus = '이전 기록'
     else sampleStatus = '수령 대기'
