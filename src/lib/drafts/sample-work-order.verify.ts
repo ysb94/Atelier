@@ -9,6 +9,7 @@ import {
   canPassLatestSampleWorkOrder,
   draftHasSampleWorkOrder,
   failLatestSampleWorkOrder,
+  hasSampleWorkOrder,
   latestFilledSampleWorkOrder,
   legacyWorkOrderFields,
   normalizeSampleWorkOrders,
@@ -21,6 +22,7 @@ import {
   sheetRegisteredDay,
   samplePhase,
   sampleTripSpanDays,
+  sampleWorkOrderStartDate,
   samplePhaseLabel,
   sampleWorkOrderLabel,
   sanitizeSampleWorkOrders,
@@ -28,6 +30,7 @@ import {
   setLatestSampleWorkOrderShipped,
   setSampleWorkOrderShipped,
   withPendingNextSampleWorkOrder,
+  wasLegacySampleReceived,
 } from './sample-work-order'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -35,6 +38,28 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 assert(sampleWorkOrderLabel(2) === '2차', '차수 라벨')
+
+const transferred = normalizeSampleWorkOrders([
+  { id: 'old-2', round: 2, legacyTransfer: { state: 'received', assigneeName: ' 담당자 ' }, passed: true },
+  { id: 'invalid-3', round: 3, legacyTransfer: { state: 'unexpected', assigneeName: '담당자' } },
+  { id: 'final-4', round: 4, sampleStage: 'final', legacyTransfer: { state: 'received', assigneeName: '담당자' } },
+  { id: 'invalid-round', round: 1.5, legacyTransfer: { state: 'working', assigneeName: '담당자' } },
+])
+const carried = transferred[0]!
+assert(transferred.length === 1 && hasSampleWorkOrder(carried) && wasLegacySampleReceived(carried), '유효한 일반 샘플 전달 기록만 포함')
+assert(carried.round === 2 && carried.url === null && carried.legacyTransfer?.assigneeName === ' 담당자 ', '원래 차수와 담당자 원문을 보존')
+assert(!carried.passed && !carried.receivedAt && !carried.returnedAt && !carried.shippedAt, '날짜 없는 기수령을 합격이나 날짜로 기록하지 않음')
+assert(!legacyWorkOrderFields(transferred).sampleWorkOrderUrl && draftHasSampleWorkOrder({ sampleWorkOrders: transferred }), '지시서 URL 없이 등록 이력만 존재')
+assert(!wasLegacySampleReceived({ ...carried, url: 'data:text/plain,real' }), '실첨부 샘플은 기존 파일 상태를 사용')
+
+const workingTransfer = { round: 2, legacyTransfer: { state: 'working', assigneeName: '시트 담당자' } }
+const serverAssignment = { assigneeId: 'assigned-worker', assigneeName: ' 등록 직원 ', assigneeCheckedAt: '2026-11-27T09:00:00Z', fileCheckedAt: '2026-11-27T08:00:00Z' }
+const assignedTransfer = normalizeSampleWorkOrders([{ ...workingTransfer, ...serverAssignment }])[0]!
+assert(assignedTransfer.assigneeId === serverAssignment.assigneeId && assignedTransfer.assigneeName === '등록 직원', '파일 없는 승인 회차의 서버 배정을 읽음')
+assert(assignedTransfer.assigneeCheckedAt === serverAssignment.assigneeCheckedAt && !assignedTransfer.fileCheckedAt, '담당자 확인과 파일 확인을 구분')
+const unassignedTransfer = normalizeSampleWorkOrders([workingTransfer])[0]!
+assert(!unassignedTransfer.assigneeId && !unassignedTransfer.assigneeName && !unassignedTransfer.assigneeCheckedAt, '시트 이름만 있는 회차에서 실제 배정을 추정하지 않음')
+assert(!normalizeSampleWorkOrders([{ round: 1, ...serverAssignment }])[0]?.assigneeId, '파일과 이관 기록이 없는 회차의 배정 값은 사용하지 않음')
 
 const attached = attachSampleWorkOrderFile(
   [],
@@ -253,4 +278,17 @@ assert(sampleHistoryDay('2026-10-28 19:17:23.538142+09') === sampleHistoryDay(is
 assert(sheetDay('2026-10-28') === '10.28', '기존 날짜 전용 입력은 그대로 표시')
 assert(sampleHistoryDay('2026-02-30') === '', '유효하지 않은 날짜를 임의 날짜로 만들지 않는다')
 assert(sampleHistoryDay('') === '' && sheetDay(null) === '' && sampleElapsedDays('잘못된 날짜') === null, '누락·잘못된 값은 비워 둔다')
+
+const transferredWork = { state: 'working' as const, assigneeName: '담당자', sourceDate: '2026-11-15' }
+const decemberFirst = new Date(2026, 11, 1, 12)
+const movedOn = sampleWorkOrderStartDate(null, transferredWork)
+assert(movedOn === '2026-11-15' && sampleElapsedDays(movedOn, decemberFirst) === 16, '진행 중인 시트 전달일부터 16일')
+assert(sampleHistoryDay(movedOn) === '2026.11.15', '기존 회차 날짜 형식 사용')
+assert(sampleWorkOrderStartDate(undefined, { ...transferredWork, sourceDate: undefined }) === null, '전달일이 없으면 경과일 날짜 없음')
+assert(sampleWorkOrderStartDate(null, { ...transferredWork, sourceDate: '2026-02-30' }) === null, '잘못된 시트 날짜를 사용하지 않음')
+assert(sampleWorkOrderStartDate(null, { ...transferredWork, state: 'received' }) === null, '수령·완료 이관 회차에는 시트 전달일을 사용하지 않음')
+const actualRegistration = '2026-11-20 08:00:00.123456+00'
+assert(sampleWorkOrderStartDate(actualRegistration, transferredWork) === actualRegistration, '실제 등록 시각을 먼저 사용')
+assert(sampleElapsedDays(sampleWorkOrderStartDate(actualRegistration, transferredWork), decemberFirst) === 11, '기존 실제 등록 시각을 기준으로 경과일 계산')
+assert(sampleWorkOrderStartDate(actualRegistration, { ...transferredWork, state: 'received' }) === actualRegistration, '실제 등록일은 수령 기록에서 유지')
 console.log('sample-work-order.verify ok')

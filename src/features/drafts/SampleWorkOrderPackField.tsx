@@ -19,10 +19,11 @@ type Props = {
   onCreateDraft?: () => Promise<string>
   onTemporarySaved?: (draft: string) => void
   validateRegistration?: () => void
+  initiallyEditing?: boolean
 }
 
 export function SampleWorkOrderPackField({ label, draftId, slot, side, readOnly, saving, savedFile,
-  onRegister, onCreateDraft, onTemporarySaved, validateRegistration }: Props) {
+  onRegister, onCreateDraft, onTemporarySaved, validateRegistration, initiallyEditing = false }: Props) {
   const cache = useQueryClient()
   const { profile, session } = useAuth()
   const actor = profile?.id === session?.user.id ? profile?.id : undefined
@@ -39,7 +40,7 @@ export function SampleWorkOrderPackField({ label, draftId, slot, side, readOnly,
   const [added, setAdded] = useState<File[]>([])
   const [removed, setRemoved] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState(initiallyEditing && !readOnly)
   const previousId = samplePackId(savedFile?.url)
   const editingDraftId = draftId ?? createdDraftId
   const temporaryKey = [...samplePackPrefix, actor, 'draft', editingDraftId, slot]

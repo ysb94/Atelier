@@ -3,11 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useRenderWatch } from '@/lib/diagnostics'
+import { RELEASE_EXCEPTION_IDS } from '@/lib/company/release-access'
+import { WORKFORCE_COMPANY_ID, verifiedDepartmentWorkParents } from '@/lib/company/workforce-management'
+import { useAuth } from '@/lib/supabase/auth'
 import { listOrgChartMembers, type OrgChartMember } from '@/lib/supabase/profiles'
 import type { ChinaAssigneeWorkload } from '@/lib/supabase/china-assigned-work-orders'
 import {
   addChinaWorkAssignee,
-  CHINA_DEPARTMENT_ID,
+  isChinaWorkDepartment,
   removeChinaWorkAssignee,
   type ChinaWorkAssignee,
 } from '@/lib/supabase/china-work-assignees'
@@ -16,6 +19,25 @@ import { emptyList } from '@/lib/utils'
 function workLeft(workload?: ChinaAssigneeWorkload) {
   if (!workload) return null
   return { open: workload.sampleOpen + workload.materialOpen, resting: workload.sampleResting + workload.materialResting }
+}
+
+export function useChinaAssigneeDirectory() {
+  const { profile, session } = useAuth()
+  const parents = verifiedDepartmentWorkParents(profile)
+  const self = profile && profile.id === session?.user.id && profile.status === 'active'
+    && profile.companyId === WORKFORCE_COMPANY_ID && profile.email !== 'ui-preview@example.invalid'
+    && !RELEASE_EXCEPTION_IDS.some(id => id === profile.id)
+    && isChinaWorkDepartment(profile.departmentId, parents) ? profile : null
+  const query = useQuery({ queryKey: ['org-chart-members'], queryFn: listOrgChartMembers })
+  const members = query.data ?? emptyList<OrgChartMember>()
+  const names = new Map(members.map(member => [member.id, member.displayName?.trim() || '']))
+  const activeIds = new Set(members.filter(member => member.id !== session?.user.id
+    && isChinaWorkDepartment(member.departmentId, parents)).map(member => member.id))
+  if (self) {
+    activeIds.add(self.id)
+    names.set(self.id, self.displayName?.trim() || names.get(self.id) || '')
+  }
+  return { self, query, names, activeIds }
 }
 
 export function ChinaAssigneeManager({
@@ -31,10 +53,7 @@ export function ChinaAssigneeManager({
 }) {
   useRenderWatch('ChinaAssigneeManager')
   const queryClient = useQueryClient()
-  const membersQuery = useQuery({
-    queryKey: ['org-chart-members'],
-    queryFn: () => listOrgChartMembers(),
-  })
+  const { self, query: membersQuery, names, activeIds } = useChinaAssigneeDirectory()
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ['china-work-assignees'] }),
     queryClient.invalidateQueries({ queryKey: ['china-work-screen'] }),
@@ -52,11 +71,9 @@ export function ChinaAssigneeManager({
   })
   const pending = add.isPending || remove.isPending
   const error = add.error ?? remove.error
-  const members = membersQuery.data ?? emptyList<OrgChartMember>()
-  const byId = new Map(members.map(member => [member.id, member]))
   const selected = new Set(assignees.map(row => row.profileId))
-  const candidates = members.filter(member => member.departmentId === CHINA_DEPARTMENT_ID && !selected.has(member.id))
-    .sort((left, right) => (left.displayName ?? '').localeCompare(right.displayName ?? '', 'ko'))
+  const candidates = [...activeIds].filter(id => !selected.has(id))
+    .sort((left, right) => (names.get(left) ?? '').localeCompare(names.get(right) ?? '', 'ko'))
 
   useEffect(() => {
     if (membersQuery.error) console.warn('[china-assignees] 중국팀 목록 조회 실패', { code: 'query' })
@@ -80,10 +97,10 @@ export function ChinaAssigneeManager({
           {membersQuery.isError && <p role="alert" className="py-4 text-sm text-danger">중국팀 목록을 불러오지 못했습니다.</p>}
           {mode === 'add' ? (
             <ul className="divide-y divide-border">
-              {candidates.map(member => (
-                <li key={member.id} className="flex items-center justify-between gap-3 py-2">
-                  <span className="min-w-0 truncate text-sm">{member.displayName?.trim() || '이름 미등록'}</span>
-                  <Button type="button" size="sm" disabled={pending} onClick={() => add.mutate(member.id)}>추가</Button>
+              {candidates.map(id => (
+                <li key={id} className="flex items-center justify-between gap-3 py-2">
+                  <span className="min-w-0 truncate text-sm">{names.get(id) || '이름 미등록'}{id === self?.id && ' (본인)'}</span>
+                  <Button type="button" size="sm" disabled={pending} onClick={() => add.mutate(id)}>추가</Button>
                 </li>
               ))}
               {membersQuery.isSuccess && !candidates.length && <li className="py-4 text-sm text-muted-foreground">추가할 직원이 없습니다.</li>}
@@ -91,7 +108,7 @@ export function ChinaAssigneeManager({
           ) : (
             <ul className="divide-y divide-border">
               {assignees.map(({ profileId }) => {
-                const name = byId.get(profileId)?.displayName?.trim() || '이름을 찾을 수 없음'
+                const name = names.get(profileId) || '이름을 찾을 수 없음'
                 const workload = workLeft(workloads.get(profileId))
                 const removable = workload?.open === 0 && workload.resting === 0
                 return (

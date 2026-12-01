@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { emptyDraftInput, newColorRow } from './empty-draft'
 import { attachSampleWorkOrderFile, normalizeSampleWorkOrders, sanitizeSampleWorkOrders, setLatestSampleWorkOrderShipped } from './sample-work-order'
 import { receiveSample } from './sample-receipt'
-import { normalizeColorSampleRounds, receiveColorSample } from './draft-flow'
+import { normalizeColorSampleDone, normalizeColorSampleRounds, receiveColorSample, setColorSampleDone } from './draft-flow'
 import { colorSampleLabel, finalSampleLabel, registerDraftSampleStage, sampleOrderLabel, sampleRegistrationLabel, updateDraftColorSample } from './sample-registration'
 
 const attached = attachSampleWorkOrderFile([], {url:'data:file,first',name:'first.xlsx'}, '2026-10-20T01:00:00Z')
@@ -76,4 +76,52 @@ assert.deepEqual(legacyNext.sampleWorkOrders[0],legacyInput.sampleWorkOrders[0],
 assert.equal(legacyNext.sampleWorkOrders[1]!.passed,false)
 assert.equal(registerDraftSampleStage(legacyInput,'color',file,'중국',at).specs.colorSampleRounds!.length,1,'과거 완료 기록도 진행 가능')
 assert.throws(()=>registerDraftSampleStage({...receivedInput,sampleWorkOrders:shipped},'color',file,'중국'),/실물 수령/)
+assert.equal(colorSampleLabel(0), '컬러 샘플')
+const legacyColors = normalizeColorSampleRounds([{ id: 'color-sheet', round: 0, url: '', originCountry: '중국', legacyTransfer: { state: 'received', assigneeName: '담당자' } }])
+const colorOnly = { ...receivedInput, sampleWorkOrders: [], specs: { ...receivedInput.specs, colorSampleRounds: legacyColors } }
+assert.throws(() => registerDraftSampleStage(colorOnly, 'next', file, '중국'), /실물 수령/, '이관 컬러가 일반 차수의 수령 요건을 바꾸지 않음')
+assert.throws(() => registerDraftSampleStage(colorOnly, 'color', { url: '', name: '' }, '중국'), /파일/, '새 컬러 작업지시서 파일은 필수')
+assert.throws(() => registerDraftSampleStage({ ...colorOnly, colors: [] }, 'color', file, '중국'), /컬러 구성/, '기존 컬러 구성 확인 유지')
+const fileAfterLegacy = registerDraftSampleStage(colorOnly, 'color', file, '한국', at)
+const mergedColorRounds = normalizeColorSampleRounds(JSON.parse(JSON.stringify(fileAfterLegacy.specs.colorSampleRounds)))
+assert.deepEqual(mergedColorRounds.map(round => round.round), [0, 1], '이관 기록 뒤 첫 실제 차수는 1부터')
+assert.deepEqual(mergedColorRounds[0], legacyColors[0], '시트 이관 기록을 등록 후에도 유지')
+assert.equal(mergedColorRounds[1]?.url, file.url)
+assert.equal(mergedColorRounds[1]?.originCountry, '한국')
+assert.equal(mergedColorRounds[1]?.legacyTransfer, undefined)
+const continueRealColor = { ...fileAfterLegacy, specs: { ...fileAfterLegacy.specs, colorSampleRounds: receiveColorSample(mergedColorRounds, mergedColorRounds[1]!.id, '한국', at) } }
+assert.deepEqual(registerDraftSampleStage(continueRealColor, 'color', file, '한국', at).specs.colorSampleRounds?.map(round => round.round), [0, 1, 2])
+assert.throws(() => updateDraftColorSample(colorOnly, 'color-sheet', { file }), /미발송/, '이관 기록에 실제 파일을 덮어쓰지 않음')
+
+const navy = receivedInput.colors[0]!.id
+const ivory = receivedInput.colors[1]!.id
+const firstColorId = returned.specs.colorSampleRounds![0]!.id
+const partiallyChecked = { ...returned, specs: { ...returned.specs, colorSampleDone: { [firstColorId]: [navy, 'removed-color'] } } }
+const nextColorRequest = registerDraftSampleStage(partiallyChecked, 'color', file, '한국', at)
+const nextColorId = nextColorRequest.specs.colorSampleRounds!.at(-1)!.id
+assert.deepEqual(nextColorRequest.specs.colorSampleDone?.[firstColorId], [navy, 'removed-color'], '이전 회차 표시 기록 유지')
+assert.deepEqual(nextColorRequest.specs.colorSampleDone?.[nextColorId], [navy], '기존 완료색만 다음 회차에 전달')
+assert.ok(!nextColorRequest.specs.colorSampleDone?.[nextColorId]?.includes(ivory))
+const receivedNextColor = { ...nextColorRequest, specs: { ...nextColorRequest.specs,
+  colorSampleRounds: receiveColorSample(nextColorRequest.specs.colorSampleRounds!, nextColorId, '한국', at),
+  colorSampleDone: setColorSampleDone(nextColorRequest.specs.colorSampleDone, nextColorId, navy, false) } }
+const afterReviewRequest = registerDraftSampleStage(receivedNextColor, 'color', file, '한국', at)
+const afterReviewId = afterReviewRequest.specs.colorSampleRounds!.at(-1)!.id
+const afterReloadDone = normalizeColorSampleDone(JSON.parse(JSON.stringify(afterReviewRequest.specs.colorSampleDone)))
+assert.deepEqual(afterReloadDone[nextColorId], [], '재검수로 모두 해제한 회차는 명시적 빈 목록 유지')
+assert.deepEqual(afterReloadDone[afterReviewId], [], '이전의 오래된 완료색을 재요청할 때 복원하지 않음')
+assert.deepEqual(afterReloadDone[firstColorId], [navy, 'removed-color'], '최신 회차 해제가 과거 표시를 지우지 않음')
+for (const round of [2, 3]) {
+  const transferred = normalizeSampleWorkOrders([{ id: `old-${round}`, round, legacyTransfer: { state: 'received', assigneeName: '담당자' } }])
+  const transferInput = { ...input, sampleWorkOrders: transferred }
+  assert.throws(() => registerDraftSampleStage(transferInput, 'next', { url: '', name: '' }, '중국', at), /파일/)
+  const registered = registerDraftSampleStage(transferInput, 'next', file, '중국', at)
+  const persisted = normalizeSampleWorkOrders(JSON.parse(JSON.stringify(sanitizeSampleWorkOrders(registered.sampleWorkOrders))))
+  assert.deepEqual(persisted.map(order => order.round), [round, round + 1])
+  assert.deepEqual(persisted[0]!.legacyTransfer, transferred[0]!.legacyTransfer)
+  assert.equal(persisted[0]!.receivedAt, null)
+  assert.equal(persisted[0]!.passed, false)
+  assert.equal(persisted[1]!.url, file.url)
+  assert.equal(persisted[1]!.legacyTransfer, undefined)
+}
 console.log('sample-registration: 차수·최종·컬러 분리, 저장·재조회, 국가·기존 기록 보존, 미수령·중복·무파일 차단 통과')

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/lib/supabase/auth'
+import { verifiedDepartmentWorkParents, workDepartmentId } from '@/lib/company/workforce-management'
 import { getSupabase } from '@/lib/supabase/client'
 import { listOrgChartMembers } from '@/lib/supabase/profiles'
 import { useBasicWorkAccess } from '@/lib/supabase/basic-work-access'
@@ -69,7 +70,10 @@ export function useWorkRequests(owner: WorkRequestOwner, requestId?: string, ski
     enqueue(async()=>{const snapshot=await listWorkRequests(actorId,owner);const current:Record<string,string>={};for(const timer of snapshot.timers)if(timer.mountedAt)current[timer.profileId]=timer.requestId;const next=typeof update==='function'?update(current):update;await setActiveWorkRequest(next[actorId]??null)})
   },[enqueue,actorId,owner])
   const members=directory.data??emptyList<NonNullable<typeof directory.data>[number]>()
-  const teamMembers:LocalTeamMember[]=members.filter(member=>member.departmentId===WORK_REQUEST_DEPARTMENT_IDS[owner]).map(member=>({id:member.id,name:member.displayName||'직원',position:member.position??'',isSelf:member.id===actorId}))
+  const parents = active ? verifiedDepartmentWorkParents(profile) : undefined
+  const teamMembers: LocalTeamMember[] = members
+    .filter(member => workDepartmentId(member.departmentId, parents) === WORK_REQUEST_DEPARTMENT_IDS[owner])
+    .map(member => ({ id: member.id, name: member.displayName || '직원', position: member.position ?? '', isSelf: member.id === actorId }))
   const initialLoadError = query.isLoadingError || directory.isLoadingError || (access.isPending === false && !access.access && Boolean(access.error))
   return {requests:active&&dataScope.current===actorId+':'+owner?(saving?requests:query.data?.requests??requests):emptyList<WorkRequestRecord>(),setRequests,currentWorkByMember,workTimeByKey,setCurrentWorkByMember,setWorkTimeByKey,teamMembers,directoryMembers:members,canManage:Boolean(access.access?.manageOwners.includes(owner)),managerAvailable:query.data?.managerAvailable??false,loading:(!skipList&&query.isPending)||access.isPending,initialLoadError:active&&initialLoadError,loadError:query.error?.message??directory.error?.message??access.error?.message??null,saveError:error,error:error??query.error?.message??directory.error?.message??access.error?.message??null,saving,waitForSaves:()=>queue.current.then(()=>lastSaveError.current===null),retry:()=>{setError(null);return refresh()}}
 }

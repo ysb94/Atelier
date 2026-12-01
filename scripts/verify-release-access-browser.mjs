@@ -205,7 +205,7 @@ try{
  await overtimeDialog.getByRole('button',{name:'야근 신청 닫기',exact:true}).click()
  assert.deepEqual(await page.evaluate(()=>window.__releaseFixture.writes),[],'검증 중 실제 신청을 저장하지 않음')
  await page.getByRole('tab',{name:'회의',exact:true}).click();await page.getByRole('button',{name:'채팅',exact:true}).click();await page.locator('#workspace-chat-panel').waitFor();await page.keyboard.press('Escape')
- for(const href of ['/data/all','/drafts','/operations-support','/logistics/invoices','/settings/profile?part=profile']){await load('staff',href);await page.waitForURL('**/settings/profile');assert.equal(await page.getByRole('tab',{name:'My Schedule',exact:true}).getAttribute('aria-selected'),'true');assert.equal(await page.evaluate(()=>window.__releaseFixture.reads.includes('styles')),false,'미공개 상품 화면이 조회되지 않음')}
+ for(const href of ['/data/all','/operations-support','/logistics/invoices','/settings/profile?part=profile']){await load('staff',href);await page.waitForURL('**/settings/profile');assert.equal(await page.getByRole('tab',{name:'My Schedule',exact:true}).getAttribute('aria-selected'),'true');assert.equal(await page.evaluate(()=>window.__releaseFixture.reads.includes('styles')),false,'미공개 상품 화면이 조회되지 않음')}
  for(const role of ['approver','substitute']){await load(role);await expectTabs(approverTabs)}
  await load('logistics-approver');await expectTabs([...fieldStaffTabs,'승인할 신청'])
  await page.getByRole('tab',{name:'승인할 신청',exact:true}).click();await page.evaluate(()=>window.__releaseFixture.setRole('staff'));await page.waitForURL('**/settings/profile');await expectTabs(staffTabs)
@@ -273,20 +273,43 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.__releaseFixture.workCommands.slice(-2)),['departure-deferred','departure-handover'])
  for(const [role,title,paths] of [
   ['planning','기획',['/drafts','/planning/material-requests','/work-requests/planning']],
-  ['md','MD',['/product-work/md','/work-requests/md']],
+  ['md','MD',['/drafts','/product-work/md','/work-requests/md']],
   ['china','중국팀',['/china/work-orders']],
+  ['china-part','중국팀',['/china/work-orders']],
+  ['planning-part','기획',['/drafts','/planning/material-requests','/work-requests/planning']],
+  ['md-part','MD',['/drafts','/product-work/md','/work-requests/md']],
  ]){
   await load(role);await page.locator('aside nav').getByRole('button',{name:title,exact:true}).click()
   assert.deepEqual(await nav(),['/settings/profile',...paths],role+'는 자기 부서 메뉴만 표시')
-  await expectTabs(role==='china'?fieldStaffTabs:staffTabs)
+  await expectTabs(role==='china'||role==='china-part'?fieldStaffTabs:staffTabs)
  }
+ await load('china-part')
+ await page.locator('aside nav').getByRole('button',{name:'중국팀',exact:true}).click()
+ await page.locator('aside nav a[href="/china/work-orders"]').click()
+ await page.waitForURL(url=>url.pathname==='/china/work-orders')
+ assert.equal(await page.getByText('공개된 화면으로 이동합니다.',{exact:false}).count(),0)
+ await load('china-unmapped-part','/china/work-orders')
+ await page.waitForURL(url=>url.pathname==='/settings/profile')
+ assert.equal((await nav()).includes('/china/work-orders'),false)
  for(const [role,title] of [['contents','Contents'],['global','Global Online'],['visual','Visual'],['b2b','B2B 사업'],['offline','OFF LINE'],['china-global','CHINA'],['marketing','마케팅'],['executives','운영진']]){
   await load(role);await page.locator('aside nav').getByRole('button',{name:title,exact:true}).click()
-  await page.locator('aside nav').getByText('준비 중',{exact:true}).waitFor()
-  assert.deepEqual(await nav(),['/settings/profile'])
+  await page.locator('aside nav').getByRole('link',{name:'기획안',exact:true}).waitFor()
+  assert.deepEqual(await nav(),['/settings/profile','/drafts'])
   assert.deepEqual(await page.locator('aside nav button').allTextContents(),[title])
  }
  for(const role of ['developer','owner','ceo']){await load(role);const labels=await tabs();assert.ok(labels.includes('작업 요청'));assert.deepEqual(labels.slice(0,2),['My Schedule','내 업무']);assert.ok((await nav()).includes('/products'))}
+ await load('developer')
+ const sidebar=page.locator('aside nav')
+ const draftsEntry=title=>sidebar.getByRole('button',{name:title,exact:true}).locator('..').getByRole('link',{name:'기획안',exact:true})
+ await sidebar.getByRole('button',{name:'기획',exact:true}).click()
+ await draftsEntry('기획').click()
+ await page.waitForURL(url=>url.pathname==='/drafts')
+ await sidebar.getByRole('button',{name:'Visual',exact:true}).click()
+ await draftsEntry('Visual').click()
+ assert.equal(await draftsEntry('Visual').getAttribute('aria-current'),'page')
+ assert.equal(await draftsEntry('기획').getAttribute('aria-current'),null)
+ assert.equal(await page.getByRole('button',{name:'기획안',exact:true}).count(),1,'같은 기획안 작업 탭을 재사용한다')
+ await load('ceo')
  await page.setViewportSize({width:250,height:900});const fullMenu=page.getByRole('tablist',{name:'My home 메뉴'});assert.ok((await tabs()).length>=7);assert.equal(await fullMenu.evaluate(element=>element.scrollWidth>element.clientWidth),true,'예외 계정의 전체 탭은 좁은 화면에서 가로 탐색')
  await load('staff');await page.setViewportSize({width:390,height:844});await page.screenshot({path:'.tmp/release-staff-mobile.png',fullPage:true});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
  await page.getByRole('tab',{name:'야근',exact:true}).click()

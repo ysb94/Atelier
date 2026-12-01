@@ -1,10 +1,15 @@
 import { DEFAULT_COMPANY_ID } from '@/lib/company/capabilities'
+import { CHINA_DEPARTMENT_ID, workDepartmentId } from '@/lib/company/workforce-management'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
 import { diagnosticQuery } from './diagnostic-query'
 import { getSupabase } from './client'
 
 /** app.work_department('china')와 같은 중국팀. */
-export const CHINA_DEPARTMENT_ID = 'bf926822-910c-422f-9c17-5fd3d8ddb3ba'
+export { CHINA_DEPARTMENT_ID }
+
+export function isChinaWorkDepartment(departmentId: string | null, parents?: ReadonlyMap<string, string>) {
+  return workDepartmentId(departmentId, parents) === CHINA_DEPARTMENT_ID
+}
 
 export type ChinaWorkAssignee = { profileId: string; sortOrder: number }
 type AssigneeRow = { profile_id: string; sort_order: number }

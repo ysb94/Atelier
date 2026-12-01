@@ -1,11 +1,10 @@
-import { canManageLogisticsOperations, isHeadOfficeMember, LOGISTICS_OPERATIONS_HREF } from './workforce-management.ts'
+import { canManageLogisticsOperations, isHeadOfficeMember, LOGISTICS_OPERATIONS_HREF, verifiedDepartmentWorkParents, workDepartmentId, type DepartmentWorkProfile } from './workforce-management.ts'
 import { MATERIAL_REQUESTS_PATH } from '../workspace/material-request-navigation.ts'
 
 /** 1차 직원 공개 범위. 실제 조회·수정·승인 권한을 부여하는 규칙이 아니다. */
-export type ReleaseProfile = {
+export type ReleaseProfile = DepartmentWorkProfile & {
   workforceMode?: import('./workforce-management.ts').WorkforceMode
-  id?: string | null; companyId?: string | null; departmentId?: string | null
-  status?: string | null; email?: string | null; departmentName?: string | null
+  id?: string | null; departmentName?: string | null
 }
 export const RELEASE_COMPANY_ID = 'e0000000-0000-4000-8000-000000000001'
 export const RELEASE_OPERATIONS_ID = '2e49ef43-75b9-4c89-b42d-9fd50ad9087b'
@@ -37,14 +36,15 @@ export const RELEASE_LOGISTICS_PAGES = [
 
 export function releaseAccess(profile: ReleaseProfile | null | undefined) {
   const active = profile?.status === 'active' && profile.companyId === RELEASE_COMPANY_ID
-  const site = active ? RELEASE_DEPARTMENT_SITES.find(site => site.id === profile.departmentId) : undefined
+  const departmentId = workDepartmentId(profile?.departmentId, verifiedDepartmentWorkParents(profile))
+  const site = active ? RELEASE_DEPARTMENT_SITES.find(site => site.id === departmentId) : undefined
   const departmentTitle = active && profile.departmentId
     ? site?.title ?? profile.departmentName?.replace(/team/gi, '').replace(/팀/g, '').replace(/\s+/g, ' ').trim() ?? null
     : null
   return {
     unrestricted: Boolean(active && profile.email !== 'ui-preview@example.invalid' && RELEASE_EXCEPTION_IDS.some(id => id === profile.id)),
     operations: Boolean(active && profile.departmentId === RELEASE_OPERATIONS_ID),
-    logistics: Boolean(active && profile.departmentId === RELEASE_LOGISTICS_ID),
+    logistics: Boolean(active && departmentId === RELEASE_LOGISTICS_ID),
     departmentTitle,
     departmentSite: site ?? null,
   }
@@ -55,6 +55,11 @@ export function releasePersonalPart(profile: ReleaseProfile | null | undefined, 
   return releaseAccess(profile).unrestricted || !part || part === 'my-attendance' || part === 'overtime' || part === 'meetings' || ((part === 'approvals' || part === 'attendance') && approver)
 }
 const under = (path: string, root: string) => path === root || path.startsWith(root + '/')
+export const SHARED_DRAFTS_PATH = '/drafts'
+
+export function canOpenSharedDrafts(profile: ReleaseProfile | null | undefined) {
+  return profile?.status === 'active' && profile.companyId === RELEASE_COMPANY_ID
+}
 
 /** 미공개는 null. 기존 상세 링크는 비공개 부모 화면을 열지 않고 공개 경로로 연결한다. */
 export function releaseHref(profile: ReleaseProfile | null | undefined, href: string, approver = false, materialNudgeViewer = false, handoverViewer = false): string | null {
@@ -69,6 +74,7 @@ export function releaseHref(profile: ReleaseProfile | null | undefined, href: st
     return releasePersonalPart(profile, part, approver) || (part === 'approvals' && handoverViewer && profile?.status === 'active') ? href : null
   }
   if (path === '/work') return releasePersonalPart(profile, 'work') ? href : null
+  if (under(path, SHARED_DRAFTS_PATH)) return canOpenSharedDrafts(profile) ? href : null
   if (scope.unrestricted) return href
   if (path === '/work-requests') return null
   if (path === MATERIAL_REQUESTS_PATH && materialNudgeViewer && profile?.status === 'active'

@@ -4,6 +4,7 @@ export type OrganizationDepartment = {
   organizationPart?: string | null
 }
 
+const legacyPart = /^(.+)_\[([^\[\]]+)\]$/
 const internalName = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/i
 export const unresolvedDepartmentName = '부서명 확인 필요'
 
@@ -12,34 +13,29 @@ export function safeDepartmentName(value: string | null | undefined) {
   return internalName.test(name) ? '' : name
 }
 
-const legacyPart = /^(.+)_\[([^\[\]]+)\]$/
-
 function organization(department: OrganizationDepartment) {
   const group = safeDepartmentName(department.organizationGroup)
   if (group) return { key: group, part: safeDepartmentName(department.organizationPart) || null }
   const name = safeDepartmentName(department.name)
   const legacy = legacyPart.exec(name)
-  if (legacy) {
-    const key = safeDepartmentName(legacy[1])
-    if (key) return { key, part: safeDepartmentName(legacy[2]) || null }
-  }
+  if (legacy) return { key: legacy[1].trim(), part: legacy[2].trim() || null }
   return { key: name, part: null }
 }
 
 export function departmentGroups<T extends OrganizationDepartment>(departments: T[]) {
   const groups = new Map<string, { key: string; name: string; root?: T; parts: Array<{ record: T; name: string }> }>()
   for (const department of departments) {
-    const { key, part } = organization(department)
-    if (!key) continue
+    const { key: groupName, part } = organization(department)
+    const key = groupName || department.name.trim()
     let group = groups.get(key)
     if (!group) {
-      group = { key, name: key, parts: [] }
+      group = { key, name: groupName || unresolvedDepartmentName, parts: [] }
       groups.set(key, group)
     }
     if (part) group.parts.push({ record: department, name: part })
     else {
       group.root = department
-      group.name = safeDepartmentName(department.name) || key
+      group.name = safeDepartmentName(department.name) || groupName || unresolvedDepartmentName
     }
   }
   return Array.from(groups.values(), group => ({ ...group, parts: group.parts.sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true })) }))
@@ -53,6 +49,10 @@ export function departmentOrganizationName(department: OrganizationDepartment) {
 export function departmentDisplayName(department: OrganizationDepartment) {
   const { key, part } = organization(department)
   return part ? `${key} · ${part}` : safeDepartmentName(department.name) || key || unresolvedDepartmentName
+}
+
+export function organizationPartName(department: OrganizationDepartment) {
+  return organization(department).part
 }
 
 export function departmentLabels<T extends OrganizationDepartment & { id: string }>(departments: T[]) {
