@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CornerDownRight, Download, Paperclip, Send, X } from 'lucide-react'
+import { CornerDownRight, ExternalLink, Paperclip, Send, X } from 'lucide-react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
@@ -19,7 +19,8 @@ import {
   type VisualComment,
   type VisualCommentFile,
 } from '@/lib/supabase/work-request-visual-comments'
-import { downloadVisualWorkFile, visualWorkDate } from './visual-work-detail'
+import { openVisualAttachmentPreview } from './VisualAttachmentPreview'
+import { visualWorkDate } from './visual-work-detail'
 
 type Draft = {
   body: string
@@ -60,16 +61,14 @@ export function VisualWorkAttachment({ file, previewImage = true }: { file: Visu
     }
   }, [file, previewable])
 
-  async function download() {
+  async function openPreview() {
     if (busy) return
     setBusy(true)
     setError('')
     try {
-      const blob = await downloadVisualWorkCommentFile(file)
-      if (!live.current) return
-      downloadVisualWorkFile(blob, file.name)
-    } catch {
-      if (live.current) setError('첨부파일을 받을 수 없습니다. 다시 시도해 주세요.')
+      await openVisualAttachmentPreview(file, () => downloadVisualWorkCommentFile(file))
+    } catch (cause) {
+      if (live.current) setError(cause instanceof Error ? cause.message : '첨부파일 미리보기를 열 수 없습니다.')
     } finally {
       if (live.current) setBusy(false)
     }
@@ -77,11 +76,11 @@ export function VisualWorkAttachment({ file, previewImage = true }: { file: Visu
 
   return (
     <div className="max-w-40 space-y-1">
-      <Button type="button" variant="outline" disabled={busy} onClick={() => void download()}
-        title={file.name} aria-label={`${file.name} 다운로드`} aria-busy={busy}
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void openPreview()}
+        title={file.name} aria-label={`${file.name} 미리보기`} aria-busy={busy}
         className={cn('relative size-24 flex-col items-start justify-between overflow-hidden p-3 text-left shadow-none sm:size-28', preview && 'p-0')}>
         {preview ? <img src={preview} alt={file.name} className="size-full object-cover" /> : <span className="line-clamp-3 wrap-anywhere text-sm font-normal">{file.name}</span>}
-        <Download className={cn('size-4 shrink-0 text-muted-foreground', preview && 'absolute right-1.5 top-1.5 size-6 rounded bg-card/95 p-1')} />
+        <ExternalLink className={cn('size-4 shrink-0 text-muted-foreground', preview && 'absolute right-1.5 top-1.5 size-6 rounded bg-card/95 p-1')} />
       </Button>
       {error && <p className="text-xs text-danger" role="alert">{error}</p>}
     </div>
@@ -89,8 +88,8 @@ export function VisualWorkAttachment({ file, previewImage = true }: { file: Visu
 }
 
 function CommentEntry({
-  comment, onReply,
-}: { comment: VisualComment; onReply?: (comment: VisualComment) => void }) {
+  comment, parentName, onReply,
+}: { comment: VisualComment; parentName?: string; onReply?: (comment: VisualComment) => void }) {
   const created = visualWorkDate(comment.createdAt)
   return (
     <div className="space-y-1.5 py-4 sm:py-5">
@@ -98,6 +97,7 @@ function CommentEntry({
         {comment.replyTo && <CornerDownRight aria-hidden="true" className="size-3.5 self-center text-muted-foreground" />}
         {comment.authorDepartment && <span className="text-xs text-muted-foreground sm:text-sm">{comment.authorDepartment}</span>}
         <strong className="wrap-anywhere text-sm font-medium sm:text-base">{comment.authorName}</strong>
+        {parentName && <span className="text-xs text-muted-foreground">{parentName} 님에게</span>}
         {comment.internal && <span className="text-xs text-muted-foreground">내부 댓글</span>}
         {created && <time className="whitespace-nowrap pl-1 text-xs text-muted-foreground tabular-nums sm:pl-2" dateTime={comment.createdAt}>{created.fullDate} {created.time}</time>}
       </div>
@@ -114,6 +114,23 @@ function CommentEntry({
       </div>}
     </div>
   )
+}
+
+function commentThread(root: VisualComment, children: Map<string, VisualComment[]>) {
+  const stack = [{ comment: root, depth: 0, parentName: '' }]
+  const ordered: typeof stack = []
+  const seen = new Set<string>()
+  while (stack.length) {
+    const entry = stack.pop()!
+    if (seen.has(entry.comment.id)) continue
+    seen.add(entry.comment.id)
+    ordered.push(entry)
+    const replies = children.get(entry.comment.id) ?? []
+    for (let index = replies.length - 1; index >= 0; index--) {
+      stack.push({ comment: replies[index], depth: entry.depth + 1, parentName: entry.comment.authorName })
+    }
+  }
+  return ordered
 }
 
 export function VisualCategoryComments({
@@ -142,6 +159,7 @@ export function VisualCategoryComments({
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [sending, setSending] = useState<string[]>([])
   const [legacyCategory, setLegacyCategory] = useState<string | null>(null)
+  const [dropCategory, setDropCategory] = useState<string | null>(null)
   const inFlight = useRef(new Set<string>())
   const identity = useRef(actor)
   identity.current = valid ? actor : undefined
@@ -163,6 +181,7 @@ export function VisualCategoryComments({
   }
 
   function addFiles(incoming: File[]) {
+    if (!writable || busy || inFlight.current.has(category.id) || !incoming.length) return
     const files = [...draft.files, ...incoming]
     const error = validateVisualCommentFiles(files)
     updateDraft(error ? { error, command: draft.command } : { files })
@@ -208,6 +227,7 @@ export function VisualCategoryComments({
   }
 
   const writable = enabled && query.isSuccess && query.data.ready && query.data.canWrite
+  const dropActive = !busy && dropCategory === category.id
   const hasDraft = Boolean(draft.body.trim() || draft.files.length)
   const replies = new Map<string, VisualComment[]>()
   const roots: VisualComment[] = []
@@ -244,19 +264,35 @@ export function VisualCategoryComments({
           : enabled && !roots.length ? <p className="py-4 text-sm text-muted-foreground">아직 등록된 댓글이 없습니다.</p> : null}
         {roots.map(comment => (
           <article key={comment.id} className="border-b border-border py-1">
-            <CommentEntry comment={comment} onReply={writable ? item => {
-              updateDraft({ reply: { id: item.id, author: item.authorName } })
-              editor.current?.focus()
-            } : undefined} />
-            {replies.get(comment.id)?.map(reply => (
-              <div key={reply.id} className="ml-5 border-t border-border sm:ml-9">
-                <CommentEntry comment={reply} />
+            {commentThread(comment, replies).map(({ comment: item, depth, parentName }) => (
+              <div key={item.id} className={cn(depth > 0 && 'border-t border-border',
+                depth === 1 && 'ml-5 sm:ml-9', depth > 1 && 'ml-9 sm:ml-14')}>
+                <CommentEntry comment={item} parentName={parentName} onReply={writable && !busy ? target => {
+                  updateDraft({ reply: { id: target.id, author: target.authorName } })
+                  editor.current?.focus()
+                } : undefined} />
               </div>
             ))}
           </article>
         ))}
         {writable && (
-          <form className="space-y-2 pt-4 sm:pt-6" onSubmit={event => void submit(event)}>
+          <form className="space-y-2 pt-4 sm:pt-6" onSubmit={event => void submit(event)}
+            onDragOver={event => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault()
+              event.dataTransfer.dropEffect = busy ? 'none' : 'copy'
+              if (!busy && !dropActive) setDropCategory(category.id)
+            }}
+            onDragLeave={event => {
+              if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+              setDropCategory(null)
+            }}
+            onDrop={event => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault()
+              setDropCategory(null)
+              addFiles(Array.from(event.dataTransfer.files))
+            }}>
             {draft.reply && <div className="flex items-center justify-between rounded-md bg-muted px-2 text-xs">
               <span className="truncate">{draft.reply.author} 님에게 답글</span>
               <Button type="button" variant="ghost" size="sm" aria-label="답글 취소" disabled={busy} onClick={() => updateDraft({ reply: null })}>
@@ -264,7 +300,8 @@ export function VisualCategoryComments({
               </Button>
             </div>}
             <label className="sr-only" htmlFor={composerId}>{category.label} 댓글 입력</label>
-            <div className="flex items-center rounded-md border border-border bg-card px-2 focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/25">
+            <div className={cn('flex items-center rounded-md border border-border bg-card px-2 focus-within:border-primary focus-within:ring-2 focus-within:ring-ring/25',
+              dropActive && 'border-primary ring-2 ring-ring/25')}>
               <Textarea
                 id={composerId}
                 ref={editor}
@@ -288,7 +325,7 @@ export function VisualCategoryComments({
                   event.target.value = ''
                 }} />
               <Button type="button" variant="ghost" size="icon" className="size-9 shrink-0 text-muted-foreground" disabled={busy}
-                aria-label="댓글 파일 첨부" title="댓글 파일 첨부" onClick={() => fileInput.current?.click()}>
+                aria-label="댓글 파일 첨부" title="클릭하거나 여기에 파일을 놓아 첨부" onClick={() => fileInput.current?.click()}>
                 <Paperclip className="size-4" />
               </Button>
               {(hasDraft || busy) && <Button type="submit" variant="ghost" size="icon" className="size-9 shrink-0 text-primary" disabled={busy}

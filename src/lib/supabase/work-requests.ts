@@ -81,7 +81,7 @@ export async function saveWorkRequestChange(before: WorkRequestRecord | undefine
   for(const key of PATCH_FIELDS)if((before ? comparison(before[key])!==comparison(next[key]) : ['values','brandId','status'].includes(key)) && next[key]!==undefined)patch[key]=await encode(next[key],next.id)
   const selfCompletion = before?.kind==='internal' && before.requesterId===before.assignee && next.status==='completed' && before.status!=='completed'
   if(selfCompletion)delete patch.status
-  if (!before && next.owner === 'design' && next.kind !== 'internal' && categoryWorkflowAvailable && next.values.visualRequest?.categories.length) {
+  if (!before && next.owner === 'design' && categoryWorkflowAvailable && next.values.visualRequest?.categories.length) {
     expected = await diagnosticOperation('app', 'visual_category_work_publish', trace =>
       trace.run('save', context => diagnosticQuery<number>('app', 'visual_category_work_publish', getSupabase().rpc('publish_visual_category_work', {
         p_id: next.id, p_revision: expected, p_patch: patch, p_command: next.id,

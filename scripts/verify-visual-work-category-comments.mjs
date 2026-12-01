@@ -148,3 +148,88 @@ try {
 } finally {
   await db.close()
 }
+
+const nestedDb = await createWorkTestDb()
+try {
+  for (const migration of [
+    '20261102034546_work_request_category_settings',
+    '20261102043240_work_request_explicit_managers',
+    '20261102093634_department_work_board',
+    '20261102114206_work_request_cancellation',
+    '20261109052445_visual_work_category_comments',
+    '20261109062457_visual_work_final_approval',
+    '20261109074836_visual_department_work_role_columns',
+    '20261109074511_visual_category_workflow',
+    '20261109192913_visual_assignment_history_visibility',
+    '20261109202708_visual_worker_feedback_counts',
+    '20261109210739_visual_workflow_review_rounds',
+    '20261118102144_visual_category_comment_participants',
+  ]) {
+    await nestedDb.exec((await readFile('supabase/migrations/' + migration + '.sql', 'utf8')).replace(/\r\n/g, '\n'))
+  }
+  async function command(id, name, args) {
+    await nestedDb.exec('reset role')
+    await nestedDb.query("select set_config('request.jwt.claim.sub',$1,false)", [id])
+    await nestedDb.exec('set role authenticated')
+    const params = args.map((_, index) => '$' + (index + 1)).join(',')
+    return (await nestedDb.query('select public.' + name + '(' + params + ') value', args)).rows[0].value
+  }
+  const metadata = async () => (await nestedDb.query(`select oid,proowner,proacl,prosecdef,proconfig
+    from pg_proc where oid='app.save_visual_work_category_content(uuid,text,uuid,text,uuid,jsonb,boolean,boolean)'::regprocedure`)).rows
+  const beforePatch = await metadata()
+  const nestedMigration = await readFile('supabase/migrations/20261201134847_visual_comment_nested_replies.sql', 'utf8')
+  await nestedDb.exec(nestedMigration.replace(/\r?\n/g, '\r\n'))
+  assert.deepEqual(await metadata(), beforePatch, 'nested replies preserve the installed server ACL and signature')
+
+  const createRequest = async () => {
+    const id = crypto.randomUUID()
+    const revision = await command(ids.planner, 'begin_work_request', [id, 'design'])
+    await command(ids.planner, 'save_work_request', [id, revision, { status: 'requested', values: {
+      title: '중첩 댓글 검증', dueDate: '2030-01-01', referenceFiles: [],
+      blocks: [{ id: 'banner-body', type: 'text', text: '배너와 영상' }],
+      visualRequest: { categories: ['banner', 'video'].map(id => ({ id, fields: {} })) },
+    } }, crypto.randomUUID()])
+    return id
+  }
+  const firstRequest = await createRequest()
+  const secondRequest = await createRequest()
+  const nestedSave = (actorId, requestId, category, id, reply, files = []) =>
+    command(actorId, 'save_visual_work_category_comment', [requestId, category, id, '댓글 본문', reply, files, false])
+  const root = crypto.randomUUID(), reply = crypto.randomUUID(), child = crypto.randomUUID()
+  for (const [id, parent] of [[root, null], [reply, root], [child, reply], [crypto.randomUUID(), child]]) {
+    assert.equal((await nestedSave(ids.planner, firstRequest, 'banner', id, parent)).published, true)
+  }
+  const items = (await command(ids.planner, 'list_visual_work_category_comments', [firstRequest, 'banner'])).items
+  assert.equal(items.length, 4)
+  assert.equal(items.find(item => item.id === child).replyTo, reply)
+  await denied(nestedSave(ids.planner, firstRequest, 'video', crypto.randomUUID(), reply), '22023')
+  await denied(nestedSave(ids.planner, secondRequest, 'banner', crypto.randomUUID(), reply), '22023')
+  await denied(nestedSave(ids.outsider, firstRequest, 'banner', crypto.randomUUID(), reply))
+  const unpublished = crypto.randomUUID()
+  assert.equal((await nestedSave(ids.planner, firstRequest, 'banner', unpublished, reply,
+    [{ name: '미게시.txt', type: 'text/plain', size: 12 }])).published, false)
+  await denied(nestedSave(ids.planner, firstRequest, 'banner', crypto.randomUUID(), unpublished), '22023')
+  await denied(nestedSave(ids.planner, firstRequest, 'banner', root, root), '22023')
+
+  await nestedDb.exec('reset role')
+  const hidden = crypto.randomUUID(), result = crypto.randomUUID()
+  await nestedDb.query(`update public.work_requests
+    set data=jsonb_set(data,'{visualCategoryWorkflow}','{"categories":{"banner":{}}}') where id=$1`, [firstRequest])
+  await nestedDb.query(`update app.visual_work_category_comments set audience='legacy' where id in ($1,$2)`, [root, reply])
+  await nestedDb.query(`insert into app.visual_work_category_comments
+    (id,request_id,category_id,author_id,author_name,author_department,body,audience,published_at)
+    values ($1,$3,'banner',$4,'관리자','','내부 댓글','legacy',now()),
+      ($2,$3,'banner',$4,'관리자','','결과 첨부','result',now())`, [hidden, result, firstRequest, ids.manager])
+  await denied(nestedSave(ids.planner, firstRequest, 'banner', crypto.randomUUID(), reply), '22023')
+  await denied(nestedSave(ids.planner, firstRequest, 'banner', crypto.randomUUID(), hidden), '22023')
+  const internalReply = crypto.randomUUID()
+  assert.equal((await nestedSave(ids.manager, firstRequest, 'banner', internalReply, reply)).published, true)
+  const managerItems = (await command(ids.manager, 'list_visual_work_category_comments', [firstRequest, 'banner'])).items
+  assert.equal(managerItems.find(item => item.id === internalReply).internal, true)
+  const requesterItems = (await command(ids.planner, 'list_visual_work_category_comments', [firstRequest, 'banner'])).items
+  assert.equal(requesterItems.some(item => item.id === internalReply), false)
+  await denied(nestedSave(ids.manager, firstRequest, 'banner', crypto.randomUUID(), result), '22023')
+  console.info('PASS Nested Visual replies: ACL, arbitrary published depth, parent request/category, unpublished/internal/result isolation')
+} finally {
+  await nestedDb.close()
+}

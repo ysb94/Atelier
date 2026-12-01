@@ -19,14 +19,16 @@ const checks = String.raw`
      p_categories:settings.categories.map(item=>({...item,assigneeId:['banner','video'].includes(item.id)?member:''}))})
  }
 
- await configureMiddle(ids.manager,ids.design)
  const legacyId=crypto.randomUUID(), legacyTitle='기존 외부 미접수 요청'
- const legacyDraft=await command(requester,'begin_work_request',{p_id:legacyId,p_owner:'design'})
- await command(requester,'save_work_request',{p_id:legacyId,p_revision:legacyDraft,p_command:crypto.randomUUID(),p_patch:{
-   status:'requested',values:{title:legacyTitle,dueDate:'2030-01-01',referenceFiles:[],
-     blocks:[{id:'body',type:'text',text:'다른 부서에서 등록한 배너 작업입니다.'}],
-     visualRequest:{categories:[{id:'banner',fields:{}}]}},
- }})
+ if(!process.argv.includes('--inline-only')) {
+   await configureMiddle(ids.manager,ids.design)
+   const legacyDraft=await command(requester,'begin_work_request',{p_id:legacyId,p_owner:'design'})
+   await command(requester,'save_work_request',{p_id:legacyId,p_revision:legacyDraft,p_command:crypto.randomUUID(),p_patch:{
+     status:'requested',values:{title:legacyTitle,dueDate:'2030-01-01',referenceFiles:[],
+       blocks:[{id:'body',type:'text',text:'다른 부서에서 등록한 배너 작업입니다.'}],
+       visualRequest:{categories:[{id:'banner',fields:{}}]}},
+   }})
+ }
  await db.exec('reset role')
  await db.exec(await readSql('supabase/pending/visual_supervisor_receipt_queue.sql'))
  await db.exec('begin')
@@ -35,6 +37,7 @@ const checks = String.raw`
  await db.exec(await readSql('supabase/migrations/20261109210739_visual_workflow_review_rounds.sql'))
  await db.exec(await readSql('supabase/migrations/20261118102144_visual_category_comment_participants.sql'))
  await db.exec('commit')
+ if(!process.argv.includes('--inline-only')) {
  const legacyDetail=origin+'/work-requests/design?requestId='+legacyId+'&visualTab=banner'
  const scopes=page.getByRole('group',{name:'업무 범위',exact:true})
  const legacyRow=page.getByRole('link',{name:legacyTitle,exact:true})
@@ -100,11 +103,10 @@ const checks = String.raw`
  }
  const confirmation=page.getByRole('region',{name:'업무 확인',exact:true})
  const middleConfirm=confirmation.getByRole('button',{name:'중간 관리자 확인',exact:true})
- const chooseWorker=confirmation.getByLabel('분류 작업자',{exact:true})
- const assignWorker=confirmation.getByRole('button',{name:'작업자 지정',exact:true})
  const summary=page.locator('dl[aria-label="업무 기본 정보"]')
- const supervisorBadge=summary.locator('dd').nth(0).getByText('확인 완료',{exact:true})
- const middleBadge=summary.locator('dd').nth(1).getByText('확인 완료',{exact:true})
+ const chooseWorker=summary.getByLabel('분류 작업자',{exact:true})
+ const assignWorker=summary.getByRole('button',{name:'작업자 지정',exact:true})
+ const middleBadge=summary.locator('dd').nth(0).getByText('확인 완료',{exact:true})
  const comments=drawer.getByRole('region',{name:'배너 댓글',exact:true})
  const requesterComment='요청자 작업 참고 댓글'
 
@@ -116,7 +118,7 @@ const checks = String.raw`
  await page.goto(visual('manager','banner'),{waitUntil:'domcontentloaded'})
  await banner.getByText('작업자 지정 대기',{exact:true}).waitFor()
  assert.equal(await middleConfirm.isEnabled(),true)
- assert.equal(await supervisorBadge.count(),0)
+ assert.equal(await summary.getByText('총괄 관리자',{exact:true}).count(),0)
  assert.equal(await middleBadge.count(),0)
  assert.equal(await chooseWorker.count(),0)
  assert.equal(await confirmation.evaluate(element=>{
@@ -130,12 +132,12 @@ const checks = String.raw`
  await comments.getByLabel('배너 댓글 입력',{exact:true}).fill('작업자 확인 댓글')
  await comments.getByRole('button',{name:'댓글 등록',exact:true}).click()
  await comments.getByText('작업자 확인 댓글',{exact:true}).waitFor()
- await middleConfirm.click()
+ await summary.getByRole('button',{name:'작업자 수정: 미지정',exact:true}).click()
  await chooseWorker.waitFor()
  assert.equal(await assignWorker.isEnabled(),false)
  await chooseWorker.selectOption(worker)
  assert.equal(await middleBadge.count(),0)
- await confirmation.getByRole('button',{name:'취소',exact:true}).click()
+ await summary.getByRole('button',{name:'취소',exact:true}).click()
  assert.equal(await middleBadge.count(),0)
  await middleConfirm.click()
  assert.equal(await chooseWorker.inputValue(),'')
@@ -163,7 +165,7 @@ const checks = String.raw`
  await assignWorker.click()
  await summary.getByText('design',{exact:true}).waitFor()
  await middleBadge.waitFor()
- assert.equal(await supervisorBadge.count(),0)
+ assert.equal(await summary.getByText('총괄 관리자',{exact:true}).count(),0)
  const workerNotices=await command(worker,'list_my_visual_workflow_notices',{})
  assert.ok(workerNotices.some(item=>item.requestId===requestId&&item.categoryId==='banner'&&item.kind==='working'&&item.current))
  await page.goto(visual('design','banner'),{waitUntil:'domcontentloaded'})
@@ -175,7 +177,7 @@ const checks = String.raw`
  await banner.getByText('중간 검수 대기',{exact:true}).waitFor()
 
  await page.goto(visual('manager','banner'),{waitUntil:'domcontentloaded'})
- await banner.getByRole('region',{name:'현재 검수 결과물',exact:true}).getByRole('button',{name:'첫 시안.txt 다운로드',exact:true}).waitFor()
+ await banner.getByRole('region',{name:'현재 검수 결과물',exact:true}).getByRole('button',{name:'첫 시안.txt 미리보기',exact:true}).waitFor()
  await banner.getByLabel('수정 의견',{exact:true}).fill('밝기를 올려 주세요.')
  await banner.getByRole('button',{name:'수정 요청',exact:true}).click()
  await supervisorRound(0,0).getByText('중간 수정 1회',{exact:true}).waitFor()
@@ -195,7 +197,7 @@ const checks = String.raw`
  await page.goto(visual('manager','banner'),{waitUntil:'domcontentloaded'})
  await banner.getByRole('button',{name:'중간 검수 통과',exact:true}).click()
  await banner.getByText('작업자 완료',{exact:true}).waitFor()
- assert.equal(await supervisorBadge.count(),0)
+ assert.equal(await summary.getByText('총괄 관리자',{exact:true}).count(),0)
  await page.goto(visual('manager','banner'),{waitUntil:'domcontentloaded'})
  await banner.getByLabel('수정 의견',{exact:true}).fill('총괄 내부 검수 의견')
  await banner.getByRole('button',{name:'수정 요청',exact:true}).click()
@@ -218,7 +220,7 @@ const checks = String.raw`
  await checkFeedbackPosition(workerFeedback)
  await workerFeedback.getByText('색상을 조금 더 어둡게 바꿔 주세요.').waitFor()
  await workerFeedback.getByText('밝기를 올려 주세요.',{exact:true}).waitFor()
- await workerFeedback.getByRole('button',{name:'첫 시안.txt 다운로드',exact:true}).waitFor()
+ await workerFeedback.getByRole('button',{name:'첫 시안.txt 미리보기',exact:true}).waitFor()
  assert.equal(await workerFeedback.getByText('총괄 내부 검수 의견',{exact:true}).count(),0)
  await banner.getByLabel('결과 내용',{exact:true}).fill('배너 최종본')
  await banner.getByRole('button',{name:'결과물 제출',exact:true}).click()
@@ -268,7 +270,7 @@ const checks = String.raw`
  await banner.getByRole('button',{name:'작업자에게 수정 전달',exact:true}).click()
  await supervisorRound(1,0).getByText('중간 수정 0회',{exact:true}).waitFor()
  await supervisorRound(0,0).getByText('중간 수정 1회',{exact:true}).waitFor()
- await managerFeedback.getByRole('button',{name:'첫 시안.txt 다운로드',exact:true}).waitFor()
+ await managerFeedback.getByRole('button',{name:'첫 시안.txt 미리보기',exact:true}).waitFor()
  await managerFeedback.getByText('총괄 내부 검수 의견',{exact:true}).waitFor()
  await page.goto(visual('design','banner'),{waitUntil:'domcontentloaded'})
  await banner.getByLabel('결과 내용',{exact:true}).fill('배너 요청 반영본')
@@ -287,7 +289,7 @@ const checks = String.raw`
  assert.equal((await record()).status,'inProgress')
 
  await page.goto(visual('manager','video'),{waitUntil:'domcontentloaded'})
- await supervisorBadge.waitFor()
+ assert.equal(await summary.getByText('총괄 관리자',{exact:true}).count(),0)
  assert.equal(await middleBadge.count(),0)
  await middleConfirm.click()
  await chooseWorker.selectOption(worker)
@@ -344,11 +346,128 @@ const checks = String.raw`
  await banner.getByLabel('수정 의견',{exact:true}).fill('승인된 시안의 날짜 수정')
  await banner.getByRole('button',{name:'수정 요청 보내기',exact:true}).click()
  await banner.getByText('결과 준비 중',{exact:true}).waitFor()
- assert.deepEqual(errors,[])
  console.log('PASS Visual category browser: early assignment, shared comments, result upload, nested revision counts, chronological history, desktop and mobile, alerts and completion')
+ }
+
+ await db.exec('reset role')
+ await db.exec(await readSql('supabase/migrations/20261118104037_visual_self_assigned_supervisor_review.sql'))
+ await db.exec(await readSql('supabase/migrations/20261118103641_sent_visual_request_content_edits.sql'))
+ await db.exec(await readSql('supabase/migrations/20261201134928_visual_category_work_lifecycle.sql'))
+ await configureMiddle('')
+ const inlineTitle='Visual 인라인 편집과 삭제 이력 검증'
+ const base=origin+'/work-requests/design?actor=manager'
+ await page.goto(base+'&mode=new',{waitUntil:'domcontentloaded'})
+ await page.getByRole('checkbox',{name:'배너',exact:true}).check()
+ await page.locator('#work-request-title').fill(inlineTitle)
+ await page.locator('input[type=date]').first().fill('2030-02-01')
+ await page.locator('[contenteditable=true]').first().fill('원본 메인 내용')
+ await page.getByLabel('메인 내용 첨부 파일',{exact:true}).setInputFiles([
+   {name:'본문자료.txt',mimeType:'text/plain',buffer:Buffer.from('main preview text')},
+   {name:'참고자료.txt',mimeType:'text/plain',buffer:Buffer.from('reference preview text')},
+ ])
+ await page.getByRole('button',{name:'업무 등록',exact:true}).click()
+ await page.waitForURL(/requestId=/)
+ const inlineId=new URL(page.url()).searchParams.get('requestId')
+ const inlineRecord=()=>command(supervisor,'get_department_work',{p_id:inlineId}).then(data=>data.requests[0])
+ let inline=await inlineRecord()
+ assert.equal(inline.kind,'internal')
+ assert.equal(inline.visualCategoryWorkflow.categories.banner.state,'assignment')
+ const secondFile=inline.values.blocks.filter(block=>block.type==='file')[1]
+ assert.ok(secondFile?.file?.fileRef)
+ await command(supervisor,'save_work_request',{p_id:inlineId,p_revision:inline.revision,p_command:crypto.randomUUID(),p_patch:{
+   values:{...inline.values,blocks:inline.values.blocks.filter(block=>block.id!==secondFile.id),referenceFiles:[{id:'reference',file:secondFile.file}]},
+ }})
+ await configureMiddle(middle)
+ await db.exec('reset role')
+ const repaired=(await db.query('select * from app.backfill_visual_internal_middle_managers(false)')).rows
+ assert.ok(repaired.some(row=>row.request_id===inlineId && row.category_id==='banner' && row.assignee_id===middle))
+ await page.goto(base+'&requestId='+inlineId,{waitUntil:'domcontentloaded'})
+ const drawer=page.getByRole('complementary',{name:inlineTitle+' 상세',exact:true})
+ const info=drawer.getByRole('definition').first()
+ const summary=drawer.locator('dl[aria-label="업무 기본 정보"]')
+ await info.getByText('manager',{exact:true}).waitFor()
+ assert.equal(await summary.getByText('총괄 관리자',{exact:true}).count(),0)
+ const clickPreview=async(name,text)=>{
+   const [popup]=await Promise.all([page.waitForEvent('popup'),drawer.getByRole('button',{name:name+' 미리보기',exact:true}).click()])
+   try { await popup.getByText(text,{exact:true}).waitFor() } finally { await popup.close() }
+ }
+ await clickPreview('본문자료.txt','main preview text')
+ await clickPreview('참고자료.txt','reference preview text')
+ const [download]=await Promise.all([page.waitForEvent('download'),drawer.getByRole('button',{name:'본문자료.txt 다운로드',exact:true}).click()])
+ assert.equal(download.suggestedFilename(),'본문자료.txt')
+ await drawer.getByText('원본 메인 내용',{exact:true}).click()
+ await drawer.locator('[contenteditable=true]').first().fill('수정한 메인 내용')
+ await drawer.getByRole('button',{name:'메인 내용 저장',exact:true}).click()
+ await drawer.getByRole('button',{name:'메인 내용 수정',exact:true}).waitFor()
+ inline=await inlineRecord()
+ assert.equal(inline.values.referenceFiles[0].file.fileRef,secondFile.file.fileRef)
+ assert.ok(inline.values.blocks.some(block=>block.id==='visual-request-section:banner'))
+ assert.ok(inline.values.blocks.some(block=>block.text?.includes('수정한 메인 내용')))
+ await summary.getByRole('button',{name:'브랜드 수정',exact:true}).click()
+ await summary.getByLabel('브랜드',{exact:true}).selectOption({label:'ATELIER'})
+ await summary.getByRole('button',{name:'브랜드 저장',exact:true}).click()
+ await summary.getByText('ATELIER',{exact:true}).waitFor()
+ await summary.getByRole('button',{name:'마감 날짜 수정',exact:true}).click()
+ await summary.getByLabel('마감 날짜',{exact:true}).fill('2030-02-02')
+ await summary.getByRole('button',{name:'마감 날짜 저장',exact:true}).click()
+ await summary.locator('time[datetime^="2030-02-02"]').waitFor()
+ const receipt=drawer.getByRole('button',{name:'총괄 확인',exact:true})
+ if(await receipt.isVisible()) await receipt.click()
+ await summary.getByRole('button',{name:/작업자 수정/}).click()
+ await summary.getByLabel('분류 작업자',{exact:true}).selectOption(worker)
+ await summary.getByRole('button',{name:'작업자 지정',exact:true}).click()
+ const stateButton=summary.getByRole('button',{name:'분류 상태 변경',exact:true})
+ await stateButton.getByText('작업 대기',{exact:true}).waitFor()
+ const queuedPill=await stateButton.getByText('작업 대기',{exact:true}).boundingBox()
+ assert.ok(queuedPill && Math.abs(queuedPill.width/queuedPill.height - 3.35)<0.1)
+ await stateButton.click()
+ await summary.getByRole('button',{name:'작업 시작',exact:true}).click()
+ await stateButton.getByText('진행 중',{exact:true}).waitFor()
+ await stateButton.click()
+ await summary.getByRole('button',{name:'보류',exact:true}).click()
+ await stateButton.getByText('보류',{exact:true}).waitFor()
+ const pausedPill=await stateButton.getByText('보류',{exact:true}).boundingBox()
+ assert.equal(pausedPill?.width,queuedPill.width)
+ assert.equal(pausedPill?.height,queuedPill.height)
+ await drawer.screenshot({path:'.tmp/visual-inline-browser/desktop.png'})
+ await page.setViewportSize({width:390,height:844})
+ await stateButton.click()
+ const narrow=await summary.evaluate(node=>Array.from(node.children).every(cell=>cell.scrollWidth<=cell.clientWidth+1))
+ assert.equal(narrow,true,'inline summary does not overflow its cells on a phone')
+ await drawer.screenshot({path:'.tmp/visual-inline-browser/mobile.png'})
+ await page.goto(base,{waitUntil:'domcontentloaded'})
+ const titleLink=page.getByRole('link',{name:inlineTitle,exact:true})
+ const row=page.getByRole('row').filter({has:titleLink})
+ await row.getByRole('cell').last().click()
+ await drawer.waitFor()
+ await drawer.getByRole('button',{name:'상세 닫기',exact:true}).click()
+ await titleLink.focus()
+ await titleLink.press('Enter')
+ await drawer.waitFor()
+ await drawer.getByLabel('업무 메뉴',{exact:true}).click()
+ const hardDeletes=[]
+ await page.route('**/__work-test/rpc',async route=>{
+   if(route.request().postDataJSON()?.name==='delete_work_request') hardDeletes.push(true)
+   await route.continue()
+ })
+ page.once('dialog',dialog=>dialog.accept())
+ await drawer.getByRole('button',{name:'삭제',exact:true}).click()
+ await summary.getByText('삭제',{exact:true}).waitFor()
+ assert.equal((await inlineRecord()).status,'cancelled')
+ assert.deepEqual(hardDeletes,[])
+ await drawer.getByRole('button',{name:'상세 닫기',exact:true}).click()
+ await titleLink.waitFor({state:'detached'})
+ await page.getByRole('button',{name:/^삭제 이력/}).click()
+ await titleLink.focus()
+ await titleLink.press('Enter')
+ await drawer.waitFor()
+ assert.equal(await drawer.getByRole('button',{name:'분류 상태 변경',exact:true}).count(),0)
+ assert.deepEqual(errors,[])
+ console.log('PASS Visual inline controls, saved attachments, history, role gating and screenshots (.tmp/visual-inline-browser)')
 `
 
 const homeFixture = `import {VisualWorkNoticeDetail} from '@/features/work-requests/VisualWorkNoticeDetail';import {VisualWorkflowNotificationList} from '@/features/settings/MyHomeNotificationList';import {useSearchParams} from 'react-router-dom';function PersonalWorkFixture(){const [params]=useSearchParams();return params.get('part')==='work'?<WorkRequestHubPage/>:<><VisualWorkflowNotificationList/><VisualWorkNoticeDetail/></>}import '@/index.css'`
+const fixturePort = String(54000 + process.pid % 10000)
 const transformed = (source.slice(0,start) + 'const checks = String.raw' + String.fromCharCode(96) + checks + source.slice(end))
   .replace("original.indexOf(' const managerPage=')", "original.indexOf(' if(!proposerOnly&&!draftCreationOnly){')")
   .replace("setup = setup.replace(", `setup = setup
@@ -358,20 +477,23 @@ const transformed = (source.slice(0,start) + 'const checks = String.raw' + Strin
   .replace(`)
   .replace("await fs.readFile('supabase/migrations/'+name+'.sql','utf8')", "(await readFile('supabase/migrations/'+name+'.sql','utf8')).replace(/\\\\r\\\\n/g,'\\\\n')")
   .replace(/^  \.replace\("!\[.*$/m, String.raw`  .replace(/!\[[^\n]+?\]\.includes\(body\.name\)(?=\)for\(const stream of events\))/, "!/^(get|list)_/.test(body.name)")`)
+  .replace("'20261102093634_department_work_board',", "'20261102093634_department_work_board','20261102114206_work_request_cancellation',")
   .replace("'20261109062457_visual_work_final_approval',", "'20261109062457_visual_work_final_approval','20261109074836_visual_department_work_role_columns','20261109074511_visual_category_workflow',")
-  .replace("const rpcNames=new Set(['get_work_request_settings'", "const rpcNames=new Set(['publish_visual_category_work','change_visual_category_work','get_visual_workflow_review','list_visual_workflow_entries','list_my_visual_workflow_notices','read_my_visual_workflow_notices','reserve_visual_work_result_files','get_work_request_settings'")
+  .replace("const rpcNames=new Set(['get_work_request_settings'", "const rpcNames=new Set(['begin_department_work','cancel_work_request','publish_visual_category_work','change_visual_category_work','set_visual_category_work_state','get_visual_workflow_review','list_visual_workflow_entries','list_my_visual_workflow_notices','list_my_visual_workflow_notices_with_content','read_my_visual_workflow_notices','reserve_visual_work_result_files','get_work_request_settings'")
   .replace("'list_visual_work_category_comments']\")", "'list_visual_work_category_comments','get_visual_workflow_review','list_visual_workflow_entries','list_my_visual_workflow_notices']\")")
   .replace("import {VisualWorkRequestManagePage} from '@/features/work-requests/VisualWorkRequestManagePage';import '@/index.css'", homeFixture)
   .replace(".replace('<Routes>','<Routes><Route path=\"/design/work-request-management\" element={<VisualWorkRequestManagePage/>}/>')", ".replace('<WorkRequestHubPage/>}/>', '<PersonalWorkFixture/>}/>')")
-  .replaceAll('5197','5204').replaceAll('work-settings-vite','visual-category-vite')
+  .replaceAll('5197',fixturePort).replaceAll('work-settings-vite',`visual-category-vite-${process.pid}`)
   .replaceAll('work-settings-client.ts',`visual-category-client-${process.pid}.ts`)
   .replaceAll('node_modules/.tmp/work-request-settings-browser.mjs',`node_modules/.tmp/visual-category-browser-${process.pid}.mjs`)
+  .replace('[generated],{stdio', '[generated,...process.argv.slice(2)],{stdio')
 
 await mkdir('node_modules/.tmp',{recursive:true})
+await mkdir('.tmp/visual-inline-browser',{recursive:true})
 const runner=`node_modules/.tmp/visual-category-runner-${process.pid}.mjs`
 await writeFile(runner,transformed)
 try {
-  const child=spawn(process.execPath,[runner],{stdio:'inherit'})
+  const child=spawn(process.execPath,[runner,...process.argv.slice(2)],{stdio:'inherit'})
   process.exitCode=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('exit',code=>resolve(code??1))})
 } finally {
   await unlink(runner)
