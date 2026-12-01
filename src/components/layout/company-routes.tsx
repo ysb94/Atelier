@@ -42,6 +42,7 @@ import { OperationsSupportPage } from '@/features/operations-support/OperationsS
 import { LogisticsOperationsPage } from '@/features/logistics/operations/LogisticsOperationsPage'
 import { DutyFreePage } from '@/features/b2b/DutyFreePage'
 import { MamamIdeaInboxPage } from '@/features/mamam/MamamIdeaInboxPage'
+import { SabangnetTestPage } from '@/features/sabangnet/SabangnetTestPage'
 import { DeveloperPreviewPage } from './DeveloperPreview'
 import { ReleasePageGate } from './ReleasePageGate'
 
@@ -119,6 +120,7 @@ export const companyWorkspaceRoutes = (
     <Route element={<CompanyScopeLayout />}>
       <Route index element={<CompanyHomePage />} />
       <Route path="test/spin360" element={<Suspense fallback={<p role="status" className="p-4 text-sm">360 제작 도구를 불러오는 중…</p>}><Spin360Page /></Suspense>} />
+      <Route path="test/sabangnet" element={<SabangnetTestPage />} />
       <Route path="work" element={<Navigate to="/settings/profile?part=work" replace />} />
       <Route path="work-requests/:owner" element={<WorkRequestPage />} />
       <Route path="schedule" element={<CompanySchedulePage />} />

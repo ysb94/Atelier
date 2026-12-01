@@ -754,6 +754,7 @@ function CompanyDraftsContent() {
                     }}
                     onOpen={() => navigate(draftDetailPath(draft.id))}
                     onNextSample={() => navigate(`${draftDetailPath(draft.id)}#next-sample`)}
+                    onReviseSample={id => navigate(`${draftDetailPath(draft.id)}#sample-history-${encodeURIComponent(id)}`)}
                     onSaveColors={async (rows, revision) => {
                       await queueDraftSave(draft.id, 'draft_save_colors', (current, context) =>
                         saveDraftColors(current, rows, revision, context))

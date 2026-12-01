@@ -24,6 +24,7 @@ const KIND_ICON: Record<
   draft_information: { icon: ClipboardList, label: '기획안 변경' },
   personal_work_feedback: { icon: ClipboardList, label: '내 업무 피드백' },
   departure_handover: { icon: ClipboardList, label: '퇴사 인계' },
+  china_sample: { icon: ClipboardList, label: '중국팀 샘플 지시서' },
   attendance_start_needed: { icon: CalendarClock, label: '출근시간 지정' },
   personal_request: { icon: Check, label: '신청' },
   checkout_needed: { icon: Clock, label: '퇴근 확인' },
