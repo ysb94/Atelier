@@ -72,7 +72,9 @@ const fixture = {
       const complete = transferKind==='color' ? {passed:true,returnedAt:'2026-10-28T00:00:00Z'} : {legacyTransfer:{state:'received',assigneeName:'이전 담당자'}};
       const transferDrafts = [
         transferDraft('transfer-open','PL-TRANSFER',transferred('transfer-unassigned')),
-        transferDraft('transfer-other','PL-TRANSFER-OTHER',transferred('transfer-other',{assigneeId:'a',assigneeName:'담당 A'})),
+        transferDraft('transfer-other','PL-TRANSFER-OTHER',transferred('transfer-other',{
+          assigneeId:'a',assigneeName:'담당 A',legacyTransfer:{state:'working',assigneeName:'이관 담당자'},
+        })),
         transferDraft('transfer-history','PL-TRANSFER-HISTORY',transferred('transfer-history',complete)),
       ];
       const regularFirst = transferKind==='color' ? draft('first-color','PL-FIRST-COLOR',[],{colorSampleRounds:[sample('first-color',{name:'컬러 첨부 파일'})]}) : first;
@@ -82,7 +84,8 @@ const fixture = {
           nameKo: '발송 검증 상품', owner: '기획 담당', fileName: 'sample.txt', revision: 'initial',
           shippedAt: '2026-10-20T00:00:00Z', assigneeCheckedAt: null, closed: false,
           ...(scenario === 'pack-worker' || scenario === 'legacy-pack' ? {packId:'pack',managerChecked:false} : {}),
-          ...(transferWorker ? {kind:transferKind,round:transferKind==='color'?0:1,fileName:null,shippedAt:null,legacyTransfer:marker} : {}),
+          ...(transferWorker ? {kind:transferKind,round:transferKind==='color'?0:1,fileName:null,
+            shippedAt:transferKind==='color'?'2026-10-21T00:00:00Z':null,legacyTransfer:marker} : {}),
           ...JSON.parse(sessionStorage.getItem(key) ?? '{}') },
         calls: [], transferCalls: [], orderListCalls: [], fileLookups:0, reads: [], holdCheck: false, failCheck: false, failShip: false, failFile: false, confirmed: false,
         drafts:transferManager?[...transferDrafts,regularFirst]:[history,assigned,first,serverOnly,mismatch,external],
@@ -211,7 +214,8 @@ let browser, page
 const errors = []
 try {
   browser = await chromium.launch({ executablePath: process.env.ATELIER_CHROMIUM_BIN || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
-  page = await browser.newPage({ viewport: { width: 1450, height: 950 } })
+  page = await browser.newPage({ viewport: { width: 1450, height: 950 }, timezoneId: 'Asia/Seoul' })
+  await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'))
   page.setDefaultTimeout(10000)
   page.on('pageerror', error => errors.push(error.message))
   await page.route('**/*', route => {
@@ -229,6 +233,7 @@ try {
   const receive = page.getByRole('button', { name: '받기', exact: true })
   const unread = page.getByTitle('미확인 건수')
   await page.getByText('지시서 받기 대기', { exact: true }).waitFor()
+  await page.getByText('+ 15 days', { exact: true }).waitFor()
   assert.equal(await unread.textContent(), '1')
   assert.equal(await ship.isDisabled(), true)
 
@@ -259,6 +264,7 @@ try {
   await page.evaluate(() => { window.shipment.failShip = false })
   await ship.click()
   await page.getByText('발송 완료', { exact: true }).waitFor()
+  await page.getByText('8 days', { exact: true }).waitFor()
   assert.deepEqual(await page.evaluate(() => window.shipment.calls), ['ship', 'ship'])
   await page.reload()
   await page.getByText('발송 완료', { exact: true }).waitFor()
@@ -381,12 +387,14 @@ try {
     const otherTransfer = page.getByRole('rowgroup', { name: 'PL-TRANSFER-OTHER 상품 묶음' })
     const historicalTransfer = page.getByRole('rowgroup', { name: 'PL-TRANSFER-HISTORY 상품 묶음' })
     await historicalTransfer.getByText('본사 수령 완료', { exact: true }).waitFor()
+    assert.equal(await historicalTransfer.getByText(/\d+ days|기간 미등록/).count(), 0)
     if (suffix) {
       await historicalTransfer.getByText('컬러 샘플', { exact: true }).waitFor()
       assert.equal(await page.getByText(/0차 컬러/).count(), 0)
       const fileColor = page.getByRole('rowgroup', { name: 'PL-FIRST-COLOR 상품 묶음' })
       await fileColor.getByText('1차 컬러샘플', { exact: true }).waitFor()
       await fileColor.getByText('컬러 첨부 파일', { exact: true }).waitFor()
+      await fileColor.getByText('+ 15 days', { exact: true }).waitFor()
       assert.equal(await fileColor.getByText('기존 방식으로 전달', { exact: true }).count(), 0)
     }
     assert.match(await page.getByRole('button', { name: /샘플 현황/ }).innerText(), /2/)
@@ -399,6 +407,7 @@ try {
     await unassignedTransfer.waitFor({ state: 'detached' })
     await page.getByRole('button', { name: /담당 A/ }).click()
     await otherTransfer.getByText('기존 방식으로 전달', { exact: true }).waitFor()
+    await otherTransfer.getByText('기간 미등록', { exact: true }).waitFor()
     assert.equal(await otherTransfer.getByRole('button', { name: /발송 하기|기존 지시서 확인/ }).count(), 0)
     await otherTransfer.getByRole('button', { name: '상세', exact: true }).click()
     await detail.getByText('담당자 변경', { exact: true }).click()
@@ -410,17 +419,21 @@ try {
     await page.getByRole('button', { name: /담당 MANAGER/ }).click()
     await otherTransfer.getByText('기존 지시서 확인 대기', { exact: true }).waitFor()
     const managerShip = unassignedTransfer.getByRole('button', { name: '발송 하기', exact: true })
+    await unassignedTransfer.getByText('+ 16 days', { exact: true }).waitFor()
     assert.equal(await managerShip.isDisabled(), true)
     await unassignedTransfer.getByRole('button', { name: '기존 지시서 확인', exact: true }).click()
     await unassignedTransfer.getByText('작업 중', { exact: true }).waitFor()
     await managerShip.click()
     await unassignedTransfer.getByText(/본사로 이동 중/).waitFor()
+    assert.equal(await unassignedTransfer.getByText(/\d+ days|기간 미등록/).count(), 0)
     assert.deepEqual(await page.evaluate(() => window.shipment.transferCalls), [
       ['transfer-unassigned','assign','manager'], ['transfer-other','assign','manager'],
       ['transfer-unassigned','check',null], ['transfer-unassigned','ship',null],
     ])
 
     await page.goto(`${origin}/china/work-orders?scenario=transfer${suffix}-worker`)
+    const workerRow = page.getByRole('row').filter({ hasText: '기존 방식으로 전달' })
+    await workerRow.getByText(suffix ? '+ 14 days' : '+ 16 days', { exact: true }).waitFor()
     await page.getByRole('button', { name: '상세', exact: true }).click()
     await detail.getByText('기존 방식으로 전달', { exact: true }).waitFor()
     if (suffix) await detail.getByText(/· 컬러 샘플$/).waitFor()
@@ -430,11 +443,13 @@ try {
     await detail.getByText('작업 중', { exact: true }).waitFor()
     await workerShip.click()
     await detail.getByText(/본사로 이동 중/).waitFor()
+    await detail.getByRole('button', { name: '닫기', exact: true }).click()
+    assert.equal(await workerRow.getByText(/\d+ days|기간 미등록/).count(), 0)
     assert.deepEqual(await page.evaluate(() => [window.shipment.calls, window.shipment.fileLookups]), [['check','ship'],0])
     assert.equal(await page.evaluate(() => window.shipment.orderListCalls.every(args => args?.p_include_legacy === true)), true)
   }
   assert.deepEqual(errors, [])
-  console.log('China shipment browser: current files, legacy server, numbered and color transfer assignment/reassignment and own check/ship passed')
+  console.log('China shipment browser: files, legacy server, transfer dates, assignments and own check/ship passed')
 } catch (error) {
   if (page) console.error({ pageErrors: errors, pageText: await page.locator('body').innerText().catch(() => '') })
   throw error

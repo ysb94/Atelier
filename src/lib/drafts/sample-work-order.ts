@@ -34,6 +34,13 @@ export function sheetDay(value: string | null) {
   return `${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}`
 }
 
+/** 실제 등록 시각이 없으면 진행 중인 이관 회차의 마지막 작업지시서 전달일을 쓴다. */
+export function sampleWorkOrderStartDate(shippedAt: string | null | undefined, transfer?: DraftLegacySampleTransfer): string | null {
+  if (shippedAt && sampleDate(shippedAt)) return shippedAt
+  const legacy = parseLegacySampleTransfer(transfer)
+  return legacy?.state === 'working' ? legacy.sourceDate ?? null : null
+}
+
 export function sampleElapsedDays(value: string | null, now = new Date()) {
   const date = sampleDate(value)
   if (!date) return null

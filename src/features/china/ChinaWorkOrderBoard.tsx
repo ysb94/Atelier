@@ -11,7 +11,7 @@ import { DraftPhoto } from '@/features/drafts/DraftSheetRow'
 import { SampleWorkOrderPackDetails } from '@/features/drafts/SampleWorkOrderPackDetails'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
-import { sampleElapsedDays, sampleTripSpanDays } from '@/lib/drafts/sample-work-order'
+import { sampleElapsedDays, sampleTripSpanDays, sampleWorkOrderStartDate } from '@/lib/drafts/sample-work-order'
 import { listChinaWorkAssignees } from '@/lib/supabase/china-work-assignees'
 import { applyChinaWorkOrder } from '@/lib/supabase/china-work-orders'
 import { downloadLegacySampleWorkOrder, receiveSamplePack, samplePackId } from '@/lib/supabase/sample-work-order-packs'
@@ -331,7 +331,9 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
               const canCheckTransfer = ownRound && transfer?.state === 'working' && !row.assigneeCheckedAt
               const receivedFile = Boolean(row.fileCheckedAt)
               const pack = samplePackId(row.url)
-              const days = done ? sampleTripSpanDays(row.shippedAt, row.returnedAt || row.receivedAt) : sampleElapsedDays(row.shippedAt)
+              const hideDays = Boolean(transfer && (done || row.draft.status === 'confirmed'))
+              const days = done ? sampleTripSpanDays(row.shippedAt, row.returnedAt || row.receivedAt)
+                : sampleElapsedDays(sampleWorkOrderStartDate(row.shippedAt, transfer))
               const sent = fileTime(row.returnedAt)
               const received = fileTime(row.receivedAt)
               const registered = fileTime(row.shippedAt)
@@ -360,7 +362,7 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
                 <td className="border-r border-border px-3 py-3 align-middle">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0"><strong className="block font-medium">{row.stageLabel}</strong></div>
-                    <span className={cn('shrink-0 whitespace-nowrap text-base font-semibold tabular-nums', done ? 'text-foreground' : 'text-primary')}>{days == null ? '기간 미등록' : `${done ? '' : '+ '}${formatNumber(days)} days`}</span>
+                    {!hideDays && <span className={cn('shrink-0 whitespace-nowrap text-base font-semibold tabular-nums', done ? 'text-foreground' : 'text-primary')}>{days == null ? '기간 미등록' : `${done ? '' : '+ '}${formatNumber(days)} days`}</span>}
                   </div>
                   {row.china && (row.shipped || row.returnedAt || row.receivedAt) && row.assigneeName.trim() && <p className="mt-1 text-xs text-muted-foreground">발송 당시 담당자 · {row.assigneeName.trim()}</p>}
                 </td>

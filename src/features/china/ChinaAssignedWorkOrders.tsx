@@ -12,7 +12,7 @@ import { DraftPhoto } from '@/features/drafts/DraftSheetRow'
 import { SampleWorkOrderPackDetails } from '@/features/drafts/SampleWorkOrderPackDetails'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
 import { colorSampleLabel, sampleOrderLabel } from '@/lib/drafts/sample-registration'
-import { sampleElapsedDays, sampleTripSpanDays } from '@/lib/drafts/sample-work-order'
+import { sampleElapsedDays, sampleTripSpanDays, sampleWorkOrderStartDate } from '@/lib/drafts/sample-work-order'
 import { cn, formatNumber } from '@/lib/utils'
 import { checkMyChinaWorkOrder, getMyChinaWorkOrderFile, shipMyChinaWorkOrder } from '@/lib/supabase/china-assigned-work-orders'
 import { downloadLegacySampleWorkOrder, receiveSamplePack } from '@/lib/supabase/sample-work-order-packs'
@@ -174,9 +174,10 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
             {rows.map((order, index) => {
               const transfer = legacyTransfer(order)
               const closed = orderClosed(order)
+              const hideDays = Boolean(closed && transfer)
               const days = closed
                 ? sampleTripSpanDays(order.shippedAt ?? null, order.returnedAt || order.receivedAt)
-                : sampleElapsedDays(order.shippedAt ?? null)
+                : sampleElapsedDays(sampleWorkOrderStartDate(order.shippedAt, transfer))
               return <tr key={`${order.kind}:${order.orderId}`} className="border-t border-border first:border-t-0">
               {index === 0 && <td rowSpan={rows.length} className="border-r border-border p-4 align-middle">
                 <div className="flex items-center gap-3 [&>.draft-sheet-photo]:aspect-square [&>.draft-sheet-photo]:w-[44%] [&>.draft-sheet-photo]:shrink-0">
@@ -193,10 +194,10 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
               <td className="border-r border-border px-4 py-3 align-middle">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <strong className="font-medium">{order.kind === 'color' ? colorSampleLabel(order.round) : sampleOrderLabel({ id: order.orderId, round: order.round, sampleStage: order.sampleStage }, samples)}</strong>
-                  <span className={cn('shrink-0 whitespace-nowrap font-semibold tabular-nums',
+                  {!hideDays && <span className={cn('shrink-0 whitespace-nowrap font-semibold tabular-nums',
                     days == null ? 'text-xs text-muted-foreground' : closed ? 'text-base text-foreground' : 'text-base text-primary')}>
                     {days == null ? '기간 미등록' : `${closed ? '' : '+ '}${formatNumber(days)} days`}
-                  </span>
+                  </span>}
                 </div>
               </td>
               <td className="px-4 py-3">

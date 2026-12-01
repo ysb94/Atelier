@@ -22,6 +22,7 @@ import {
   sheetRegisteredDay,
   samplePhase,
   sampleTripSpanDays,
+  sampleWorkOrderStartDate,
   samplePhaseLabel,
   sampleWorkOrderLabel,
   sanitizeSampleWorkOrders,
@@ -277,4 +278,17 @@ assert(sampleHistoryDay('2026-10-28 19:17:23.538142+09') === sampleHistoryDay(is
 assert(sheetDay('2026-10-28') === '10.28', '기존 날짜 전용 입력은 그대로 표시')
 assert(sampleHistoryDay('2026-02-30') === '', '유효하지 않은 날짜를 임의 날짜로 만들지 않는다')
 assert(sampleHistoryDay('') === '' && sheetDay(null) === '' && sampleElapsedDays('잘못된 날짜') === null, '누락·잘못된 값은 비워 둔다')
+
+const transferredWork = { state: 'working' as const, assigneeName: '담당자', sourceDate: '2026-11-15' }
+const decemberFirst = new Date(2026, 11, 1, 12)
+const movedOn = sampleWorkOrderStartDate(null, transferredWork)
+assert(movedOn === '2026-11-15' && sampleElapsedDays(movedOn, decemberFirst) === 16, '진행 중인 시트 전달일부터 16일')
+assert(sampleHistoryDay(movedOn) === '2026.11.15', '기존 회차 날짜 형식 사용')
+assert(sampleWorkOrderStartDate(undefined, { ...transferredWork, sourceDate: undefined }) === null, '전달일이 없으면 경과일 날짜 없음')
+assert(sampleWorkOrderStartDate(null, { ...transferredWork, sourceDate: '2026-02-30' }) === null, '잘못된 시트 날짜를 사용하지 않음')
+assert(sampleWorkOrderStartDate(null, { ...transferredWork, state: 'received' }) === null, '수령·완료 이관 회차에는 시트 전달일을 사용하지 않음')
+const actualRegistration = '2026-11-20 08:00:00.123456+00'
+assert(sampleWorkOrderStartDate(actualRegistration, transferredWork) === actualRegistration, '실제 등록 시각을 먼저 사용')
+assert(sampleElapsedDays(sampleWorkOrderStartDate(actualRegistration, transferredWork), decemberFirst) === 11, '기존 실제 등록 시각을 기준으로 경과일 계산')
+assert(sampleWorkOrderStartDate(actualRegistration, { ...transferredWork, state: 'received' }) === actualRegistration, '실제 등록일은 수령 기록에서 유지')
 console.log('sample-work-order.verify ok')

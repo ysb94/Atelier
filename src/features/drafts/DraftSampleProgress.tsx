@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useDraftLoading } from './DraftLoading'
 import { Button } from '@/components/ui/button'
 import type { DraftSampleWorkOrder } from '@/lib/types'
-import { hasSampleWorkOrder, sampleElapsedDays, sampleHistoryDay, sampleTripSpanDays, wasLegacySampleReceived } from '@/lib/drafts/sample-work-order'
+import { hasSampleWorkOrder, sampleElapsedDays, sampleHistoryDay, sampleTripSpanDays, sampleWorkOrderStartDate, wasLegacySampleReceived } from '@/lib/drafts/sample-work-order'
 import { CHINA_EXTERNAL_DESTINATION, canReceiveSample, sampleCountry, sampleReadyForNextStage } from '@/lib/drafts/sample-receipt'
 import { colorSampleLabel, sampleOrderLabel } from '@/lib/drafts/sample-registration'
 import { canReceiveColorSample, colorSampleReadyForNextRound, isColorSampleReceived, isLegacyColorSampleRound } from '@/lib/drafts/draft-flow'
@@ -86,11 +86,13 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
     {list.map(order => {
       const legacy = !order.url?.trim()
       const receivedFromLegacy = legacy && (kind === 'color' ? isColorSampleReceived(order) : wasLegacySampleReceived(order))
+      const completedLegacy = legacy && (receivedFromLegacy || Boolean(order.receivedAt) || order.passed)
+      const startDate = completedLegacy ? null : sampleWorkOrderStartDate(order.shippedAt, legacy ? order.legacyTransfer : undefined)
       const country = sampleCountry(order.originCountry || originCountry)
       const isExternalSample = country.code === CHINA_EXTERNAL_DESTINATION.value
-      const registered = receivedFromLegacy && !order.receivedAt ? null
-        : order.receivedAt ? sampleTripSpanDays(order.shippedAt, order.receivedAt) : sampleElapsedDays(order.shippedAt)
-      const received = sampleElapsedDays(order.receivedAt ?? null)
+      const registered = completedLegacy ? null
+        : order.receivedAt ? sampleTripSpanDays(order.shippedAt, order.receivedAt) : sampleElapsedDays(startDate)
+      const received = completedLegacy ? null : sampleElapsedDays(order.receivedAt ?? null)
       const current = order.id === latest?.id
       const awaitingChinaDispatch = country.code === 'CN' && !order.shipped && !order.receivedAt
       const canReceive = kind === 'color' ? canReceiveColorSample(order, originCountry) : canReceiveSample(order, originCountry)
@@ -99,7 +101,7 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
       const showRevision = !legacy && showReceipt && awaitingChinaDispatch
       const label = kind === 'color' ? colorSampleLabel(order.round) : sampleOrderLabel(order, list)
       const pack = samplePackId(order.url)
-      const registeredDay = sampleHistoryDay(order.shippedAt).slice(2)
+      const registeredDay = sampleHistoryDay(startDate).slice(2)
       const title = registeredDay ? `${label} ${registeredDay}` : legacy ? label : `${label} 등록일 기록 없음`
       return <section key={order.id} aria-label={label} className="draft-sample-round">
         <div className={`draft-sample-route${showRevision ? ' has-revision-preview' : ''}`}>
@@ -113,7 +115,7 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
                 onClick={() => void downloadPack(pack, label)}>{title}</button>
               : <a href={order.url!} download={order.name} title="작업지시서 내려받기">{title}</a>}
             {registered !== null && <span className={`draft-sample-registered-elapsed${order.receivedAt ? '' : ' is-pending'}`}
-              title={order.receivedAt ? '작업지시서 등록부터 실물 수령까지 걸린 일수' : '작업지시서 등록 후 경과일'}>
+              title={order.receivedAt ? '작업지시서 등록부터 실물 수령까지 걸린 일수' : startDate !== order.shippedAt ? '마지막 작업지시서 전달 후 경과일' : '작업지시서 등록 후 경과일'}>
               {`${order.receivedAt ? '' : '+'}${registered} day`}
             </span>}
           </div>
