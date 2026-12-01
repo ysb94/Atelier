@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Navigate, Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search, X } from 'lucide-react'
@@ -13,16 +13,15 @@ import { useRenderWatch } from '@/lib/diagnostics'
 import { formatNumber } from '@/lib/utils'
 import {
   saveMemberAccount,
-  saveMemberDepartment,
-  saveMemberDepartmentAssignments,
+  createDepartment,
   listBrandDirectory,
   listDepartments,
   listManageableProfiles,
   listPersonnelTitles,
   type PersonnelTitle,
   setMemberDisabled,
+  updateDepartment,
   type Profile,
-  type MemberDepartmentChange,
 } from '@/lib/supabase/profiles'
 import {
   canEditOrgAssignment,
@@ -31,7 +30,7 @@ import {
   capabilityLabel,
 } from '@/lib/company/capabilities'
 import { personNameError } from '@/lib/company/person-name'
-import { departmentGroups, departmentLabels, organizationPartName } from '@/lib/company/department-organization'
+import { departmentDisplayName, safeDepartmentName, unresolvedDepartmentName, type OrganizationDepartment } from '@/lib/company/department-organization'
 import { NEW_EMPLOYEES_HREF } from '@/features/org/new-employee-access'
 import { isPreviewProfile } from '@/lib/company/profile-preview'
 import { usePagePreview } from '@/lib/company/page-preview-context'
@@ -39,7 +38,6 @@ import { hasPermission } from '@/lib/company/permissions'
 import { listEmployeeDepartures } from '@/lib/supabase/employee-departure'
 import { EmployeeDepartureDialog } from './EmployeeDepartureDialog'
 import { CompanyDepartmentWorkspace } from './CompanyDepartmentWorkspace'
-import { MemberAssignmentBoard } from './MemberAssignmentBoard'
 
 const emptyTitles: PersonnelTitle[] = []
 
@@ -55,48 +53,11 @@ const STATUS_LABEL: Record<Profile['status'], string> = {
   disabled: '정지',
 }
 
-function MemberDepartmentEditor({ member, options, disabled, saving, onSave }: {
-  member: Profile
-  options: { id: string; name: string; isActive: boolean }[]
-  disabled: boolean
-  saving: boolean
-  onSave: (input: Parameters<typeof saveMemberDepartment>[0]) => Promise<void>
-}) {
-  const fieldId = useId()
-  const [draft, setDraft] = useState<{ value: string; previous: string | null } | null>(null)
-  const [error, setError] = useState('')
-  const selected = draft?.value ?? member.departmentId ?? ''
-  const changed = selected !== (member.departmentId ?? '')
-
-  return <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={async event => {
-    event.preventDefault()
-    if (disabled || !draft || !changed) return
-    setError('')
-    try {
-      await onSave({ profileId: member.id, departmentId: draft.value || null, previousDepartmentId: draft.previous })
-      setDraft(null)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '소속을 저장하지 못했습니다.')
-    }
-  }}>
-    <label className="min-w-0 flex-1 space-y-1 sm:max-w-xs" htmlFor={fieldId}>
-      <span className="text-xs font-medium text-muted-foreground">부서·업무 파트</span>
-      <Select id={fieldId} className="h-9" aria-label={`${member.displayName ? `${member.displayName} (${member.email})` : member.email} 소속 부서`}
-        aria-describedby={error ? `${fieldId}-error` : undefined} value={selected} disabled={disabled}
-        onChange={event => {
-          const value = event.target.value
-          setDraft(value === (member.departmentId ?? '') ? null : { value, previous: member.departmentId })
-          setError('')
-        }}>
-        <option value="">소속 미지정</option>
-        {member.departmentId && !options.some(option => option.id === member.departmentId) &&
-          <option value={member.departmentId}>{member.departmentName ?? '현재 소속'}</option>}
-        {options.filter(option => option.isActive || option.id === member.departmentId).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-      </Select>
-    </label>
-    <Button type="submit" size="sm" variant="outline" disabled={disabled || !changed}>{saving ? '저장 중…' : '소속 저장'}</Button>
-    {error && <p id={`${fieldId}-error`} role="alert" className="w-full text-xs text-danger">{error}</p>}
-  </form>
+function departmentCreateErrorText(error: unknown) {
+  if (error instanceof Error && error.message === '부서 이름을 입력하세요.') {
+    return error.message
+  }
+  return '부서를 저장하지 못했습니다. 이름을 확인한 뒤 다시 시도해 주세요.'
 }
 
 function MemberEditor({
@@ -109,7 +70,7 @@ function MemberEditor({
   onDone,
 }: {
   profile: Profile
-  departments: { id: string; name: string }[]
+  departments: (OrganizationDepartment & { id: string })[]
   brands: { id: string; name: string; nameKo: string }[]
   duties: string[]
   grades: string[]
@@ -152,7 +113,7 @@ function MemberEditor({
             <option value="">선택</option>
             {departments.map((dept) => (
               <option key={dept.id} value={dept.id}>
-                {dept.name}
+                {departmentDisplayName(dept)}
               </option>
             ))}
           </Select>
@@ -270,8 +231,6 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [departureId, setDepartureId] = useState<string | null>(null)
   const [departureMessage, setDepartureMessage] = useState('')
-  const [assignmentMessage, setAssignmentMessage] = useState('')
-  const [assignmentBoardOpen, setAssignmentBoardOpen] = useState(false)
   const [filter, setFilter] = useState<'all' | 'active' | 'disabled' | 'departed'>('all')
   const [employeeSearch, setEmployeeSearch] = useState('')
   const employeeSearchInput = useRef<HTMLInputElement>(null)
@@ -280,7 +239,6 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
   const canProcessDeparture = embedded && canManageMembers && !preview?.active
     && (hasPermission(me, 'permissions.manage') || (me?.permissionMode === 'legacy' && me.isAdmin))
   const canEditAssignment = safeSession && canEditOrgAssignment(me)
-  const canSaveDepartment = canManageMembers && canEditAssignment && !preview?.active
   const canViewMemberList = canViewMembers(me)
 
   const profilesQuery = useQuery({
@@ -327,48 +285,10 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
     .filter((title) => title.kind === 'grade')
     .map((title) => title.name)
 
-  const labels = useMemo(() => departmentLabels(departments), [departments])
-  const assignmentOptions = useMemo(() => departments.map(department => ({
-    id: department.id, name: labels.get(department.id) ?? department.name, isActive: department.isActive,
-  })), [departments, labels])
-  async function refreshAssignments() {
-    await Promise.all(['manageable-profiles', 'orgChartMembers', 'employee-roster', 'workforce-management'].map(key =>
-      queryClient.invalidateQueries({ queryKey: [key] }),
-    ))
-  }
-
-  async function saveAssignments(changes: MemberDepartmentChange[]) {
-    await saveMemberDepartmentAssignments(changes)
-    const byProfile = new Map(changes.map(change => [change.profileId, change]))
-    queryClient.setQueryData<Profile[]>(['manageable-profiles'], current => current?.map(member => {
-      const change = byProfile.get(member.id)
-      if (!change) return member
-      const department = departments.find(item => item.id === change.departmentId)
-      return { ...member, departmentId: change.departmentId, departmentName: department?.name ?? null, departmentPersonnelScope: department?.personnelScope ?? null }
-    }))
-    await refreshAssignments()
-  }
-
-  const departmentMutation = useMutation({
-    mutationFn: saveMemberDepartment,
-    onMutate: () => setAssignmentMessage(''),
-    onSuccess: async (_, input) => {
-      const member = profiles.find(person => person.id === input.profileId)
-      const department = input.departmentId ? labels.get(input.departmentId) : '소속 미지정'
-      setAssignmentMessage(`${member?.displayName || member?.email || '직원'} · ${department ?? '소속'} 저장 완료`)
-      await refreshAssignments()
-    },
-  })
-  const partNames = useMemo(() => new Map(departments.map(department => [department.id, organizationPartName(department)])), [departments])
-
   const groups = useMemo(() => {
     const search = employeeSearch.normalize('NFKC').trim().toLocaleLowerCase('ko')
     const terms = search ? search.split(/\s+/) : []
-    const departmentIndex = new Map(departmentGroups(departments).flatMap((group, order) =>
-      [...(group.root ? [group.root] : []), ...group.parts.map(part => part.record)].map(department =>
-        [department.id, { name: group.name, key: group.key, order }] as const,
-      ),
-    ))
+    const departmentIndex = new Map(departments.map((department, order) => [department.id, { name: departmentDisplayName(department), order }]))
     const byDepartment = new Map<string | null, { name: string; order: number; members: Profile[] }>()
 
     for (const member of profiles) {
@@ -377,19 +297,18 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
       if (filter !== 'all' && (filter === 'departed' ? !isDeparted : isDeparted || member.status !== filter)) continue
 
       const department = member.departmentId ? departmentIndex.get(member.departmentId) : undefined
-      const name = member.departmentId ? department?.name || member.departmentName || '부서명 확인 필요' : '소속 미지정'
+      const name = member.departmentId ? department?.name || safeDepartmentName(member.departmentName) || unresolvedDepartmentName : '소속 미지정'
       if (terms.length) {
-        const searchable = [member.displayName, member.email, name, member.departmentId && labels.get(member.departmentId)].join(' ').normalize('NFKC').toLocaleLowerCase('ko')
+        const searchable = [member.displayName, member.email, name].join(' ').normalize('NFKC').toLocaleLowerCase('ko')
         if (!terms.every(term => searchable.includes(term))) continue
       }
-      const groupKey = department?.key ?? member.departmentId
-      const group = byDepartment.get(groupKey)
+      const group = byDepartment.get(member.departmentId)
       if (group) group.members.push(member)
-      else byDepartment.set(groupKey, { name, order: department?.order ?? (member.departmentId ? departments.length : Number.MAX_SAFE_INTEGER), members: [member] })
+      else byDepartment.set(member.departmentId, { name, order: department?.order ?? (member.departmentId ? departments.length : Number.MAX_SAFE_INTEGER), members: [member] })
     }
 
     return [...byDepartment.entries()].sort(([, a], [, b]) => a.order - b.order || a.name.localeCompare(b.name, 'ko'))
-  }, [profiles, me?.id, me?.companyId, filter, departed, departments, labels, employeeSearch])
+  }, [profiles, me?.id, me?.companyId, filter, departed, departments, employeeSearch])
   const departingEmployee = canProcessDeparture ? profiles.find(person => person.id === departureId) : undefined
 
   const invalidate = async () => {
@@ -416,12 +335,6 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
     return <Navigate to="/" replace />
   }
 
-  if (assignmentBoardOpen && canSaveDepartment) {
-    const editable = profiles.filter(member => member.id !== me?.id && member.companyId === me?.companyId &&
-      (member.status === 'active' || member.status === 'disabled') && !departed.has(member.id))
-    return <MemberAssignmentBoard members={editable} departments={departments} onClose={() => setAssignmentBoardOpen(false)} onSave={saveAssignments} />
-  }
-
   return (
     <div>
       {!embedded && <PageHeader
@@ -432,7 +345,6 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
       <p className="mb-4 rounded-xl border border-border bg-card p-3 text-sm">가입 신청 승인·거절은 <Link className="text-primary underline" to={NEW_EMPLOYEES_HREF}>조직도 → 신규직원</Link>에서 처리합니다.</p>
       {!canManageMembers && <p className="mb-4 rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">조회 전용 · 계정 정보 변경과 정지는 기존 직원 관리 권한을 따릅니다.</p>}
       {departureMessage && <p role="status" className="mb-4 text-sm text-success">{departureMessage}</p>}
-      {assignmentMessage && <p role="status" className="mb-4 text-sm text-success">{assignmentMessage}</p>}
 
       <FilterBar>
         <div className="flex flex-wrap items-center gap-2">
@@ -445,9 +357,6 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
           >
             새로고침
           </Button>
-          {canSaveDepartment && <Button type="button" size="sm" variant="outline"
-            disabled={!profilesQuery.isSuccess || !departmentsQuery.isSuccess || !departuresQuery.isSuccess || departmentMutation.isPending || Boolean(editingId || departureId)}
-            onClick={() => setAssignmentBoardOpen(true)}>배치 편집</Button>}
         </div>
         <div className="flex w-full items-center gap-1 sm:ml-auto sm:w-72">
           <div className="relative min-w-0 flex-1">
@@ -485,7 +394,6 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
                         <p className="font-medium">
                           {member.displayName || member.email}
                         </p>
-                        {member.departmentId && partNames.get(member.departmentId) && <Badge variant="muted">{partNames.get(member.departmentId)}</Badge>}
                         <Badge
                           variant={
                             member.status === 'active'
@@ -529,7 +437,7 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={!canManageMembers || departed.has(member.id) || departmentMutation.isPending}
+                        disabled={!canManageMembers || departed.has(member.id)}
                         onClick={() => setEditingId(prev => prev === member.id ? null : member.id)}
                       >
                         {editingId === member.id ? '닫기' : '관리'}
@@ -542,16 +450,10 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
                     </div>
                   </div>
 
-                  {canSaveDepartment && departmentsQuery.isSuccess && departuresQuery.isSuccess && !departed.has(member.id) && editingId !== member.id && (
-                    <MemberDepartmentEditor member={member} options={assignmentOptions} disabled={departmentMutation.isPending}
-                      saving={departmentMutation.isPending && departmentMutation.variables?.profileId === member.id}
-                      onSave={departmentMutation.mutateAsync} />
-                  )}
-
                   {editingId === member.id && canManageMembers ? (
                     <MemberEditor
                       profile={member}
-                      departments={departments.filter((d) => d.isActive || d.id === member.departmentId).map(d => ({ id: d.id, name: labels.get(d.id) ?? d.name }))}
+                      departments={departments.filter((d) => d.isActive || d.id === member.departmentId)}
                       brands={brands}
                       duties={duties}
                       grades={grades}
@@ -582,22 +484,184 @@ export function canManageCompanyDepartments(profile: Profile | null, sessionUser
   return Boolean(profile?.id && profile.id === sessionUserId && !isPreviewProfile(profile) && canEditOrgAssignment(profile))
 }
 
-export function CompanyDepartmentsPanel() {
+export function CompanyDepartmentsPanel({ uiOnly = false }: { uiOnly?: boolean } = {}) {
   useRenderWatch('CompanyDepartmentsPanel')
   const { profile, session } = useAuth()
+  const queryClient = useQueryClient()
   const canManage = canManageCompanyDepartments(profile, session?.user.id)
-  const departments = useQuery({
+  const [newDeptName, setNewDeptName] = useState('')
+  const departmentsQuery = useQuery({
     queryKey: ['departments', 'all'],
-    queryFn: () => listDepartments(false),
+    queryFn: async () => {
+      try {
+        return await listDepartments(false)
+      } catch (error) {
+        console.warn('[company-departments] 부서 목록 조회 실패', {
+          message: error instanceof Error ? error.message : '조회 실패',
+        })
+        throw error
+      }
+    },
     enabled: canManage,
   })
+  const departments = departmentsQuery.data ?? []
+  const invalidate = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['manageable-profiles'] })
+    await queryClient.invalidateQueries({ queryKey: ['departments'] })
+  }
+
+  const createDeptMutation = useMutation({
+    mutationFn: () => createDepartment(newDeptName),
+    onSuccess: async () => {
+      setNewDeptName('')
+      await invalidate()
+    },
+    onError: (error) => {
+      console.warn('[company-departments] 부서 저장 실패', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+    },
+  })
+
   if (!canManage) return null
-  if (departments.isError && !departments.data) return (
-    <div role="alert" className="space-y-3">
-      <p className="text-sm text-danger">부서 목록을 불러오지 못했습니다.</p>
-      <Button type="button" variant="outline" onClick={() => void departments.refetch()}>다시 불러오기</Button>
-    </div>
+
+  if (uiOnly) {
+    if (departmentsQuery.isError) return (
+      <div role="alert" className="space-y-3">
+        <p className="text-sm text-danger">부서 목록을 불러오지 못했습니다.</p>
+        <Button type="button" variant="outline" onClick={() => void departmentsQuery.refetch()}>다시 불러오기</Button>
+      </div>
+    )
+    if (departmentsQuery.isPending) return <p role="status" className="text-sm text-muted-foreground">부서 목록을 불러오는 중입니다.</p>
+    return <CompanyDepartmentWorkspace key={profile?.id} departments={departments} />
+  }
+
+  return (
+    <section className="space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold tracking-tight">회사 부서 추가</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          새 부서 이름을 입력하고 저장하면 아래 목록에 표시됩니다.
+        </p>
+      </div>
+
+      <div>
+        <form
+          className="flex flex-wrap gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!newDeptName.trim() || createDeptMutation.isPending) return
+            createDeptMutation.mutate()
+          }}
+        >
+          <Input
+            className="max-w-xs"
+            placeholder="새 부서 이름"
+            aria-label="회사 부서 추가"
+            value={newDeptName}
+            aria-invalid={createDeptMutation.isError || undefined}
+            aria-describedby={
+              createDeptMutation.isError ? 'new-department-error' : undefined
+            }
+            onChange={(e) => {
+              setNewDeptName(e.target.value)
+              if (createDeptMutation.isError) createDeptMutation.reset()
+            }}
+          />
+          <Button
+            type="submit"
+            disabled={!newDeptName.trim() || createDeptMutation.isPending}
+          >
+            저장
+          </Button>
+        </form>
+        {createDeptMutation.isError ? (
+          <p
+            id="new-department-error"
+            role="alert"
+            className="mt-2 text-sm text-danger"
+          >
+            {departmentCreateErrorText(createDeptMutation.error)}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="space-y-2">
+        {departments.map((dept, index) => (
+          <div
+            key={dept.id}
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2"
+          >
+            <Input
+              className="max-w-xs"
+              defaultValue={safeDepartmentName(dept.name)}
+              placeholder={departmentDisplayName(dept)}
+              onBlur={async (event) => {
+                const next = event.target.value.trim()
+                if (!next || next === dept.name) return
+                await updateDepartment(dept.id, { name: next })
+                await invalidate()
+              }}
+            />
+            <Badge variant={dept.isActive ? 'outline' : 'muted'}>
+              {dept.isActive ? '사용 중' : '중지'}
+            </Badge>
+            <div className="ml-auto flex gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={index === 0}
+                onClick={async () => {
+                  const prev = departments[index - 1]
+                  if (!prev) return
+                  await updateDepartment(dept.id, {
+                    sortOrder: prev.sortOrder,
+                  })
+                  await updateDepartment(prev.id, {
+                    sortOrder: dept.sortOrder,
+                  })
+                  await invalidate()
+                }}
+              >
+                위로
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={index === departments.length - 1}
+                onClick={async () => {
+                  const next = departments[index + 1]
+                  if (!next) return
+                  await updateDepartment(dept.id, {
+                    sortOrder: next.sortOrder,
+                  })
+                  await updateDepartment(next.id, {
+                    sortOrder: dept.sortOrder,
+                  })
+                  await invalidate()
+                }}
+              >
+                아래로
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  await updateDepartment(dept.id, {
+                    isActive: !dept.isActive,
+                  })
+                  await invalidate()
+                }}
+              >
+                {dept.isActive ? '중지' : '사용'}
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   )
-  if (!departments.data) return <p role="status" className="text-sm text-muted-foreground">부서 목록을 불러오는 중입니다.</p>
-  return <CompanyDepartmentWorkspace key={profile?.id} departments={departments.data} canManageDepartments={Boolean(profile?.isAdmin)} />
 }

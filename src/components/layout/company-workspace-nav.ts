@@ -1,8 +1,8 @@
 import { hasPermission } from '../../lib/company/permissions.ts'
 import { showAccessIpMenu } from '../../lib/company/access-ip.ts'
-import { canOpenSharedDrafts, releaseAccess, releaseHref, RELEASE_DEPARTMENT_SITES, SHARED_DRAFTS_PATH, type ReleaseProfile } from '../../lib/company/release-access.ts'
+import { releaseAccess, releaseHref, type ReleaseProfile } from '../../lib/company/release-access.ts'
 import { MATERIAL_REQUESTS_PATH } from '../../lib/workspace/material-request-navigation.ts'
-import { departmentGroups, departmentOrganizationName, type OrganizationDepartment } from '../../lib/company/department-organization.ts'
+import { departmentGroups, departmentOrganizationName, safeDepartmentName, type OrganizationDepartment } from '../../lib/company/department-organization.ts'
 import type { LucideIcon } from 'lucide-react'
 import {
   canAccessBrandManagement,
@@ -63,7 +63,6 @@ export type CompanyNavItem = {
 export type CompanyNavGroup = {
   title: string
   items: CompanyNavItem[]
-  standalone?: boolean
 }
 
 export const companyTopNav: CompanyNavItem[] = [
@@ -82,12 +81,6 @@ export const dutyFreeNavItem: CompanyNavItem = {
   icon: Store,
 }
 
-const sharedDraftsItem: CompanyNavItem = { to: SHARED_DRAFTS_PATH, label: '기획안', icon: Lightbulb }
-
-function departmentShowsSharedDrafts(title: string) {
-  return departmentSidebarLabel(title) !== '중국'
-}
-
 function departmentMenuItems(title: string): CompanyNavItem[] {
   return title === 'B2B 사업' ? [dutyFreeNavItem] : []
 }
@@ -100,7 +93,7 @@ export const companyNavGroups: CompanyNavGroup[] = [
   {
     title: '기획',
     items: [
-      sharedDraftsItem,
+      { to: '/drafts', label: '기획안', icon: Lightbulb },
       { to: MATERIAL_REQUESTS_PATH, label: '자재요청', icon: PackagePlus },
       { to: '/work-requests/planning', label: '부서 업무', icon: ClipboardList },
     ],
@@ -196,12 +189,6 @@ const mamamInboxGroup: CompanyNavGroup = {
   items: [{ to: '/idea-contest', label: '접수 리스트', icon: Inbox }],
 }
 
-const sabangnetTestGroup: CompanyNavGroup = {
-  title: '사방넷TEST',
-  standalone: true,
-  items: [{ to: '/test/sabangnet', label: '사방넷TEST', icon: FlaskConical }],
-}
-
 export function companyNavGroupsForProfile(
   profile: (NonNullable<Parameters<typeof canAccessOperationsSupport>[0]> & ReleaseProfile) | null,
   materialNudgeViewer = false,
@@ -214,7 +201,7 @@ export function companyNavGroupsForProfile(
       const items = showBrandManagement
         ? group.items
         : group.items.filter(item => item.to !== '/brands')
-      const allowedItems = items.filter(item => item.to !== SHARED_DRAFTS_PATH && (!item.to.startsWith('/work-requests/') || scope.unrestricted || scope.departmentSite?.pages.some(path=>path===item.to) || (scope.logistics && item.to==='/work-requests/logistics')) && releaseHref(profile, item.to, false, materialNudgeViewer) !== null && (item.to !== '/settings/access-ip' || showAccessIpMenu(profile)))
+      const allowedItems = items.filter(item => (!item.to.startsWith('/work-requests/') || scope.unrestricted || scope.departmentSite?.pages.some(path=>path===item.to) || (scope.logistics && item.to==='/work-requests/logistics')) && releaseHref(profile, item.to, false, materialNudgeViewer) !== null && (item.to !== '/settings/access-ip' || showAccessIpMenu(profile)))
       return allowedItems.length > 0 ? [{ ...group, items: allowedItems }] : []
     }
     const showPermissions = scope.operations || hasPermission(profile, 'permissions.manage') || hasPermission(profile, 'approvers.manage') || hasPermission(profile, 'partner.manage')
@@ -226,32 +213,19 @@ export function companyNavGroupsForProfile(
     })
     return items.length > 0 ? [{ ...group, items }] : []
   })
-  const departmentTitle = canOpenSharedDrafts(profile) && profile?.departmentId
-    ? scope.departmentSite?.title ?? departmentSidebarLabel(
-      organizationName ?? departmentOrganizationName({ name: profile.departmentName ?? '' }),
-    )
-    : null
+  const departmentTitle = scope.departmentSite?.title ?? (scope.departmentTitle && departmentSidebarLabel(
+    organizationName ?? departmentOrganizationName({ name: profile?.departmentName ?? scope.departmentTitle }),
+  ))
   const departmentItems = departmentTitle
     ? departmentMenuItems(departmentTitle).filter(item => releaseHref(profile, item.to) !== null)
     : []
-  const departmentGroups = !scope.unrestricted && departmentTitle && departmentShowsSharedDrafts(departmentTitle)
+  const departmentGroups = !scope.unrestricted && departmentTitle
     && !visibleGroups.some(group => group.title === departmentTitle)
     ? [...visibleGroups, { title: departmentTitle, items: departmentItems }]
     : visibleGroups
-  // Restore planning even if its other items were filtered. Its members and
-  // departments offering drafts use the same workspace route.
-  const sharedGroups = departmentGroups.map(group => {
-    const hasSharedDrafts = departmentShowsSharedDrafts(group.title) && (scope.unrestricted
-      ? RELEASE_DEPARTMENT_SITES.some(site => site.title === group.title) || group.title === departmentTitle
-      : group.title === departmentTitle)
-    return hasSharedDrafts ? { ...group, items: [sharedDraftsItem, ...group.items] } : group
-  })
-  if (!scope.unrestricted) return sharedGroups
-  return [
-    ...sharedGroups,
-    ...(canAccessMamamIdeaInbox(profile) ? [mamamInboxGroup] : []),
-    sabangnetTestGroup,
-  ]
+  return canAccessMamamIdeaInbox(profile) && scope.unrestricted
+    ? [...departmentGroups, mamamInboxGroup]
+    : departmentGroups
 }
 
 export function companyTopNavForProfile(profile: ReleaseProfile | null) {
@@ -263,19 +237,13 @@ export function companyNavItemActive(to: string, pathname: string, end?: boolean
   return pathname === to || pathname.startsWith(`${to}/`)
 }
 
-export function sharedDraftsGroup(groups: CompanyNavGroup[], preferred: string | null) {
-  const recipients = groups.filter(group => group.items.some(item => item.to === SHARED_DRAFTS_PATH))
-  return recipients.find(group => group.title === preferred)?.title ?? recipients[0]?.title
-}
-
-export function companyGroupIsActive(group: CompanyNavGroup, pathname: string, activeDraftsGroup?: string) {
-  return group.items.some(item => (item.to !== SHARED_DRAFTS_PATH || group.title === activeDraftsGroup)
-    && companyNavItemActive(item.to, pathname, item.end))
+export function companyGroupIsActive(group: CompanyNavGroup, pathname: string) {
+  return group.items.some((item) => companyNavItemActive(item.to, pathname))
 }
 
 /** 사이드바 표시 이름. 부서 이름의 팀·Team은 빼 둔다. */
 export function departmentSidebarLabel(name: string) {
-  return name.replace(/team/gi, '').replace(/팀/g, '').replace(/\s+/g, ' ').trim()
+  return safeDepartmentName(name).replace(/team/gi, '').replace(/팀/g, '').replace(/\s+/g, ' ').trim()
 }
 
 /** 사이드바에 따로 두지 않는 부서. */
@@ -294,9 +262,7 @@ export function missingDepartmentNavGroups(
     const key = title.toLocaleLowerCase('ko')
     if (!title || HIDDEN_DEPARTMENT_LABELS.has(title) || taken.has(key) || seen.has(key)) continue
     seen.add(key)
-    const items = departmentMenuItems(title)
-    if (departmentShowsSharedDrafts(title)) items.unshift(sharedDraftsItem)
-    if (items.length > 0) missing.push({ title, items })
+    missing.push({ title, items: departmentMenuItems(title) })
   }
   return missing
 }

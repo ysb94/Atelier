@@ -29,7 +29,7 @@ import { UNASSIGNED_DRAFT_FOLDER_LABEL } from './draft-folder-filter'
 import { formatReleaseGroupLabel } from './release-schedule-preview'
 import { useDraftLoading } from './DraftLoading'
 import './draft-board.css'
-import { chinaDraftSampleStatus, DraftSampleProgress } from './DraftSampleProgress'
+import { DraftSampleProgress } from './DraftSampleProgress'
 import { DraftColorSampleProgress } from './DraftColorSampleProgress'
 import { DraftPriceRequestButton, type DraftPriceControls } from './DraftPriceRequestButton'
 import { DraftInformationPanel } from './DraftInformationPanel'
@@ -807,7 +807,7 @@ function DraftReleaseFolderSelect({ draft, folders, readOnly, onChange }: {
   </>
 }
 
-export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout = DEFAULT_DRAFT_SHEET_LAYOUT, brand, rowPosition, releaseFolders, onChangeReleaseFolder, price, teamWork, visualBoard, informationEditorId, informationTemporaryStore, specDocumentTemporarySource, onOpen, onNextSample, onReviseSample, onSaveColors, onSharedPhotoChange, onRenameColor, onSaveSheetValue, onSaveSpecDocument, onReopenInformation, onUploadSampleWorkOrder, onReceiveSample, onRequestNextSampleRound, onReceiveColorSample, onSetColorSampleDone, onToggleConfirm }: {
+export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout = DEFAULT_DRAFT_SHEET_LAYOUT, brand, rowPosition, releaseFolders, onChangeReleaseFolder, price, teamWork, visualBoard, informationEditorId, informationTemporaryStore, specDocumentTemporarySource, onOpen, onNextSample, onSaveColors, onSharedPhotoChange, onRenameColor, onSaveSheetValue, onSaveSpecDocument, onReopenInformation, onUploadSampleWorkOrder, onReceiveSample, onRequestNextSampleRound, onReceiveColorSample, onSetColorSampleDone, onToggleConfirm }: {
   readOnly?: boolean
   mode?: DraftBoardMode
   layout?: DraftSheetLayout
@@ -820,7 +820,6 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
   visualBoard: DraftVisualBoardRow
   onOpen: () => void
   onNextSample?: () => void
-  onReviseSample?: (id: string) => void
   onSaveColors: (colors: DraftColorEdit[], revision: string) => Promise<void>
   onRenameProduct: (field: 'nameKo' | 'nameEn', name: string) => Promise<void>
   onSharedPhotoChange: (saved?: { colorId: string; photo: string }) => Promise<void>
@@ -854,11 +853,11 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
     : latestOrder ? sampleOrderLabel(latestOrder, orders) : '샘플'
   let sampleStatus = '등록 전'
   if (currentSample) {
+    const shipped = currentSample.returnedAt || ('shipped' in currentSample && currentSample.shipped)
     const china = sampleCountry(currentSample.originCountry || draft.originCountry).code === 'CN'
-    if (china) sampleStatus = chinaDraftSampleStatus(currentSample)
-    else if (currentSample.receivedAt) sampleStatus = '수령 완료'
+    if (currentSample.receivedAt) sampleStatus = '수령 완료'
     else if (currentSample.passed) sampleStatus = '이전 기록'
-    else sampleStatus = '수령 대기'
+    else sampleStatus = china && !shipped ? '발송 대기' : '수령 대기'
   }
   const colorSampleStarted = Boolean(latestColorRound?.url.trim())
   const colorSampleReceived = Boolean(latestColorRound?.receivedAt)
@@ -900,6 +899,7 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
   const nameConfirmed = Boolean(draft.specs.nameConfirmed)
   const colorsConfirmed = Boolean(draft.specs.colorsConfirmed)
   const registeredDay = sheetRegisteredDay(draft.createdAt)
+  const sampleAssignee = draft.specs.chinaWorkAssignment?.assigneeName.trim()
   const documentConfirmed = isSpecDocumentConfirmed(draft.specs)
   const specDocument = draft.specs.coating.note
   const documentEditing = !readOnly &&
@@ -1003,14 +1003,17 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
       {mode === 'card' && <div className="draft-sheet-brand-actions">{editButton}</div>}
     </div>
   const sampleContent = <>
-      {registeredDay && <p className="draft-sheet-registered">등록일 : {registeredDay}</p>}
+      {(registeredDay || sampleAssignee) && <p className="draft-sheet-registered flex flex-wrap items-baseline gap-x-3">
+        {registeredDay && <span>등록일 : {registeredDay}</span>}
+        {sampleAssignee && <span className="ms-auto min-w-0 text-right text-xs font-medium text-foreground">담당자 : {sampleAssignee}</span>}
+      </p>}
       {(draft.status !== 'open' || draft.held) && <div className="draft-sheet-status">{draft.status !== 'open' ? DRAFT_STATUS_LABEL[draft.status] : ''}{draft.held ? ' · 보류' : ''}</div>}
       {orders.length > 0 ? (
         <div className={`draft-sheet-samples${colorRounds.length ? ' has-color-sample' : ''}`} aria-label="샘플 진행 이력">
-          <DraftSampleProgress orders={orders} joined={colorRounds.length > 0} originCountry={draft.originCountry} readOnly={readOnly} onReceive={onReceiveSample} onNext={onRequestNextSampleRound} onOpen={onNextSample ?? onOpen} onRevise={onReviseSample} />
+          <DraftSampleProgress orders={orders} joined={colorRounds.length > 0} originCountry={draft.originCountry} readOnly={readOnly} onReceive={onReceiveSample} onNext={onRequestNextSampleRound} onOpen={onNextSample ?? onOpen} />
           {sampleReady && colorRounds.length ? (
             <DraftColorSampleProgress rounds={colorRounds} originCountry={draft.originCountry} readOnly={readOnly}
-              onReceive={onReceiveColorSample} onOpen={onNextSample ?? onOpen} onRevise={onReviseSample} />
+              onReceive={onReceiveColorSample} onOpen={onNextSample ?? onOpen} />
           ) : null}
         </div>
       ) : (

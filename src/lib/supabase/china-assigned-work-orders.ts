@@ -33,18 +33,12 @@ export type ChinaAssigneeWorkload = {
   materialResting: number
 }
 
-export type ChinaSampleRoundKey = { draftId: string; orderId: string; kind: AssignedChinaOrder['kind'] }
-
 export function getMyChinaWorkOrders() {
   return diagnosticQuery<{
     role: 'manager' | 'worker' | 'denied'
     orders: AssignedChinaOrder[]
     revision?: string | null
     workloads?: ChinaAssigneeWorkload[]
-    sampleWorkflowAvailable?: boolean
-    managerPendingRounds?: ChinaSampleRoundKey[]
-    managerInitialReceiptRounds?: ChinaSampleRoundKey[]
-    pendingAssignmentDraftIds?: string[]
   }>(
     'app', 'china_assigned_work_list', getSupabase().rpc('get_my_china_work_orders'),
   )

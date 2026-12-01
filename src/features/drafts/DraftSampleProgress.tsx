@@ -10,22 +10,8 @@ import { useSamplePackDownload } from './useSamplePackDownload'
 import './draft-sample-progress.css'
 
 type WorkOrderFile = { url: string; name: string }
-type ChinaSampleState = {
-  receivedAt?: string | null; returnedAt?: string | null; shipped?: boolean; passed?: boolean
-  assigneeId?: string | null; assigneeCheckedAt?: string | null
-}
-
-export function chinaDraftSampleStatus(order: ChinaSampleState) {
-  if (order.receivedAt) return '수령 완료'
-  if (order.shipped || order.returnedAt) return '본사로 이동 중'
-  if (order.passed) return '이전 기록'
-  if (order.assigneeCheckedAt) return '작업 중'
-  return order.assigneeId ? '파일 받기 대기' : '중국팀 배정 대기'
-}
-
 type Props = {
-  orders: readonly (Pick<DraftSampleWorkOrder, 'id' | 'round' | 'url' | 'name' | 'originCountry' | 'shippedAt' | 'returnedAt' | 'receivedAt' | 'shipped' | 'passed' | 'sampleStage' | 'assigneeCheckedAt'>
-    & { assigneeId?: string | null })[]
+  orders: readonly Pick<DraftSampleWorkOrder, 'id' | 'round' | 'url' | 'name' | 'originCountry' | 'shippedAt' | 'returnedAt' | 'receivedAt' | 'shipped' | 'passed' | 'sampleStage'>[]
   kind?: 'sample' | 'color'
   /** 다음 단계 목록이 이미 아래에 있으면 경과·다음샘플을 샘플 줄처럼 붙여 둔다. */
   joined?: boolean
@@ -35,10 +21,9 @@ type Props = {
   onReceive: (id: string) => Promise<void>
   onNext?: (file: WorkOrderFile, country: string) => Promise<void>
   onOpen?: () => void
-  onRevise?: (id: string) => void
 }
 
-export function DraftSampleProgress({ orders, kind = 'sample', joined = false, originCountry, readOnly = false, saving = false, onReceive, onOpen, onRevise }: Props) {
+export function DraftSampleProgress({ orders, kind = 'sample', joined = false, originCountry, readOnly = false, saving = false, onReceive, onOpen }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const bulk = useSamplePackDownload()
@@ -98,13 +83,12 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
               {`${order.receivedAt ? '' : '+'}${registered} day`}
             </span>}
           </div>
-          {(!order.receivedAt || country.code === 'CN') && <p className="draft-sample-dispatch">{country.code === 'CN'
-            ? chinaDraftSampleStatus(order)
+          {!order.receivedAt && <p className="draft-sample-dispatch">{country.code === 'CN'
+            ? order.shipped ? `${sampleHistoryDay(order.returnedAt).slice(2) || '날짜 기록 없음'} 중국 발송 완료` : '중국팀 제작·발송 대기'
             : country.code === 'PROMO' ? '프로모션 샘플 · 기록용'
               : isExternalSample ? '외부 업체 샘플 · 기록용' : '국내 샘플'}</p>}
           {showReceipt && <div className="draft-sample-receipt-actions">
-            {showRevision && <Button type="button" size="sm" variant="outline" className="draft-sample-revision-preview"
-              disabled={readOnly || saving || busy || !onRevise} onClick={() => onRevise?.(order.id)}>수정 작업지시서</Button>}
+            {showRevision && <Button type="button" size="sm" variant="outline" className="draft-sample-revision-preview" disabled>수정 작업지시서</Button>}
             <Button type="button" size="sm" variant="outline" disabled={readOnly || saving || busy || !canReceiveSample(order, originCountry)}
               title="실물을 받은 뒤 수령일을 기록하세요." onClick={() => void run(() => onReceive(order.id))}>{busy ? '저장 중' : '수령 확인'}</Button>
           </div>}

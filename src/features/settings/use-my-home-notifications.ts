@@ -27,7 +27,6 @@ import { useVisualWorkflowNotices, visualWorkflowNoticeItem } from '@/features/w
 import { draftInformationNoticeItem, useDraftInformationNotices } from '@/features/drafts/use-draft-information-notices'
 import { personalWorkFeedbackNoticeItem, usePersonalWorkFeedbackNotices } from './use-personal-work-feedback-notices'
 import { useDepartureHandoverNotices } from './use-departure-handover-notices'
-import { chinaSampleNoticeItem, useChinaSampleNotices } from '@/features/china/use-china-sample-notices'
 import { departureHandoverNotification } from '@/lib/supabase/departure-handover'
 
 type WorkNotice = { event_key: string; entity_id: string; created_at: string; event_type: string; tab: 'approvals'|'overtime'|'my-attendance'|'holiday-work'|'operations-leave'; title?: string; action_key?: string; action_label?: string | null; kind: RequestKind; employee_name: string; from_date: string; to_date: string; start_time: string; end_time: string; note: string; decision_note: string|null; action_needed: boolean; status: string; current?: boolean; read_at: string|null }
@@ -84,7 +83,6 @@ export function useMyHomeNotifications({ coordinator = false, background = false
   const draftInformation = useDraftInformationNotices(coordinator, background)
   const personalWorkFeedback = usePersonalWorkFeedbackNotices(coordinator, background)
   const departureHandover = useDepartureHandoverNotices(coordinator, background)
-  const chinaSampleNotices = useChinaSampleNotices(coordinator, background, enabled)
   // Old servers have no holiday signal table. Keep their existing subscriptions
   // intact; the first holiday event is discovered by the shared 30-second poll.
   const holidaySignals = Boolean(work.data?.some(item=>item.event_type.startsWith('holiday-')))
@@ -166,9 +164,9 @@ export function useMyHomeNotifications({ coordinator = false, background = false
         action: item.action_needed ? { key: item.action_key ?? `request:${item.entity_id}`, label: item.action_label ?? (holiday ? item.tab==='approvals'?'실제 시간 확인 필요':item.tab==='holiday-work'?'보상 처리 필요':'실제 시간 보완 필요' : item.event_type==='checkout'?'실제 퇴근시간 등록 필요':'승인 처리 필요') } : null,
       }
     })
-    return [...meetingItems,...leaveItems,...lateItems,...lateAppealNoticeItems(lateAppeals.data?.rows ?? []),...workItems,...attendanceStartReminderItems(attendanceReminders.rows),...(visual.rows?.map(visualWorkflowNoticeItem) ?? []),...(draftInformation.rows?.map(draftInformationNoticeItem) ?? []),...(personalWorkFeedback.rows?.map(personalWorkFeedbackNoticeItem) ?? []),...(departureHandover.rows?.map(departureHandoverNotification) ?? []),...(chinaSampleNotices.rows?.map(chinaSampleNoticeItem) ?? [])].sort((a,b) => b.createdAt.localeCompare(a.createdAt))
-  }, [enabled, meetings.items, meetings.series, leave.data, late.data, lateAppeals.data,workRows, selfService,attendanceReminders.rows,visual.rows,draftInformation.rows,personalWorkFeedback.rows,departureHandover.rows,chinaSampleNotices.rows])
-  return { items, ready: enabled && meetings.ready && draftInformation.ready && personalWorkFeedback.ready && !departureHandover.checking && chinaSampleNotices.ready && (!selfService || (leave.isSuccess && late.isSuccess)) && (!workEnabled || work.isSuccess) && (!appealsEnabled || lateAppeals.isSuccess), work: workRows, error: enabled ? meetings.error ?? attendanceReminders.error ?? (selfService ? leave.error ?? late.error : null) ?? (workEnabled ? work.error : null) ?? (appealsEnabled ? lateAppeals.error : null) ?? departureHandover.error ?? chinaSampleNotices.error : null }
+    return [...meetingItems,...leaveItems,...lateItems,...lateAppealNoticeItems(lateAppeals.data?.rows ?? []),...workItems,...attendanceStartReminderItems(attendanceReminders.rows),...(visual.rows?.map(visualWorkflowNoticeItem) ?? []),...(draftInformation.rows?.map(draftInformationNoticeItem) ?? []),...(personalWorkFeedback.rows?.map(personalWorkFeedbackNoticeItem) ?? []),...(departureHandover.rows?.map(departureHandoverNotification) ?? [])].sort((a,b) => b.createdAt.localeCompare(a.createdAt))
+  }, [enabled, meetings.items, meetings.series, leave.data, late.data, lateAppeals.data,workRows, selfService,attendanceReminders.rows,visual.rows,draftInformation.rows,personalWorkFeedback.rows,departureHandover.rows])
+  return { items, ready: enabled && meetings.ready && draftInformation.ready && personalWorkFeedback.ready && !departureHandover.checking && (!selfService || (leave.isSuccess && late.isSuccess)) && (!workEnabled || work.isSuccess) && (!appealsEnabled || lateAppeals.isSuccess), work: workRows, error: enabled ? meetings.error ?? attendanceReminders.error ?? (selfService ? leave.error ?? late.error : null) ?? (workEnabled ? work.error : null) ?? (appealsEnabled ? lateAppeals.error : null) ?? departureHandover.error : null }
 }
 
 export function useReadMyHomeNotification(source: 'meeting'|'request'|'checkout', entityId: string|undefined, version: string|undefined, displayed: boolean) {

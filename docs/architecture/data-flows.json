@@ -97,105 +97,6 @@
     ]
   },
   {
-    "id": "sabangnet-sandbox-product",
-    "label": "사방넷 주문관리·창고관리 v3 샌드박스 API 검증",
-    "origin": "로컬 Vite 개발 서버가 사방넷 샌드박스에서 인증 토큰을 발급받고 공식 조회 API 28종을 호출한다. 주문관리 /v3/sb는 SKU 조회와 쇼핑몰 3개 유형을 포함해 13개 요청, 창고관리 /v3/sbf는 17개 요청을 실행한다. 예제 상품 단건은 12345678, SKU는 SKU-001이며 목록은 고정 예제 조건의 첫 페이지를 읽는다.",
-    "write": "주문·문의·클레임은 서버가 만든 본문으로 조회 POST를 보내며 주문 상태 변경 옵션은 N으로 고정한다. 주문과 클레임의 responseItems에는 각각 공식 문서의 119개와 45개 필드를 지정한다. 다른 예제는 GET으로 조회한다. 사방넷 운영 데이터와 Atelier DB에는 쓰지 않는다.",
-    "propagation": "동일 출처의 로컬 개발 서버에 단건 경로 /__atelier-sabangnet-sandbox/product와 전체 예제 경로 /__atelier-sabangnet-sandbox/examples를 유지한다. 예제는 한 토큰으로 순차 조회해 요청별 HTTP 상태와 업무 코드, 인증 관련 값을 가린 JSON을 반환한다. npm run verify:sabangnet-sandbox의 모의 요청으로 단건과 전체 예제 응답을 검증한다.",
-    "copies": "Windows에서는 PC 사용자별 %LOCALAPPDATA%/Atelier/sabangnet-sandbox.env를 우선 읽고 파일이 없으면 작업 폴더의 .env.sabangnet-sandbox.local을 읽는다. 토큰은 조회 동안 서버 메모리에 둔다.",
-    "reason": "공식 샌드박스 예제로 조회 범위와 응답 구조를 로컬에서 확인하기 위해서다.",
-    "resources": ["external:sandbox.sabangnet.co.kr"],
-    "evidence": [
-      "vite.config.ts",
-      "scripts/sabangnet-sandbox/vite-plugin.ts",
-      "scripts/sabangnet-sandbox/response-fields.ts",
-      "src/features/sabangnet/sandbox-product-contract.ts",
-      "scripts/sabangnet-sandbox/verify.mjs"
-    ]
-  },
-  {
-    "id": "sabangnet-live-product",
-    "label": "사방넷TEST 운영 상품과 판매채널 조회",
-    "origin": "입력한 사방넷 품번 문자열로 운영 v3에서 같은 품번의 성공 상품 한 건을 읽는다. 응답의 상품명으로 최근 30일 주문을 조회하고 같은 품번의 쇼핑몰명과 쇼핑몰 상품코드만 사용한다. Atelier 저장 링크는 응답 브랜드명과 일치하는 접근 가능 브랜드에서 같은 품번의 업체 코드와 URL을 읽는다. 송신내역은 사용자가 같은 품번의 사방넷 관리자 팝업에서 읽어 복사한 판매처명과 쇼핑몰 상품코드를 사용한다.",
-    "write": "사방넷에는 토큰 발급, 상품 단건 GET, 주문 목록 POST를 보내고 주문 상태 변경 옵션을 N으로 고정한다. 운영 상품 편집은 로컬 개발 화면에서 시험 상품 101982를 조회한 뒤 사방넷에 저장을 눌렀을 때 /__atelier-sabangnet-live/product-edit로 바뀐 출력 상품명·기본 상세 HTML·옵션별 별칭과 기존 값만 보낸다. 서버는 현재 값과 기존 값을 대조해 상품을 수정한다. 상품 수정과 쇼핑몰 송신은 별개다. Atelier 저장 링크는 기존 브랜드 조회 권한으로 읽는다. 송신내역은 복사된 값의 확인과 저장으로 로컬 브라우저에만 반영한다.",
-    "propagation": "같은 출처의 로컬 Vite에서 상품의 인증 필드와 토큰·시크릿·서명을 가린다. 운영 상품 단건 조회 탭에서 조회 폼 바로 아래에 주문 API의 쇼핑몰 상품코드를 업체별로 묶어 표시한다. 코드의 선행 0을 보존하고 같은 업체의 동일 코드만 한 번 표시한다. 주문 조회 기간, 미조회, 부분 조회, 정상 0건을 구분한다. Atelier 저장 업체 코드·URL과 수동 송신내역은 출처가 표시되는 별도 영역을 펼쳐 확인한다. 상품 기본 정보는 브랜드와 조회된 출력 상품명(prtProductName)을, 상세는 상품 공통 HTML을 표시한다. 옵션 표는 단품약어명(abbreviationName)을 옵션별 별칭으로 표시한다. 저장 뒤 사방넷의 상품을 다시 읽어 요청값과 대조하고, 항목별 반영 여부와 현재 상품 값을 화면에 표시한다. 가져온 송신내역은 출처와 가져온 시각을 표시하며 같은 계정에서 해당 품번을 다시 조회하면 주문과 관계없이 표시한다.",
-    "copies": "라이브 자격증명은 %LOCALAPPDATA%/Atelier/sabangnet-live.env에서 요청할 때 읽고 토큰과 원본 주문 응답은 서버의 요청 메모리에만 둔다. 편집 초안과 재조회 비교값은 화면 상태에 두고 기본 상세 HTML은 코드 텍스트로 다룬다. 기존 업체 링크는 반입한 파일에 따라 사방넷 품번과 연결돼 있다. 송신내역의 판매처명, 상품코드와 가져온 시각만 브라우저 저장소의 로그인 계정·품번별 키에 저장한다. 판매ID, 인증 정보, 복사한 원문은 저장하지 않는다.",
-    "reason": "각 데이터 출처를 확인하면서 주문이 없는 품번도 사방넷 송신내역에서 확인한 연결을 다시 조회하기 위해서다.",
-    "resources": [
-      "external:api.sabangnet.co.kr",
-      "external:sbadmin01.sabangnet.co.kr",
-      "table:public.brands",
-      "table:public.sabangnet_products",
-      "table:public.sabangnet_mall_urls"
-    ],
-    "evidence": [
-      "vite.config.ts",
-      "scripts/sabangnet-sandbox/vite-plugin.ts",
-      "scripts/sabangnet-sandbox/live-product-edit.ts",
-      "src/features/sabangnet/live-product-contract.ts",
-      "src/features/sabangnet/live-product-edit-contract.ts",
-      "src/features/sabangnet/SabangnetTestPage.tsx",
-      "src/features/sabangnet/SabangnetLiveProduct.tsx",
-      "src/features/sabangnet/SabangnetLiveProductEdit.tsx",
-      "src/features/sabangnet/SabangnetSalesChannels.tsx",
-      "src/features/sabangnet/SabangnetSendHistoryImport.tsx",
-      "src/features/sabangnet/send-history.ts",
-      "src/lib/supabase/sabangnet-mall-urls.ts"
-    ]
-  },
-  {
-    "id": "sabangnet-live-channel-description",
-    "label": "사방넷TEST 쇼핑몰별 상세설명 등록·수정",
-    "origin": "운영 상품 단건 조회에서 받은 사방넷 품번·상품명·자체상품코드와 공식 쇼핑몰 목록의 쇼핑몰 코드·이름을 사용한다. 쇼핑몰 상세설명 원문은 사용자가 입력한다. 기존 쇼핑몰별 HTML 조회는 공식 API에서 제공하지 않는다.",
-    "write": "로컬 개발 화면에서 창을 열면 /__atelier-sabangnet-live/channel-malls로 쇼핑몰 목록을 조회한다. 전송 버튼을 눌렀을 때 /__atelier-sabangnet-live/channel-description에 대상 품번과 자체상품코드·쇼핑몰 코드·입력한 상세 HTML을 보낸다. UTF-8 JSON 요청 전체 한도는 512 KiB다. 서버가 현재 상품을 대조하고 공식 상품 등록·수정 API의 채널 상세설명 필드에 자체상품코드·쇼핑몰 코드·HTML을 전달한다.",
-    "propagation": "운영 상품 단건 조회 폼 아래에서 쇼핑몰별 상세설명등록 창을 연다. 사방넷 API 응답의 I는 등록, U는 수정으로 표시하고 응답이 확정되지 않으면 확인 불가로 안내한다. 사방넷 판매채널별 상품관리에서 해당 상세설명을 확인한다. 상품 공통 상세 HTML 수정과 쇼핑몰 송신은 별도의 업무 경로다.",
-    "copies": "쇼핑몰 목록, 입력 원문 및 전송 결과는 현재 상품의 편집 화면 상태에 둔다. HTML의 입력 공백을 그대로 전송하고 화면에서는 코드 텍스트로 다룬다.",
-    "reason": "사용자가 선택한 쇼핑몰의 상품 상세설명을 입력한 HTML로 등록하거나 수정하기 위해서다.",
-    "resources": ["external:api.sabangnet.co.kr"],
-    "evidence": [
-      "scripts/sabangnet-sandbox/vite-plugin.ts",
-      "scripts/sabangnet-sandbox/live-channel-description.ts",
-      "src/features/sabangnet/live-channel-description-contract.ts",
-      "src/features/sabangnet/SabangnetTestPage.tsx",
-      "src/features/sabangnet/SabangnetChannelDescriptionEdit.tsx"
-    ]
-  },
-  {
-    "id": "sabangnet-live-order-matrix",
-    "label": "사방넷TEST 최근 6개월 주문 상품코드 전체 조회",
-    "origin": "사방넷 운영 주문 API의 서울 기준 최근 6개월 주문에서 사방넷 상품번호(SB_PRD_CD), 쇼핑몰명(SHOP_NM), 쇼핑몰 상품코드(SHOP_PRD_CD)를 읽는다.",
-    "write": "로컬 개발 화면의 전체 조회 버튼이 /__atelier-sabangnet-live/order-matrix에 본문과 쿼리 없는 POST를 보낸다. 서버는 공식 운영 주문 조회에서 주문 상태 변경 옵션 updateOrderStsYn을 N으로 고정한다.",
-    "propagation": "운영 상품 단건 조회 탭에서 전체 조회 버튼과 결과를 표시한다. 표에서 사방넷 품번은 행, 쇼핑몰은 열이며 각 칸에는 해당 기간에 확인한 상품코드를 중복 없이 표시하고 선행 0을 보존한다. 화면에서 50행씩 보고 전체 결과·부분 조회·정상 0건·실패를 구분한다.",
-    "copies": "주문의 세 식별 필드로 구성한 표만 화면 메모리에 둔다. 결과를 브라우저 저장소나 Atelier DB에 보관하지 않는다.",
-    "reason": "주문 상태에 영향을 주지 않고 여러 사방넷 상품의 쇼핑몰 상품코드를 한 화면에서 비교하기 위해서다.",
-    "resources": ["external:api.sabangnet.co.kr"],
-    "evidence": [
-      "scripts/sabangnet-sandbox/vite-plugin.ts",
-      "scripts/sabangnet-sandbox/live-order-matrix.ts",
-      "src/features/sabangnet/live-order-matrix-contract.ts",
-      "src/features/sabangnet/SabangnetTestPage.tsx",
-      "src/features/sabangnet/SabangnetOrderMatrix.tsx"
-    ]
-  },
-  {
-    "id": "sabangnet-live-reads",
-    "label": "사방넷TEST 운영 주문관리·창고관리 조회",
-    "origin": "사방넷 공식 운영 v3 주문관리(OMS)·창고관리(WMS)에서 운영 서비스 계정의 조회 권한에 해당하는 자료를 읽는다. 기본 조회 기간은 서울 기준 오늘을 포함한 최근 7일이다. 주문은 주문일로 최대 60일을 조회하고 단일 창고 기준일은 지정한 날짜 또는 조회 종료일을 사용한다. 상품 단건은 사방넷 상품번호 또는 자체상품코드, 출고 대상상품·재고할당은 출고 ID 목록·출고지시 ID·릴리즈코드 목록 중 하나로 읽는다. 기타 상세 조회는 각 API의 SKU·카테고리 코드·창고 고객사·출고상품·입고예정 식별자를 사용한다.",
-    "write": "브라우저의 본문 없는 POST를 받은 로컬 개발 서버가 공식 운영 호스트의 지정된 조회 API를 호출한다. 주문 조회의 상태 변경 옵션 updateOrderStsYn은 서버에서 N으로 고정한다. 이 화면은 운영 레코드나 Atelier DB에 값을 기록하지 않는다.",
-    "propagation": "사방넷TEST의 기본 탭인 사방넷 운영 데이터 조회에서 사용자가 버튼을 눌렀을 때만 조회한다. 운영 전체 조회는 필수 입력이 채워진 항목과 별도 입력이 필요 없는 항목의 첫 페이지를 불러온다. 항목별 조회와 결과의 페이지 이동은 선택한 조건을 사용한다. 응답과 건수, 조회 실패, 누락된 필수 입력을 항목별로 표시한다.",
-    "copies": "자격증명은 로컬 서버 전용 파일을 사용한다. 서버가 인증값을 가린 결과만 브라우저의 React 화면 상태에 둔다. 조회 입력과 결과를 브라우저 저장소나 로그에 기록하지 않는다.",
-    "reason": "주문 상태를 유지하면서 운영 주문관리·창고관리의 조회 범위와 응답을 화면에서 확인하기 위해서다.",
-    "resources": ["external:api.sabangnet.co.kr"],
-    "evidence": [
-      "vite.config.ts",
-      "scripts/sabangnet-sandbox/vite-plugin.ts",
-      "scripts/sabangnet-sandbox/live-read.ts",
-      "src/features/sabangnet/live-read-contract.ts",
-      "src/features/sabangnet/SabangnetTestPage.tsx",
-      "src/features/sabangnet/SabangnetLiveReads.tsx"
-    ]
-  },
-  {
     "id": "spin360-html-download",
     "label": "로컬 360 제작 결과와 HTML 다운로드",
     "origin": "제품 3D 원본은 로컬 제작 서버의 작업 ID별 model.glb 파일이다.",
@@ -221,12 +122,10 @@
     "label": "재고 수량, 위치, 창고입력 시트, 파인더, AA",
     "origin": "마스마룰즈 연속 반영이 켜진 작업은 활성 warehouse_stock_positions와 요청 원장을 DB에 먼저 저장한다. 시트 전체 가져오기는 새 스냅샷 입력이다.",
     "write": "Atelier와 Finder의 창고 RPC가 입고·수량·이동·소진을 저장한다. 시트 전체 가져오기는 warehouse-sheet-sync 보호 경로에서 실행한다.",
-    "propagation": "창고 관리·파인더는 브랜드 키로 활성 재고 세트를 찾고 재고의 위치 ID로 창고 자리를 읽는다. 재고 세트와 위치별 재고의 SELECT는 기존 브랜드 조회 권한을 사용하고, 창고 자리는 같은 회사의 브랜드 조회 권한을 사용한다. 직접 등록·수정·삭제는 명령별 정책에서 기존 편집 조건을 적용한다. 시트는 반영 대기를 처리한 뒤 실측 B:H·S·AA를 대조해야 완료된다.",
+    "propagation": "창고 관리·파인더는 활성 DB 재고를 읽는다. 시트는 반영 대기를 처리한 뒤 실측 B:H·S·AA를 대조해야 완료된다.",
     "copies": "시트 반영 큐가 이전값·최종값을 AA 기준으로 보관한다. 시트에 재고 행이 복제되고 작업 이력은 별도로 남는다.",
     "reason": "시트 쓰기 실패와 재시도에서 같은 재고를 이중 등록하지 않고, 오래된 시트가 DB 변경을 덮지 않게 한다.",
     "resources": [
-      "table:public.warehouse_inventory_sets",
-      "table:public.warehouse_locations",
       "table:public.warehouse_stock_positions",
       "table:app.warehouse_qr_audit_sheet_exports",
       "table:public.warehouse_stock_movements",
@@ -237,7 +136,6 @@
       "docs/architecture/WAREHOUSE_SHEET_WRITEBACK.md",
       "docs/architecture/WAREHOUSE_FINDER.md",
       "src/lib/supabase/warehouse-stock.ts",
-      "supabase/migrations/20261201040000_warehouse_list_read_policies.sql",
       "supabase/functions/warehouse-sheet-sync/index.ts",
       "scripts/google-apps-script/warehouse-qr-audit-sheet-sync.gs"
     ]
@@ -303,18 +201,15 @@
   {
     "id": "permissions",
     "label": "회사, 브랜드, 권한 지정과 부서",
-    "origin": "회사는 companies, 브랜드는 brands가 기준이다. 조직도에 표시할 그룹과 업무 파트는 departments의 organization_group, organization_part에 기록하며 직원 배치와 업무 권한 연결은 기존 departments.id를 사용한다.",
-    "write": "회사 부서의 부서 단위 관리는 기존 departments 저장 API와 권한을 사용한다. 업무 파트 추가·이름 변경은 회사 범위와 조직 관리 권한을 확인하는 save_department_work_part가 처리한다. 사용 상태 변경에는 기존 부서 관리자 권한이 필요하다. 멤버 카드와 배치 편집은 기존 직원·조직 관리 권한으로 profiles.department_id만 수정한다. 배치 저장은 save_member_department_assignments가 이동 전체를 같은 트랜잭션으로 처리하며, 직원 소속 변경·퇴사·부서 중지 등 한 건이라도 충돌하면 일괄 롤백한다.",
-    "propagation": "회사 부서 저장 후 부서와 직원 조회 캐시를 무효화한다. 회사 부서, 조직도의 파트 열과 인쇄, 직원 배치, 멤버 화면, 사이드바는 같은 부서 응답의 표시 정보를 사용한다. 멤버 카드에서 소속을 저장하면 멤버 그룹과 조직도, 직원 명부, 본사 관리 대상 조회를 갱신한다. 사이드바의 페이지 접근은 기존 권한과 부서 ID로 판정한다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
-    "copies": "권한 배정과 변경·인계 이력은 각자의 기준을 사용한다. 기존 분리 부서의 name은 운영 권한·업무 코드 호환을 위해 보존하고, 조직 표시는 organization_group과 organization_part를 사용한다. 신규 파트의 name은 권한 판단에 쓰이는 부서 이름과 충돌하지 않는 식별값이다. 배치 편집 중 이동 내역은 화면 메모리에 두고 배치 저장을 눌렀을 때만 전송한다.",
-    "reason": "파트의 표시명을 변경해도 기존 부서 UUID와 소속·승인·업무 기록을 보존한다. 기존 부서명의 파트 형식은 새 표시 정보로 이관하며 전환 전 기존 목록 조회도 지원한다.",
+    "origin": "회사는 companies, 브랜드는 brands, 부서 이름·순서·사용 상태는 회사와 부서 ID로 연결된 departments가 기준이다. 배정된 접근 권한은 permission_grants 및 기존 브랜드 멤버십/업무 권한에서 확인한다. 부서 표시는 departments의 organization_group·organization_part를 참조하고, 이전 이름 형식도 표시용으로 해석한다.",
+    "write": "권한·담당자 설정과 브랜드 관리에서 기존 권한 검사를 거쳐 저장한다. 기존 독립 멤버 화면의 부서 저장 경로는 유지한다. 운영지원 → 조직·멤버 → 회사 부서 탭은 org.manage 권한으로 여는 UI 미리보기이며 부서 추가·업무 파트 추가·이름 변경·중지는 컴포넌트 메모리에서만 처리하고 DB에 저장하지 않는다.",
+    "propagation": "메뉴 접근과 DB 조회·쓰기 검사는 각 회사·브랜드·대상 범위를 적용한다. 기존 부서 실저장 후에는 부서 목록과 관리 가능한 직원 목록의 캐시를 갱신한다. 회사 부서 UI 미리보기의 편집값은 다른 화면·직원 소속·권한에 전파하지 않고 새로고침 또는 컴포넌트 해제 시 초기화한다. 퇴사 완료는 관련 권한과 세션을 종료한다. 기존 프로필의 부서 관계에서 본인 표시용 그룹과 파트 이름을 읽는다. 사이드바는 같은 조직 그룹을 한 번 표시하며, 직원 계정 전환과 조직·멤버, My home의 본인 정보·부서 일정·공지에서는 그룹·파트 표시명을 사용한다. 표시 정보를 확인할 수 없는 내부 이름은 화면에서 가린다.",
+    "copies": "현재 권한 배정과 권한 변경·인계 이력이 별도 역할을 가진다. 회사 부서 탭의 미리보기 값은 React 상태에만 둔다. 저장된 조직 표시 데이터는 기존 departments에서 읽고, 구형 자료의 예시 파트는 미리보기에서 사용한다.",
+    "reason": "현재 권한을 철회해도 과거 처리자와 업무 기록을 보존하기 위해서다. 부서 내부 업무 파트는 사용자 요청에 따라 UI를 먼저 검수하며 실제 부서 통합·직원 소속 변경·파트 저장 연결은 이후 별도 작업으로 남긴다.",
     "resources": [
       "table:public.companies",
       "table:public.brands",
       "table:public.departments",
-      "table:public.profiles",
-      "rpc:public.save_department_work_part",
-      "rpc:public.save_member_department_assignments",
       "table:public.permission_grants",
       "service:supabase-auth"
     ],
@@ -322,17 +217,12 @@
       "docs/architecture/SUPABASE.md",
       "src/features/operations-support/OperationsPeoplePanel.tsx",
       "src/features/settings/MembersPage.tsx",
-      "src/features/settings/MemberAssignmentBoard.tsx",
       "src/features/settings/CompanyDepartmentWorkspace.tsx",
-      "src/features/org/OrgChartPage.tsx",
-      "src/features/org/OrgDirectory.tsx",
-      "src/components/layout/CompanyLayout.tsx",
-      "src/components/layout/company-workspace-nav.ts",
-      "src/lib/company/department-organization.ts",
       "src/lib/supabase/profiles.ts",
-      "supabase/migrations/20261130053821_department_work_parts.sql",
-      "supabase/migrations/20261130061045_member_department_assignment_batch.sql",
-      "supabase/migrations/20261021055942_permission_assignment_storage.sql"
+      "supabase/migrations/20261021055942_permission_assignment_storage.sql",
+      "src/lib/company/department-organization.ts",
+      "src/components/layout/CompanyLayout.tsx",
+      "src/components/layout/DeveloperPreview.tsx"
     ]
   },
   {
@@ -573,7 +463,7 @@
     "label": "기획안, 컬러, 옵션, 브랜드, 단가 회신",
     "origin": "기획안 기록은 product_drafts, 옵션·컬러는 draft_options와 draft_colors다. 단가요청과 회신은 요청의 차수·컬러 ID를 사용한다.",
     "write": "기획안 추가 시 브랜드·폴더 미지정은 빈 값으로 시작한다. 목록에서 선택한 브랜드와 폴더는 새 폼에서 소속을 확인한 뒤 기존 기획안 저장 API가 brand_id와 season_id로 저장한다. 선택한 위치를 조회하지 못하면 저장 전에 다시 선택하도록 안내한다. 컬러 문서와 기존 컬러 저장 함수는 기획안 한 건당 100컬러까지 저장한다. 같은 회사의 활성 기획부서원은 동료 기획안을 수정하고 같은 브랜드 안에서 출시 폴더를 옮길 수 있다. 작성자 UUID는 고정되며 기획안 삭제는 작성자·지정 운영 계정이 처리한다. 해당 업무 권한이 있는 중국팀이 컬러별 단가를 회신한다.",
-    "propagation": "재직 직원은 각 부서 메뉴에서 같은 /drafts의 회사 기획안과 브랜드·폴더 목록을 읽는다. 기존 작성·수정·확정 권한과 단가 회신 등 업무별 권한을 적용한다. 기획 목록은 현재 요청에 연결된 회신을 읽고 중국 업무는 대기·이전 회신을 권한에 따라 표시한다.",
+    "propagation": "저장한 기획안은 같은 브랜드·폴더 목록에 표시된다. 기획 목록은 현재 요청에 연결된 회신을 읽고 중국 업무는 대기·이전 회신을 권한에 따라 표시한다.",
     "copies": "요청 차수와 회신값, 요청 당시 컬러 이미지 참조가 따로 보존된다.",
     "reason": "기획안 변경 뒤에도 이전 요청이 어떤 색과 자료에 대한 것인지 복구하고 기존 회신을 보존한다.",
     "resources": [
@@ -585,8 +475,6 @@
     ],
     "evidence": [
       "docs/architecture/SUPABASE.md",
-      "src/components/layout/company-workspace-nav.ts",
-      "src/lib/company/release-access.ts",
       "src/features/drafts/DraftsPage.tsx",
       "src/features/drafts/DraftEditPage.tsx",
       "src/features/drafts/DraftSheetRow.tsx",
@@ -601,35 +489,19 @@
   {
     "id": "sample-packs",
     "label": "샘플 회차, 중국 작업지시서, 받기 확인",
-    "origin": "기획안 ID, 샘플 종류·회차 ID, 지시서 파일 버전을 기준으로 삼는다. 관리자 샘플 현황은 기획안과 회차의 담당자 일치 여부, 재직·중국팀 담당자 목록, get_my_china_work_orders의 배정 대기 상품, 회차별 파일 받기·발송·수령 기록을 사용한다. 담당자는 기획안 전체에 지정하고 발송한 회차의 담당자는 해당 회차에 남긴다. 실제 첨부는 비공개 sample-work-orders 버킷에 있다.",
-    "write": "기획안 수정 권한자가 회차별 최신 묶음을 등록한다. 중국팀 관리자는 미배정 회차가 있는 상품을 목록에서 배정하고, 예외 담당자 변경은 권한 있는 작업지시서 상세에서 기존 apply_china_work_order handoff를 호출한다. 발송 전 회차와 향후 지시서에 담당자를 반영하고 발송 당시 담당자는 보존한다. 관리자의 파일 버전 확인과 작업자의 최신 파일 받기·발송은 별도로 기록한다. 알림 읽음은 권한 있는 상세가 표시되면 별도로 저장한다.",
-    "propagation": "기획안 SAMPLE 열에는 샘플 진행과 발송·수령 상태를 표시한다. 관리자 샘플 현황 전체는 상품별로 미배정, 발송 전 배정, 이력 순으로 표시한다. 진행 중과 새로운 지시서 보기는 각각 발송 전 배정 회차와 미배정 회차만 표시한다. 배정·발송·수령 결과는 기존 조회를 갱신해 반영하며, 발송 이력은 이동 중과 수령 완료를 구분한다. 해당 역할과 수신자가 접근 가능한 알림은 중국팀 탭과 종합 알림에 같이 나타난다.",
-    "copies": "회차의 담당자와 묶음 참조, 파일 이력, 파일 버전별 수령·관리자 확인, 수신자별 알림과 그 읽음·처리 시각을 보존한다.",
-    "reason": "수정된 파일이나 재배정된 담당자에 맞춰 필요한 확인과 파일 받기를 다시 요청하고, 이전 작업의 담당자와 파일을 열람하기 위해서다. 알림 읽음과 작업 처리는 별도로 추적한다.",
+    "origin": "기획안의 샘플 회차와 등록된 작업지시서 묶음 버전을 사용한다. 실제 파일은 비공개 sample-work-orders 버킷에 있다.",
+    "write": "작성자·지정 운영 계정과 같은 회사의 활성 기획부서원이 회차별 묶음을 등록한다. 서버가 파일 참조와 등재 버전을 확정하고 중국팀 권한 사용자만 해당 버전 수령을 기록한다.",
+    "propagation": "기획 화면과 중국팀 작업 목록은 등록된 최신 버전을 공유한다. 수정본의 수령은 새 버전에 연결된다.",
+    "copies": "묶음 참조, 파일 메타데이터, 과거 버전과 역할별 수령 기록을 보존한다.",
+    "reason": "기획안 본문과 여러 파일을 분리하고, 누가 어느 버전을 받았는지 확인하기 위해서다.",
     "resources": [
       "table:public.product_drafts",
-      "table:public.china_sample_work_notices",
-      "rpc:public.apply_china_work_order",
-      "rpc:public.get_my_china_work_orders",
-      "rpc:public.list_china_sample_work_order_versions",
-      "rpc:public.list_my_china_sample_notices",
-      "rpc:public.read_china_sample_notice",
-      "rpc:public.receive_sample_work_order_pack",
       "storage:sample-work-orders"
     ],
     "evidence": [
       "docs/architecture/SUPABASE.md",
-      "src/features/china/ChinaAssignedWorkOrders.tsx",
-      "src/features/china/ChinaSampleOrderDetail.tsx",
-      "src/features/china/ChinaWorkOrderBoard.tsx",
-      "src/features/china/ChinaWorkOrderTabs.tsx",
-      "src/features/china/SampleWorkOrderPage.tsx",
-      "src/features/china/china-sample-overview.ts",
-      "src/features/china/use-china-sample-notices.ts",
-      "src/lib/supabase/china-assigned-work-orders.ts",
       "src/lib/supabase/sample-work-order-packs.ts",
-      "supabase/migrations/20261126081745_draft_planning_collaboration.sql",
-      "supabase/migrations/20261130064720_china_sample_workflow.sql"
+      "supabase/migrations/20261126081745_draft_planning_collaboration.sql"
     ]
   },
   {

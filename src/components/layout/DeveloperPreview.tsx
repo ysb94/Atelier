@@ -3,7 +3,7 @@ import { ChevronDown, RotateCcw, Users } from 'lucide-react'
 import { EmployeeDirectoryColumns } from '@/components/ui/employee-directory-columns'
 import { useAuth } from '@/lib/supabase/auth'
 import { canPreviewProfile } from '@/lib/company/profile-preview'
-import { departmentLabels, type OrganizationDepartment } from '@/lib/company/department-organization'
+import { departmentDisplayName, type OrganizationDepartment } from '@/lib/company/department-organization'
 import { PagePreviewContext } from '@/lib/company/page-preview-context'
 import { PreviewContext } from '@/lib/company/developer-preview-context'
 import { useRenderWatch } from '@/lib/diagnostics'
@@ -42,12 +42,10 @@ export function DeveloperPreviewPage({ children }: { children: ReactNode }) {
   return <PagePreviewContext.Provider value={preview}>{children}</PagePreviewContext.Provider>
 }
 
-type DirectoryDepartment = OrganizationDepartment & { id: string }
-const emptyDepartments: DirectoryDepartment[] = []
-const internalDepartment = /^(?:업무 파트 )?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const emptyDepartments: OrganizationDepartment[] = []
 
 export function DeveloperPreviewBar({ scope = 'page', departments = emptyDepartments }: {
-  scope?: 'page' | 'chat'; departments?: DirectoryDepartment[]
+  scope?: 'page' | 'chat'; departments?: OrganizationDepartment[]
 }) {
   useRenderWatch('DeveloperPreviewBar')
   if (scope === 'chat') return <ImpersonationChatNotice />
@@ -61,7 +59,7 @@ function ImpersonationChatNotice() {
   return <p className="shrink-0 border-b border-border bg-muted/30 px-4 py-2 text-xs text-warning">{stored.targetName} 계정으로 보는 중</p>
 }
 
-function EmployeeImpersonationBar({ departments }: { departments: DirectoryDepartment[] }) {
+function EmployeeImpersonationBar({ departments }: { departments: OrganizationDepartment[] }) {
   const auth = useAuth()
   const sessionUserId = auth.session?.user.id ?? null
   const allowed = Boolean(canPreviewProfile(auth.profile, auth.session?.user.email ?? null))
@@ -74,13 +72,10 @@ function EmployeeImpersonationBar({ departments }: { departments: DirectoryDepar
   const impersonating = Boolean(stored && sessionUserId && stored.operatorId !== sessionUserId && stored.targetId === sessionUserId)
   const [open, setOpen] = useState(false)
   const directoryPeople = useMemo(() => {
-    const labels = departmentLabels(departments)
-    const byName = new Map(departments.map(department => [department.name.trim(), labels.get(department.id)]))
+    const byName = new Map(departments.map(department => [department.name.trim(), departmentDisplayName(department)]))
     return targets.map(target => {
       const name = target.department?.trim()
-      if (!name) return target
-      const label = byName.get(name) ?? departmentLabels([{ id: target.id, name }]).get(target.id) ?? name
-      return { ...target, department: internalDepartment.test(label) ? '부서명 확인 필요' : label }
+      return name ? { ...target, department: byName.get(name) ?? departmentDisplayName({ name }) } : target
     })
   }, [departments, targets])
 

@@ -1,9 +1,8 @@
 import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, Download, FileText, Send } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -15,14 +14,11 @@ import { colorSampleLabel, sampleOrderLabel } from '@/lib/drafts/sample-registra
 import { sampleElapsedDays, sampleTripSpanDays } from '@/lib/drafts/sample-work-order'
 import { cn, formatNumber } from '@/lib/utils'
 import { checkMyChinaWorkOrder, getMyChinaWorkOrderFile, shipMyChinaWorkOrder, type AssignedChinaOrder } from '@/lib/supabase/china-assigned-work-orders'
-import { downloadLegacySampleWorkOrder, receiveSamplePack } from '@/lib/supabase/sample-work-order-packs'
+import { receiveSamplePack } from '@/lib/supabase/sample-work-order-packs'
 import { useSamplePackDownload } from '@/features/drafts/useSamplePackDownload'
 import { ChinaMaterialRequests } from './ChinaMaterialRequests'
 import { useMaterialRequests } from '@/features/planning/useMaterialRequests'
 import { workerMaterialGroups } from './china-material-workload'
-import { ChinaSampleOrderDetail, type ChinaSampleNoticeDetail } from './ChinaSampleOrderDetail'
-import { chinaSampleNoticesKey } from './use-china-sample-notices'
-import { chinaSampleRoundKey } from './work-order-types'
 
 const workTabs = [
   { value: 'orders', label: '작업 지시서' },
@@ -32,29 +28,24 @@ const workTabs = [
 ] as const
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
-function orderStatus(order: AssignedChinaOrder, sampleWorkflow: boolean) {
+function orderStatus(order: AssignedChinaOrder) {
   const timestamp = order.receivedAt ?? order.returnedAt
-  if (!timestamp) return order.closed ? '처리 완료' : sampleWorkflow ? order.assigneeCheckedAt ? '작업 중' : '파일 받기 대기' : !order.assigneeCheckedAt ? '지시서 받기 대기'
+  if (!timestamp) return order.closed ? '처리 완료' : !order.assigneeCheckedAt ? '지시서 받기 대기'
     : order.packId && !order.managerChecked ? '총괄 받기 대기' : '발송 대기'
   const date = new Date(timestamp)
   const label = order.receivedAt ? '본사 수령 완료' : '발송 · 본사로 이동 중'
   return Number.isNaN(date.getTime()) ? label : `${dateFormat.format(date)} ${label}`
 }
 
-export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWorkflow, noticeDetail }: {
+export function ChinaAssignedWorkOrders({ orders, brandById, accountId }: {
   orders: readonly AssignedChinaOrder[]
   brandById: ReadonlyMap<string, { name: string }>
   accountId: string
-  sampleWorkflow: boolean
-  noticeDetail?: ChinaSampleNoticeDetail
 }) {
   const cache = useQueryClient()
-  const active = useWorkspaceTabActivity()
   const [tab, setTab] = useState<(typeof workTabs)[number]['value']>('orders')
   const [busy, setBusy] = useState(false)
-  const inFlight = useRef(false)
   const [error, setError] = useState('')
-  const [selectedRound, setSelectedRound] = useState<string | null>(null)
   const [action, setAction] = useState<'download' | 'ship' | null>(null)
   const bulk = useSamplePackDownload()
   const materials = useMaterialRequests('china', { refreshMs: 30_000 })
@@ -69,28 +60,9 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
   }
   const activeCount = [...groups.values()].filter(rows => rows.some(order => !order.closed)).length
   const uncheckedPlans = new Set(orders.filter(order => !order.closed && !order.assigneeCheckedAt).map(order => order.draftId)).size
-  const notice = noticeDetail?.notice
-  const detailKey = noticeDetail ? notice ? chinaSampleRoundKey(notice) : null : selectedRound
-  const detailOrder = detailKey && notice?.event !== 'reassigned_away' ? orders.find(order => chinaSampleRoundKey(order) === detailKey) : undefined
-  const showDetail = active && Boolean(noticeDetail || selectedRound)
-  const noticeId = noticeDetail?.id
-  useEffect(() => { if (noticeId) setTab('orders') }, [noticeId])
-
-  function refreshOrders() {
-    return Promise.all([
-      cache.invalidateQueries({ queryKey: ['china-work-screen', accountId] }),
-      cache.invalidateQueries({ queryKey: ['product-drafts'] }),
-      ...(sampleWorkflow ? [cache.invalidateQueries({ queryKey: chinaSampleNoticesKey(accountId) })] : []),
-    ])
-  }
-
-  function canShip(order: AssignedChinaOrder) {
-    return !order.closed && Boolean(order.assigneeCheckedAt) && (!order.packId || sampleWorkflow || Boolean(order.managerChecked))
-  }
 
   async function handleOrder(order: AssignedChinaOrder, action: 'download' | 'ship') {
-    if (inFlight.current || (action === 'ship' && !canShip(order))) return
-    inFlight.current = true
+    if (busy || (action === 'ship' && (order.closed || !order.assigneeCheckedAt || (order.packId && !order.managerChecked)))) return
     const trace = startWorkflow('app', action === 'ship' ? 'china_work_ship' : 'china_assigned_work_file')
     trace.step('validate_input')
     setBusy(true)
@@ -102,17 +74,31 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
           const saved = await trace.run('get_file', () => bulk.download(order.packId!, `${order.draftNo} ${order.fileName || '작업지시서'}`))
           if (!saved) { trace.done({ writeOutcome: 'none' }); return }
         } else {
-          await trace.run('get_file', async () => downloadLegacySampleWorkOrder(await getMyChinaWorkOrderFile(order), order.fileName || '작업 지시서', sampleWorkflow))
+          const url = await trace.run('get_file', () => getMyChinaWorkOrderFile(order))
+          const link = document.createElement('a')
+          link.href = url
+          if (!['https:', 'http:', 'data:'].includes(link.protocol)) throw new Error('지원하지 않는 파일 주소입니다.')
+          link.download = order.fileName?.trim() || '작업 지시서'
+          link.rel = 'noopener'
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
         }
-        const shouldCheck = !order.assigneeCheckedAt && (!order.closed || (!sampleWorkflow && !order.packId))
+        const shouldCheck = !order.assigneeCheckedAt && (!order.packId || !order.closed)
         if (shouldCheck) {
-          await trace.run('save', context => order.packId ? receiveSamplePack(order.packId, order.revision, context) : checkMyChinaWorkOrder(order, context))
-          await trace.run('refresh', refreshOrders, { writeOutcome: 'committed' })
+          await trace.run('save', context => order.packId ? receiveSamplePack(order.packId, order.revision) : checkMyChinaWorkOrder(order, context), { writeOutcome: 'committed' })
+          await trace.run('refresh', () => Promise.all([
+            cache.invalidateQueries({ queryKey: ['china-work-screen', accountId] }),
+            cache.invalidateQueries({ queryKey: ['product-drafts'] }),
+          ]), { writeOutcome: 'committed' })
         }
         trace.done({ writeOutcome: shouldCheck ? 'committed' : 'none' })
       } else {
         await trace.run('save', context => shipMyChinaWorkOrder(order, context))
-        await trace.run('refresh', refreshOrders, { writeOutcome: 'committed' })
+        await trace.run('refresh', () => Promise.all([
+          cache.invalidateQueries({ queryKey: ['china-work-screen', accountId] }),
+          cache.invalidateQueries({ queryKey: ['product-drafts'] }),
+        ]), { writeOutcome: 'committed' })
         trace.done({ writeOutcome: 'committed' })
       }
     } catch (cause) {
@@ -120,14 +106,13 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
       setError(cause instanceof Error ? cause.message : '작업을 처리하지 못했습니다.')
       void cache.invalidateQueries({ queryKey: ['china-work-screen', accountId] })
     } finally {
-      inFlight.current = false
       setBusy(false)
     }
   }
 
   return <div>
     <PageHeader title="중국 업무" description="같은 상품의 샘플 회차를 한 묶음으로 표시합니다. 발송하면 기획안 회차에 발송일이 남습니다." />
-    {tab === 'orders' && !showDetail && <WorkspaceFeedback
+    {tab === 'orders' && <WorkspaceFeedback
       loading={busy && !bulk.dialog && (action === 'ship' ? '발송 처리를 저장하는 중입니다.' : '작업 지시서를 받는 중입니다.')}
       error={error && '작업을 완료하지 못했습니다. 업무 목록에서 파일 확인 또는 발송 반영 여부를 확인해 주세요.'}
     />}
@@ -185,16 +170,15 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
                   <FileText className="size-5 text-muted-foreground" aria-hidden="true" />
                   <div className="min-w-0">
                     <p className="break-words">{order.fileName?.trim() || '작업 지시서'}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{orderStatus(order, sampleWorkflow)}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{orderStatus(order)}</p>
                   </div>
                   {order.assigneeCheckedAt
                     ? <Button type="button" variant="secondary" size="sm" className="w-full text-muted-foreground" disabled={busy} onClick={() => void handleOrder(order, 'download')}><Check className="size-3.5" aria-hidden="true" />{order.packId ? '전체 받기' : '받기'}</Button>
                     : <Button type="button" variant="outline" size="sm" className="w-full text-primary" disabled={busy} onClick={() => void handleOrder(order, 'download')}><Download className="size-3.5" aria-hidden="true" />{order.packId ? '전체 받기' : '받기'}</Button>}
                   {order.closed ? <Badge variant="muted" className="h-8 w-full justify-center"><Check className="mr-1 size-3.5" aria-hidden="true" />{order.returnedAt || order.receivedAt ? '발송 완료' : '완료'}</Badge>
-                    : <Button type="button" variant="outline" size="sm" className="w-full text-primary" disabled={busy || !canShip(order)} onClick={() => void handleOrder(order, 'ship')}><Send className="size-3.5" aria-hidden="true" />발송 하기</Button>}
+                    : <Button type="button" variant="outline" size="sm" className="w-full text-primary" disabled={busy || !order.assigneeCheckedAt || Boolean(order.packId && !order.managerChecked)} onClick={() => void handleOrder(order, 'ship')}><Send className="size-3.5" aria-hidden="true" />발송 하기</Button>}
                 </div>
                 {order.packId && <SampleWorkOrderPackDetails id={order.packId} label={order.fileName || '작업지시서'} />}
-                {sampleWorkflow && <Button type="button" variant="ghost" size="sm" onClick={() => setSelectedRound(chinaSampleRoundKey(order))}>상세</Button>}
               </td>
               </tr>
             })}
@@ -203,17 +187,5 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
       </table>
     </Card> : tab === 'materials' ? <ChinaMaterialRequests accountId={accountId} />
       : <Card className="p-12 text-center text-sm text-muted-foreground">{workTabs.find(item => item.value === tab)?.label} 업무 화면을 준비 중입니다.</Card>}
-    {showDetail && <ChinaSampleOrderDetail key={noticeDetail?.id ?? selectedRound} notice={notice}
-      loading={noticeDetail?.loading} loadError={noticeDetail?.loadError} retry={() => { void refreshOrders(); noticeDetail?.retry() }}
-      onClose={noticeDetail?.onClose ?? (() => setSelectedRound(null))}
-      onReceive={detailOrder ? () => void handleOrder(detailOrder, 'download') : undefined}
-      onShip={detailOrder && !detailOrder.closed ? () => void handleOrder(detailOrder, 'ship') : undefined}
-      canShip={detailOrder && canShip(detailOrder)} workerAction={busy ? action : null} receiveError={error} detail={detailOrder ? {
-        ...detailOrder, productName: detailOrder.nameKo || detailOrder.nameEn,
-        stageLabel: detailOrder.kind === 'color' ? colorSampleLabel(detailOrder.round) : sampleOrderLabel({ id: detailOrder.orderId, round: detailOrder.round, sampleStage: detailOrder.sampleStage },
-          groups.get(detailOrder.draftId)?.filter(order => order.kind === 'sample').map(order => ({ id: order.orderId, round: order.round, sampleStage: order.sampleStage })) ?? []),
-        fileName: detailOrder.fileName || '작업지시서', status: orderStatus(detailOrder, sampleWorkflow),
-        readLegacyUrl: () => getMyChinaWorkOrderFile(detailOrder),
-      } : undefined} />}
   </div>
 }
