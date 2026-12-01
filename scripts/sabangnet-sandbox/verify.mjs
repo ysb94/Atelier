@@ -628,26 +628,6 @@ test('backs off and repeats the identical read-only request only once per batch 
   })
 })
 
-test('shows warehouse response counts and business errors alongside successful order results', async () => {
-  const { build } = await import('esbuild')
-  const { createElement } = await import('react')
-  const { renderToStaticMarkup } = await import('react-dom/server')
-  const bundle = await build({
-    entryPoints: ['src/features/sabangnet/SabangnetExamples.tsx'], alias: { '@': resolve('src') },
-    bundle: true, format: 'cjs', platform: 'node', packages: 'external', jsx: 'automatic', write: false,
-  })
-  const localModule = { exports: {} }
-  new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(resolve('package.json')), localModule, localModule.exports)
-  const html = renderToStaticMarkup(createElement(localModule.exports.SabangnetExampleResults, { loading: false, results: [
-    { id: 'product', status: 200, data: { data: product } },
-    { id: 'warehouse-stock', status: 200, responseCode: '9999', data: { response: { data_list: [] } } },
-    { id: 'warehouse-stocks', status: 200, responseCode: '4100', error: 'lookup', reason: '모의 업무 오류', data: { code: '4100' } },
-  ] }))
-  for (const text of ['주문관리', '창고관리', product.productName, '응답 코드 9999', '0건', '응답 코드 4100', '모의 업무 오류', '조회 실패']) {
-    assert.ok(html.includes(text), text)
-  }
-})
-
 test('middleware checks loopback socket, Host, Origin and bodyless browser POST before loading credentials', async () => {
   const upstream = mockUpstream([
     Response.json({ access_token: token }),

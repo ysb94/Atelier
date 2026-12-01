@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
 import { StatusPill } from '@/components/ui/status-pill'
 import { useRenderWatch } from '@/lib/diagnostics/render-watch'
@@ -178,8 +178,7 @@ export function SabangnetLiveReads({ localDev, busy, loading, beginLookup, endLo
   const completed = Object.values(results)
   return (
     <Card aria-busy={loading}>
-      <CardHeader><CardTitle>사방넷 운영 데이터 조회</CardTitle></CardHeader>
-      <CardContent className="space-y-4 text-sm">
+      <CardContent className="space-y-4 pt-5 text-sm">
         <p className="text-muted-foreground">주문관리와 창고관리의 운영 데이터를 읽습니다. 조회해도 주문 상태는 그대로 유지됩니다.</p>
         <form onSubmit={submitItem} className="space-y-4">
           <fieldset disabled={disabled} className="space-y-3">
