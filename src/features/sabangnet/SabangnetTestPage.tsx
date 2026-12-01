@@ -156,12 +156,12 @@ export function SabangnetTestPage() {
           </CardContent>
         </Card>
         {liveResult && <>
+          <SabangnetSalesChannels product={liveResult.product} orders={liveResult.orderChannels} />
           {localDev && liveCode === editableLiveProductCode && String(liveResult.product.productCode) === editableLiveProductCode && (
             <SabangnetLiveProductEdit product={liveResult.product} busy={loading !== null} saving={loading === 'edit'}
               beginSave={() => beginLookup('edit')} endSave={endLookup} onProduct={applyEditedProduct} onRefresh={lookupLive} />
           )}
           <SabangnetLiveProduct product={liveResult.product} />
-          <SabangnetSalesChannels product={liveResult.product} orders={liveResult.orderChannels} />
         </>}
         <Card>
           <CardContent className="space-y-4 p-5 text-sm" aria-busy={Boolean(loading)}>
