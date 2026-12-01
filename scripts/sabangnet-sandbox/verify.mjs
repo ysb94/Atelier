@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter, once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -10,6 +11,7 @@ import {
   editLiveProduct,
   parseSandboxCredentials,
   readLiveCredentials,
+  readLiveOrderMatrix,
   readLiveProduct,
   readLiveReads,
   readSandboxCredentials,
@@ -21,6 +23,7 @@ import {
 import { editableLiveProductCode, liveProductEditPath } from '../../src/features/sabangnet/live-product-edit-contract.ts'
 import { maxLiveProductEditBytes } from './live-product-edit.ts'
 import { liveProductPath } from '../../src/features/sabangnet/live-product-contract.ts'
+import { liveOrderMatrixPath } from '../../src/features/sabangnet/live-order-matrix-contract.ts'
 import { liveReadOperations, liveReadsPath } from '../../src/features/sabangnet/live-read-contract.ts'
 import { planLiveReads } from './live-read.ts'
 import {
@@ -994,6 +997,176 @@ test('product edit middleware accepts bounded same-origin JSON and locks overlap
   assert.equal(result.responseHeaders['Cache-Control'], 'no-store')
   assert.equal(result.result.status, 'verified')
   assert.equal(credentialsRead, 1)
+})
+
+const mockOrderMatrixDate = () => Date.parse('2026-11-30T15:05:00Z')
+const skipMatrixWait = async () => {}
+const emptyOrderMatrixPage = () => Response.json({
+  code: 404,
+  data: { page: 1, totalPage: 0, curItemCnt: 0, totalItemCnt: 0, hasNext: false, results: [] },
+}, { status: 404 })
+const mockOrderMatrixRow = { SB_PRD_CD: '000101', SHOP_NM: ' 예제몰 ', SHOP_PRD_CD: '000095' }
+
+test('order matrix covers the Seoul six-month range and reads beyond the fifth page using one token and only three fields', async () => {
+  const repeated = Array.from({ length: 1_000 }, () => mockOrderMatrixRow)
+  const last = [
+    mockOrderMatrixRow,
+    { ...mockOrderMatrixRow, SB_PRD_CD: 101, SHOP_PRD_CD: 95 },
+    { ...mockOrderMatrixRow, SHOP_NM: '다른 몰', leaked: token },
+    { ...mockOrderMatrixRow, SB_PRD_CD: null },
+  ]
+  const pages = Array.from({ length: 6 }, (_, index) => {
+    const results = index === 5 ? last : repeated
+    return Response.json({ code: 200, data: {
+      page: index + 1, perPage: 1_000, totalPage: 6, totalItemCnt: 5_004, curItemCnt: results.length, hasNext: index < 5, results,
+    } })
+  })
+  const upstream = mockUpstream([Response.json({ access_token: token }), ...pages, ...Array.from({ length: 6 }, emptyOrderMatrixPage)])
+  const waits = []
+  const result = await readLiveOrderMatrix(liveCredentials, upstream.fetcher, mockOrderMatrixDate, undefined,
+    async ms => { waits.push(ms) })
+  assert.deepEqual(result, {
+    status: 'complete', startDate: '20260601', endDate: '20261201',
+    rows: [
+      { productCode: '000101', shopName: '예제몰', mallProductCode: '000095' },
+      { productCode: '101', shopName: '예제몰', mallProductCode: '95' },
+      { productCode: '000101', shopName: '다른 몰', mallProductCode: '000095' },
+    ],
+  })
+  const orderRequests = upstream.requests.slice(1)
+  assert.equal(upstream.requests[0].input, 'https://api.sabangnet.co.kr/oauth2/token')
+  assert.ok(orderRequests.every(({ input, init }) => input === 'https://api.sabangnet.co.kr/v3/sb/order'
+    && init.method === 'POST' && init.redirect === 'error' && init.cache === 'no-store'))
+  const bodies = orderRequests.map(({ init }) => JSON.parse(init.body))
+  const expectedWindows = [
+    ['20260601', '20260630'], ['20260701', '20260730'], ['20260731', '20260829'], ['20260830', '20260928'],
+    ['20260929', '20261028'], ['20261029', '20261127'], ['20261128', '20261201'],
+  ]
+  assert.deepEqual(bodies.map(({ startDate, endDate, page }) => [startDate, endDate, page]), [
+    ...Array.from({ length: 6 }, (_, index) => [...expectedWindows[0], index + 1]),
+    ...expectedWindows.slice(1).map(window => [...window, 1]),
+  ])
+  for (const { startDate, endDate, page, ...body } of bodies) {
+    assert.deepEqual(body, { dateSearchCondition: 2, perPage: 1_000, updateOrderStsYn: 'N',
+      responseItems: ['SB_PRD_CD', 'SHOP_NM', 'SHOP_PRD_CD'] })
+  }
+  assert.deepEqual(waits, Array(12).fill(250))
+})
+
+test('order matrix clamps the six-month boundary to the last day of a short month', async () => {
+  for (const [year, startDate] of [[2024, '20240229'], [2025, '20250228']]) {
+    const upstream = mockUpstream([Response.json({ access_token: token }), ...Array.from({ length: 7 }, emptyOrderMatrixPage)])
+    const result = await readLiveOrderMatrix(liveCredentials, upstream.fetcher,
+      () => Date.parse(year + '-08-30T15:00:00Z'), undefined, skipMatrixWait)
+    assert.equal(result.status, 'complete')
+    assert.equal(result.startDate, startDate)
+    assert.equal(result.endDate, year + '0831')
+    assert.equal(JSON.parse(upstream.requests[1].init.body).startDate, startDate)
+  }
+})
+
+test('order matrix retains verified pages when an expected page is empty, repeated or fails', async () => {
+  const verified = Response.json({ data: { page: 1, totalPage: 2, hasNext: true, results: [mockOrderMatrixRow] } })
+  for (const bad of [
+    Response.json({ data: { page: 1, totalPage: 2, hasNext: true, results: [mockOrderMatrixRow] } }),
+    Response.json({ data: { page: 2, totalPage: 2, hasNext: false, results: [] } }),
+    Response.json({ data: { page: 2, totalPage: 3, hasNext: true, results: [mockOrderMatrixRow] } }),
+    Response.json({ message: 'Unknown resource' }, { status: 404 }),
+    emptyOrderMatrixPage(),
+    Response.json({ code: 500 }, { status: 500 }),
+    new TypeError('mock connection reset'),
+  ]) {
+    const upstream = mockUpstream([Response.json({ access_token: token }), verified.clone(), bad, ...Array.from({ length: 6 }, emptyOrderMatrixPage)])
+    const result = await readLiveOrderMatrix(liveCredentials, async (...args) => {
+      const value = await upstream.fetcher(...args)
+      if (value instanceof Error) throw value
+      return value
+    }, mockOrderMatrixDate, undefined, skipMatrixWait)
+    assert.equal(result.status, 'partial')
+    assert.deepEqual(result.rows, [{ productCode: '000101', shopName: '예제몰', mallProductCode: '000095' }])
+    assert.equal(upstream.requests.length, 9)
+  }
+  const unverified = { results: [mockOrderMatrixRow], hasNext: true, totalPage: 2 }
+  const upstream = mockUpstream([
+    Response.json({ access_token: token }), Response.json(unverified), Response.json({ ...unverified, hasNext: false }),
+    ...Array.from({ length: 6 }, emptyOrderMatrixPage),
+  ])
+  assert.equal((await readLiveOrderMatrix(liveCredentials, upstream.fetcher, mockOrderMatrixDate, undefined, skipMatrixWait)).status, 'partial')
+})
+
+test('order matrix retries only one short rate limit and stops on access denial or a further rate limit', async () => {
+  const denied = mockUpstream([Response.json({ access_token: token }), new Response(null, { status: 403 })])
+  assert.deepEqual(await readLiveOrderMatrix(liveCredentials, denied.fetcher, mockOrderMatrixDate, undefined, skipMatrixWait), { error: 'permission' })
+  assert.equal(denied.requests.length, 2)
+  const retry = mockUpstream([
+    Response.json({ access_token: token }), new Response(null, { status: 429, headers: { 'Retry-After': '1' } }),
+    emptyOrderMatrixPage(), new Response(null, { status: 429 }),
+  ])
+  const waits = []
+  const result = await readLiveOrderMatrix(liveCredentials, retry.fetcher, mockOrderMatrixDate, undefined,
+    async ms => { waits.push(ms) })
+  assert.equal(result.status, 'partial')
+  assert.equal(retry.requests[1].init.body, retry.requests[2].init.body)
+  assert.equal(retry.requests.length, 4)
+  assert.deepEqual(waits, [250, 1_000, 250])
+})
+
+test('order matrix middleware rejects body and query parameters and aborts upstream work on client disconnect', async () => {
+  const upstream = new EventEmitter()
+  let orders = 0
+  let tokens = 0
+  const handler = sandboxProductMiddleware(
+    () => assert.fail('Sandbox credentials loaded'), 'https',
+    async (url, init) => {
+      if (url.endsWith('/token')) {
+        tokens++
+        return Response.json({ access_token: token })
+      }
+      orders++
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true })
+        upstream.emit('order', init.signal)
+      })
+    },
+    () => liveCredentials,
+  )
+  const headers = { host: 'localhost:5173', origin: 'https://localhost:5173', 'sec-fetch-site': 'same-origin' }
+  function start(overrides = {}) {
+    const req = { url: liveOrderMatrixPath, method: 'POST', headers, socket: { remoteAddress: '127.0.0.1' }, ...overrides }
+    const res = Object.assign(new EventEmitter(), {
+      writeHead(status) { this.status = status },
+      end(body) { this.result = JSON.parse(body) },
+    })
+    const done = handler(req, res, () => assert.fail('Matrix request delegated'))
+    return { res, done }
+  }
+  for (const [overrides, status] of [
+    [{ url: liveOrderMatrixPath + '?startDate=20260601' }, 405],
+    [{ method: 'GET' }, 405],
+    [{ headers: { ...headers, 'content-length': '2' } }, 405],
+    [{ headers: { ...headers, 'transfer-encoding': 'chunked' } }, 405],
+    [{ headers: { ...headers, 'sec-fetch-site': 'cross-site' } }, 403],
+    [{ socket: { remoteAddress: '192.168.1.5' } }, 403],
+  ]) {
+    const { res, done } = start(overrides)
+    await done
+    assert.equal(res.status, status)
+  }
+  assert.equal(tokens, 0)
+  const orderStarted = once(upstream, 'order')
+  const active = start()
+  const overlap = start()
+  await overlap.done
+  assert.equal(overlap.res.status, 409)
+  const [signal] = await orderStarted
+  active.res.destroyed = true
+  active.res.emit('close')
+  await active.done
+  assert.ok(signal.aborted)
+  assert.equal(active.res.status, undefined)
+  assert.equal(tokens, 1)
+  assert.equal(orders, 1)
+  assert.equal(active.res.listenerCount('close'), 0)
 })
 
 test('the Vite plugin is registered as a dev-server-only middleware', () => {

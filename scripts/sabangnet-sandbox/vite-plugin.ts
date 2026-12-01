@@ -27,6 +27,8 @@ import {
 import { sandboxClaimResponseItems, sandboxOrderResponseItems } from './response-fields.ts'
 import { liveReadsPath, type LiveReadItem, type LiveReadsResult } from '../../src/features/sabangnet/live-read-contract.ts'
 import { liveReadResponse, planLiveReads } from './live-read.ts'
+import { liveOrderMatrixPath, type LiveOrderMatrixResult } from '../../src/features/sabangnet/live-order-matrix-contract.ts'
+import { collectLiveOrderMatrix, responseProductCode } from './live-order-matrix.ts'
 import {
   editableLiveProductCode,
   liveProductEditPath,
@@ -97,18 +99,23 @@ function errorResult(error: SandboxProductError): SandboxProductResult {
   return { error }
 }
 
-async function getAccessToken({ clientCd, secret }: Credentials, mode: 'sandbox' | 'live', fetcher: typeof fetch, now: () => number) {
+async function getAccessToken(
+  { clientCd, secret }: Credentials, mode: 'sandbox' | 'live', fetcher: typeof fetch, now: () => number, signal?: AbortSignal,
+) {
   try {
+    signal?.throwIfAborted()
     const timestamp = String(now())
     const secretSign = Buffer.from(await hash(`${clientCd}_${timestamp}`, secret), 'utf8').toString('base64')
     const form = new URLSearchParams({ grant_type: 'client_credentials', clientType: 'SB_APP', clientCd, timestamp, secretSign })
     if (mode === 'sandbox') form.set('authMode', 'SANDBOX')
+    signal?.throwIfAborted()
+    const timeout = AbortSignal.timeout(outputTimeoutMs)
     const tokenResponse = await fetcher(`${mode === 'sandbox' ? sandboxOrigin : liveOrigin}/oauth2/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: form,
       redirect: 'error',
-      signal: AbortSignal.timeout(outputTimeoutMs),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     if (!tokenResponse.ok) return undefined
     const token = record(await tokenResponse.json())?.access_token
@@ -207,11 +214,6 @@ function sandboxResponse(id: SandboxExampleResult['id'], area: keyof typeof sand
     return { ...recordResult, error: 'response_format', reason: '창고관리 응답 코드 또는 데이터 본문(response)을 확인할 수 없습니다.' }
   }
   return recordResult
-}
-
-function responseProductCode(value: unknown) {
-  if (typeof value === 'string') return value
-  return typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : undefined
 }
 
 const seoulDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' })
@@ -574,10 +576,37 @@ export async function readLiveReads(
   return { results }
 }
 
+export async function readLiveOrderMatrix(
+  credentials: Credentials | undefined,
+  fetcher: typeof fetch = globalThis.fetch,
+  now: () => number = Date.now,
+  signal?: AbortSignal,
+  wait?: (ms: number, signal?: AbortSignal) => Promise<void>,
+): Promise<LiveOrderMatrixResult> {
+  if (!credentials) return { error: 'not_configured' }
+  const date = now()
+  const session = await getAccessToken(credentials, 'live', fetcher, () => date, signal)
+  if (signal?.aborted) return { error: 'lookup' }
+  if (!session) return { error: 'authentication' }
+  const headers = {
+    Authorization: 'Bearer ' + session.accessToken,
+    'X-Svc-Acnt-Id': credentials.serviceAccountId,
+    'Content-Type': 'application/json',
+  }
+  const redact = createRedactor(credentials, session, false)
+  return collectLiveOrderMatrix(date, (body) => {
+    const timeout = AbortSignal.timeout(outputTimeoutMs)
+    return fetcher(liveOrigin + '/v3/sb/order', {
+      method: 'POST', headers, body, cache: 'no-store', redirect: 'error',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+  }, redact, signal, wait)
+}
+
 function writeResult(
   res: ServerResponse,
   status: number,
-  result: SandboxProductResult | SandboxExamplesResult | LiveProductResult | LiveReadsResult | LiveProductEditResult,
+  result: SandboxProductResult | SandboxExamplesResult | LiveProductResult | LiveReadsResult | LiveProductEditResult | LiveOrderMatrixResult,
 ) {
   if (res.destroyed) return
   res.writeHead(status, {
@@ -611,7 +640,7 @@ export function sandboxProductMiddleware(
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const path = req.url?.split('?', 1)[0]
     if (path !== sandboxProductPath && path !== sandboxExamplesPath && path !== liveProductPath
-      && path !== liveReadsPath && path !== liveProductEditPath) return next()
+      && path !== liveReadsPath && path !== liveProductEditPath && path !== liveOrderMatrixPath) return next()
     const {
       host, origin, 'sec-fetch-site': fetchSite, 'content-length': length,
       'transfer-encoding': encoding, 'content-type': contentType, 'content-encoding': contentEncoding,
@@ -644,6 +673,20 @@ export function sandboxProductMiddleware(
     if (pending) return writeResult(res, 409, errorResult('busy'))
     pending = true
     try {
+      if (path === liveOrderMatrixPath) {
+        const abort = new AbortController()
+        const disconnect = () => abort.abort()
+        res.once('close', disconnect)
+        try {
+          if (res.destroyed || req.aborted) return
+          const result = await readLiveOrderMatrix(loadLive(), fetcher, Date.now, abort.signal)
+          const error = 'error' in result ? result.error : undefined
+          const status = error === 'not_configured' ? 503 : error === 'permission' ? 403 : error ? 502 : 200
+          return writeResult(res, status, result)
+        } finally {
+          res.off('close', disconnect)
+        }
+      }
       if (isEdit) {
         const body = await readLiveProductEditBody(req, editBodyLength)
         if (req.aborted || res.destroyed) return

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -8,7 +8,9 @@ import { SabangnetCrudTable, SabangnetExampleResults } from './SabangnetExamples
 import { SabangnetLiveProduct } from './SabangnetLiveProduct'
 import { SabangnetLiveProductEdit } from './SabangnetLiveProductEdit'
 import { SabangnetLiveReads } from './SabangnetLiveReads'
+import { SabangnetOrderMatrix } from './SabangnetOrderMatrix'
 import { SabangnetSalesChannels } from './SabangnetSalesChannels'
+import { liveOrderMatrixPath, type LiveOrderMatrixResult } from './live-order-matrix-contract'
 import { isLiveProductCode, liveProductPath, type LiveProduct, type LiveProductError, type LiveProductResult } from './live-product-contract'
 import { editableLiveProductCode } from './live-product-edit-contract'
 import {
@@ -46,14 +48,21 @@ const liveErrors: Record<LiveProductError, string> = {
 
 export function SabangnetTestPage() {
   useRenderWatch('SabangnetTestPage')
-  const [loading, setLoading] = useState<'live' | 'product' | 'examples' | 'reads' | 'edit' | null>(null)
+  const [loading, setLoading] = useState<'live' | 'product' | 'examples' | 'reads' | 'edit' | 'matrix' | null>(null)
   const lookupInProgress = useRef(false)
+  const matrixRequest = useRef<AbortController | null>(null)
   const [result, setResult] = useState<SandboxProductResult | null>(null)
   const [examples, setExamples] = useState<SandboxExamplesResult | null>(null)
   const [liveCode, setLiveCode] = useState('')
   const [liveResult, setLiveResult] = useState<Extract<LiveProductResult, { product: LiveProduct }> | null>(null)
   const [liveReadError, setLiveReadError] = useState<LiveProductError | null>(null)
+  const [matrixResult, setMatrixResult] = useState<LiveOrderMatrixResult | 'cancelled' | null>(null)
   const localDev = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+
+  useEffect(() => () => {
+    matrixRequest.current?.abort()
+    matrixRequest.current = null
+  }, [])
 
   function beginLookup(kind: NonNullable<typeof loading>) {
     if (!localDev || lookupInProgress.current) return false
@@ -98,6 +107,46 @@ export function SabangnetTestPage() {
   function submitLiveLookup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void lookupLive()
+  }
+
+  async function lookupOrderMatrix() {
+    if (!beginLookup('matrix')) return
+    const controller = new AbortController()
+    matrixRequest.current = controller
+    setMatrixResult(null)
+    const report = (result: LiveOrderMatrixResult) => {
+      if (matrixRequest.current === controller && !controller.signal.aborted) setMatrixResult(result)
+    }
+    try {
+      const response = await fetch(liveOrderMatrixPath, {
+        method: 'POST', redirect: 'error', cache: 'no-store', signal: controller.signal,
+      })
+      if (!response.headers.get('Content-Type')?.startsWith('application/json')) {
+        report({ error: 'unavailable' })
+        return
+      }
+      const result = await response.json() as LiveOrderMatrixResult
+      if ('error' in result) report(result)
+      else if ((result.status === 'complete' || result.status === 'partial') && Array.isArray(result.rows)
+        && typeof result.startDate === 'string' && typeof result.endDate === 'string') report(result)
+      else report({ error: 'lookup' })
+    } catch {
+      report({ error: 'lookup' })
+    } finally {
+      if (matrixRequest.current === controller) {
+        matrixRequest.current = null
+        endLookup()
+      }
+    }
+  }
+
+  function cancelOrderMatrix() {
+    const controller = matrixRequest.current
+    if (!controller) return
+    matrixRequest.current = null
+    controller.abort()
+    setMatrixResult('cancelled')
+    endLookup()
   }
 
   function applyEditedProduct(product: LiveProduct) {
@@ -149,12 +198,19 @@ export function SabangnetTestPage() {
               <Button type="submit" disabled={!localDev || Boolean(loading)}>
                 {loading === 'live' ? '운영 상품 조회 중…' : '운영 상품 조회'}
               </Button>
+              <Button type="button" variant="outline" disabled={!localDev || Boolean(loading)} onClick={() => void lookupOrderMatrix()}>
+                전체 조회
+              </Button>
+              {loading === 'matrix' && <Button type="button" variant="ghost" onClick={cancelOrderMatrix}>전체 조회 취소</Button>}
             </form>
             {loading === 'live' && <p role="status" className="text-muted-foreground">사방넷에서 운영 상품 한 건을 읽는 중입니다.</p>}
+            {loading === 'matrix' && <p role="status" className="text-muted-foreground">최근 6개월 주문에서 쇼핑몰 상품코드를 조회 중입니다. 주문량에 따라 시간이 걸릴 수 있습니다.</p>}
+            {matrixResult === 'cancelled' && <p role="status" className="text-muted-foreground">전체 조회를 취소했습니다.</p>}
             {!localDev && <p className="text-muted-foreground">{liveErrors.unavailable}</p>}
             {liveReadError && <p role="alert" className="text-danger">{liveErrors[liveReadError]}</p>}
           </CardContent>
         </Card>
+        {matrixResult && matrixResult !== 'cancelled' && <SabangnetOrderMatrix result={matrixResult} />}
         {liveResult && <>
           <SabangnetSalesChannels product={liveResult.product} orders={liveResult.orderChannels} />
           {localDev && liveCode === editableLiveProductCode && String(liveResult.product.productCode) === editableLiveProductCode && (
