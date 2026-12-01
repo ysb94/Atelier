@@ -143,7 +143,7 @@ export type RequestScreen =
   | { kind: 'list' }
   | { kind: 'form'; requestId?: string }
 
-export type WorkListSection = 'inbox' | 'team' | 'mine' | 'sent' | 'completed'
+export type WorkListSection = 'inbox' | 'team' | 'mine' | 'sent' | 'completed' | 'deleted'
 
 export type LocalTeamMember = {
   id: string

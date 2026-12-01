@@ -21,6 +21,12 @@ export function changeVisualCategoryWork(input: ActionInput, context: Diagnostic
   }), context)
 }
 
+export function setVisualCategoryWorkState(input: { request: string; category: string; version: number; state: 'working' | 'paused'; command: string }, context: DiagnosticContext) {
+  return diagnosticQuery<number>('app', 'visual_category_work_state', getSupabase().rpc('set_visual_category_work_state', {
+    p_request: input.request, p_category: input.category, p_version: input.version, p_work_state: input.state, p_command: input.command,
+  }), context)
+}
+
 export function getVisualWorkflowReview(request: string, category: string) {
   return diagnosticQuery<VisualWorkflowReview>('app', 'visual_category_work_history', getSupabase().rpc('get_visual_workflow_review', {
     p_request: request, p_category: category,

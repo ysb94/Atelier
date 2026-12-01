@@ -62,10 +62,13 @@ import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
 import { DEFAULT_VISUAL_CATEGORIES, type VisualCategory, type VisualRequestValues } from './visual-request-config'
 import { WorkRequestCategoryAssignments } from './WorkRequestCategoryAssignments'
 import { VisualWorkRequestDrawer } from './VisualWorkRequestDrawer'
+import { openVisualAttachmentPreview } from './VisualAttachmentPreview'
+import { VisualWorkStatusPill } from './VisualWorkStatusPill'
+import { visualWorkStatusForRequest } from './visual-work-status'
 import { VisualWorkflowNotificationList } from '@/features/settings/MyHomeNotificationList'
 import { useReadVisualWorkflowNotices } from './use-visual-workflow-notices'
 import { VisualFinalApprovalPanel } from './VisualFinalApprovalPanel'
-import { visualFinalApprover, visualFinalPending, visualSummaryApprover, workRequestStatusMeta, type VisualFinalAction } from './visual-final-approval'
+import { visualFinalApprover, visualFinalPending, workRequestStatusMeta, type VisualFinalAction } from './visual-final-approval'
 import { downloadVisualWorkFile, visualWorkDetail } from './visual-work-detail'
 import { useAuth } from '@/lib/supabase/auth'
 import { listBrandDirectory } from '@/lib/supabase/profiles'
@@ -807,6 +810,13 @@ function ResizableImage({
 
   const layout = wrapLayoutOf(wrap)
 
+  const image = <ImagePreview
+    file={file}
+    className={cn('block h-auto w-full rounded-md bg-muted/30', lockedHeight ? 'object-fill' : 'object-contain')}
+    style={lockedHeight ? { aspectRatio: `${imageWidthPx(width)} / ${lockedHeight}` } : undefined}
+    onError={handleImageError}
+  />
+
   if (failed) {
     return (
       <div ref={boxRef} className="flow-root">
@@ -835,16 +845,7 @@ function ResizableImage({
         onMoveStart(event)
       }}
     >
-        <ImagePreview
-          file={file}
-          className={cn(
-            'block h-auto w-full rounded-md bg-muted/30',
-            lockedHeight ? 'object-fill' : 'object-contain',
-          )}
-          // 영역 폭에 눌려 너비가 줄면 고정 높이도 같은 배율로 줄도록 비율로 지정한다.
-          style={lockedHeight ? { aspectRatio: `${imageWidthPx(width)} / ${lockedHeight}` } : undefined}
-          onError={handleImageError}
-        />
+        {downloadable ? <VisualAttachmentTrigger file={file} className="block w-full rounded-md text-left">{image}</VisualAttachmentTrigger> : image}
         {downloadable && <Button type="button" variant="outline" size="icon"
           aria-label={`${file.name} 다운로드`} title={`${file.name} 다운로드`}
           className="absolute right-2 top-2 size-9 bg-card/95 text-muted-foreground shadow-none"
@@ -929,6 +930,17 @@ function ResizableImage({
   )
 }
 
+function VisualAttachmentTrigger({ file, children, className }: { file: File; children: ReactNode; className: string }) {
+  const [error, setError] = useState(false)
+  return <>
+    <button type="button" className={className} aria-label={`${file.name} 미리보기`} onClick={() => {
+      setError(false)
+      void openVisualAttachmentPreview(file, () => file).catch(() => setError(true))
+    }}>{children}</button>
+    {error && <p role="alert" className="text-xs text-danger">미리보기를 열지 못했습니다.</p>}
+  </>
+}
+
 function FileAttachmentCard({
   file,
   onRemove,
@@ -939,12 +951,11 @@ function FileAttachmentCard({
   downloadable?: boolean
 }) {
   if (downloadable) return (
-    <Button type="button" variant="outline" aria-label={`${file.name} 다운로드`}
-      className="h-auto min-h-12 w-full justify-between gap-4 whitespace-normal bg-background/70 px-4 py-3 text-left font-normal shadow-none"
-      onClick={() => downloadVisualWorkFile(file, file.name)}>
-      <span className="min-w-0 wrap-anywhere">{file.name}</span>
-      <Download className="size-5 shrink-0 text-muted-foreground" />
-    </Button>
+    <div className="grid min-h-12 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md border border-border bg-background/70 px-2 py-1">
+      <VisualAttachmentTrigger file={file} className="min-w-0 wrap-anywhere rounded px-2 py-2 text-left text-sm hover:bg-muted">{file.name}</VisualAttachmentTrigger>
+      <Button type="button" size="icon" variant="ghost" aria-label={`${file.name} 다운로드`}
+        onClick={() => downloadVisualWorkFile(file, file.name)}><Download className="size-5 text-muted-foreground" /></Button>
+    </div>
   )
   const format = fileFormatLabel(file)
 
@@ -2061,6 +2072,57 @@ type FormDraft = {
   baseRevision?: number
 }
 
+function VisualInlineValue({ label, value, children, renderInput, disabled, save }: {
+  label: string; value: string; children: ReactNode; disabled: boolean
+  renderInput: (value: string, setValue: (value: string) => void) => ReactNode
+  save: (value: string) => Promise<boolean>
+}) {
+  const [draft, setDraft] = useState<{ value: string; original: string } | null>(null)
+  if (draft === null) return <button type="button" className="max-w-full cursor-pointer wrap-anywhere rounded px-1 hover:bg-muted hover:underline disabled:cursor-default"
+    disabled={disabled} aria-label={`${label} 수정`} title={`${label} 수정`}
+    onClick={() => setDraft({ value, original: value })}>{children}</button>
+  return <div className="grid min-w-0 gap-1.5">
+    {renderInput(draft.value, next => setDraft({ ...draft, value: next }))}
+    {!disabled && draft.original !== value && <p role="alert" className="text-xs text-danger">최신 값에서 다시 수정해 주세요.</p>}
+    <div className="flex flex-wrap justify-center gap-1">
+      <Button type="button" size="sm" className="h-7 px-2 text-xs" disabled={disabled || !draft.value || draft.original !== value || draft.value === value}
+        aria-label={`${label} 저장`} onClick={async () => { if (await save(draft.value)) setDraft(null) }}>저장</Button>
+      <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={disabled}
+        aria-label={`${label} 수정 취소`} onClick={() => setDraft(null)}>취소</Button>
+    </div>
+  </div>
+}
+
+function VisualInlineMain({ blocks, children, revision, disabled, save }: {
+  blocks: ContentBlock[]; children: ReactNode; revision?: number; disabled: boolean
+  save: (blocks: ContentBlock[], revision?: number) => Promise<boolean>
+}) {
+  const appendFilesRef = useRef<(files: File[]) => void>(() => {})
+  const [draft, setDraft] = useState<{ blocks: ContentBlock[]; revision?: number } | null>(null)
+  if (!draft) return <>
+    <div className="flex justify-end"><Button type="button" size="sm" variant="outline" disabled={disabled}
+      onClick={() => setDraft({ blocks, revision })}>메인 내용 수정</Button></div>
+    <div className="cursor-text" onClick={event => {
+      if (disabled || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || window.getSelection()?.toString()
+        || (event.target instanceof Element && event.target.closest('a,button,input,select,textarea,summary'))) return
+      setDraft({ blocks, revision })
+    }}>{children}</div>
+  </>
+  const stale = draft.revision !== revision
+  return <div className="space-y-3">
+    <fieldset disabled={disabled || stale} className="min-w-0">
+      <RequestBodyEditor blocks={draft.blocks} placeholder="메인 내용" richPreview
+        appendFilesRef={appendFilesRef} onChange={blocks => setDraft({ ...draft, blocks })} />
+    </fieldset>
+    {stale && <p role="alert" className="text-sm text-danger">업무 내용이 바뀌었습니다. 최신 내용에서 다시 수정해 주세요.</p>}
+    <div className="flex flex-wrap justify-end gap-2">
+      <Button type="button" variant="outline" disabled={disabled} onClick={() => setDraft(null)}>수정 취소</Button>
+      <Button type="button" disabled={disabled || stale || (hasRequestBody(blocks) && !hasRequestBody(draft.blocks))}
+        onClick={async () => { if (await save(draft.blocks, draft.revision)) setDraft(null) }}>메인 내용 저장</Button>
+    </div>
+  </div>
+}
+
 export function WorkRequestForm({ owner, surface = 'department' }: {
   owner: WorkRequestOwner
   surface?: 'department' | 'personal' | 'notice'
@@ -2499,7 +2561,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   }
 
   function deleteRequest(request: WorkRequestRecord) {
-    if (request.status !== 'requested') return
+    if (request.owner === 'design' || request.status !== 'requested') return
     if (!window.confirm(`"${request.values.title}" 요청을 삭제할까요?`)) {
       return
     }
@@ -2670,7 +2732,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   }
 
   function requestCompletion(request: WorkRequestRecord) {
-    if (finalApprovalCheckPending || finalApproval.isPending) return
+    if (request.visualCategoryWorkflow || finalApprovalCheckPending || finalApproval.isPending) return
     const result=window.prompt('완료 결과를 입력하세요.',request.completionResult??'')
     if(result===null)return
     const ownInternal = request.kind === 'internal' && request.requesterId === selfId && request.assignee === selfId
@@ -2740,8 +2802,9 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   const destinationRequests = requests.filter(
     (request) => request.owner === owner && matchesBrandFilter(request),
   )
-  const incomingRequests = destinationRequests
-  const sentRequests = destinationRequests.filter((request) =>
+  const incomingRequests = owner === 'design' ? destinationRequests.filter(request => request.status !== 'cancelled') : destinationRequests
+  const deletedRequests = owner === 'design' ? destinationRequests.filter(request => request.status === 'cancelled') : []
+  const sentRequests = incomingRequests.filter((request) =>
     (request.requesterId === selfId),
   )
   const unreviewedRequests = incomingRequests
@@ -2819,7 +2882,8 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
       : [{ id: 'sent', label: '보낸 요청', count: sentRequests.length }]
 
   if (!listSections.some(item=>item.id==='sent')) listSections.push({id:'sent',label:'보낸 요청',count:sentRequests.length})
-  const allowedSection: WorkListSection = listSection==='sent' ? 'sent' : canManage
+  if (owner === 'design') listSections.push({ id: 'deleted', label: '삭제 이력', count: deletedRequests.length })
+  const allowedSection: WorkListSection = owner === 'design' && listSection === 'deleted' ? 'deleted' : listSection==='sent' ? 'sent' : canManage
     ? listSection === 'team' ||
       listSection === 'mine' ||
       listSection === 'completed'
@@ -2928,12 +2992,13 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
     const isPrimaryAssignee = request.assignee === selfId
     const isMounted = currentWorkByMember[selfId] === request.id
     const completionPending = isCompletionPending(request.status)
+    const legacyWork = !request.visualCategoryWorkflow
     const canStartWork =
-      isPrimaryAssignee && request.status === 'accepted'
+      legacyWork && isPrimaryAssignee && request.status === 'accepted'
     const canResumeWork =
-      isPrimaryAssignee && request.status === 'waiting'
+      legacyWork && isPrimaryAssignee && request.status === 'waiting'
     const canRequestCompletion =
-      isPrimaryAssignee && request.status === 'inProgress'
+      legacyWork && isPrimaryAssignee && request.status === 'inProgress'
     const workActionLabel = canStartWork
       ? '업무 시작'
       : canResumeWork
@@ -2945,7 +3010,12 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
     return (
       <Card
         key={request.id}
-        className={cn(detailRequestId === request.id && 'ring-2 ring-primary')}
+        className={cn(detailRequestId === request.id && 'ring-2 ring-primary', request.owner === 'design' && 'cursor-pointer hover:bg-muted/30 focus-within:bg-muted/30')}
+        onClick={request.owner === 'design' ? event => {
+          if (event.defaultPrevented || window.getSelection()?.toString() || (event.target instanceof Element
+            && event.target.closest('a,button,input,select,textarea,summary'))) return
+          openRequest(request)
+        } : undefined}
       >
         <CardContent className="p-5">
           <div className={cn(
@@ -2956,7 +3026,9 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
           )}>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant={status.variant}>{status.label}</Badge>
+                {request.owner === 'design' && !['cancelled', 'rejected'].includes(request.status)
+                  ? <VisualWorkStatusPill status={visualWorkStatusForRequest(request.status)} />
+                  : <Badge variant={status.variant}>{request.owner === 'design' && request.status === 'cancelled' ? '삭제' : status.label}</Badge>}
                 <Badge variant={isBrandUndecided(request) ? 'warning' : 'muted'}>
                   {brandLabelForRequest(request, brands)}
                 </Badge>
@@ -3718,6 +3790,9 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
           )
         ) : null}
 
+        {allowedSection === 'deleted' && (deletedRequests.length ? <div className="space-y-3">{deletedRequests.map(request => renderRequestRow(request, 'sent'))}</div>
+          : renderEmptyState('삭제 이력이 없습니다.', '삭제된 업무는 이 목록에서 다시 확인할 수 있습니다.'))}
+
         {allowedSection === 'completed' ? (
           <WorkRequestCompletedPanel
             canManage={canManage}
@@ -3805,11 +3880,14 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
     const awaitingFinalApproval = visualFinalPending(selectedRequest)
     const showFinalApproval = selectedRequest.owner === 'design' && (Boolean(categoryWorkflow || selectedRequest.visualFinalApproval) ||
       (finalApprovalEnabled && !isClosedStatus(selectedRequest.status)))
-    const supervisorId = visualSummaryApprover(selectedRequest, activeSupervisorIds)
     const discussionSupervisor = visualFinalApprover(categoryWorkflow ?? selectedRequest.visualFinalApproval, activeSupervisorIds)
     const isDiscussionSupervisor = activeSupervisorIds.includes(selfId) && (!discussionSupervisor || discussionSupervisor === selfId)
     const memberName = (id: string) => storage.directoryMembers.find(person => person.id === id)?.displayName?.trim() || '기존 직원'
     const canEdit = !noticeOnly && session?.user.id === selfId && canEditWorkRequestContent(selectedRequest, selfId)
+    const canEditInternal = !noticeOnly && session?.user.id === selfId && isSelfRequest && Boolean(categoryWorkflow)
+      && selectedRequest.kind === 'internal' && ['inProgress', 'waiting', 'completionConfirm'].includes(selectedRequest.status)
+    const editableDetails = !noticeOnly && profile?.status === 'active' && session?.user.id === selfId && !isClosedStatus(selectedRequest.status)
+    const canEditOwnFields = canEdit && selectedRequest.status === 'requested' || canEditInternal
     const chatRooms = visibleChatRooms(selectedRequest, {
       canManage: canManageSelected,
       isRequester: isSelfRequest,
@@ -3821,6 +3899,12 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
       ),
     })
     const initialCategory = searchParams.get('visualTab')
+
+    async function saveVisualEdit(patch: Partial<WorkRequestRecord>) {
+      if (!selectedRequest || !editableDetails || storage.saving) return false
+      updateRequest(selectedRequest.id, patch)
+      return storage.waitForSaves()
+    }
 
     const headerActions = (
       <>
@@ -3835,7 +3919,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
                   수정
                 </Button>
             )}
-            {isSelfRequest && selectedRequest.status === 'requested' && !noticeOnly && (
+            {selectedRequest.owner !== 'design' && isSelfRequest && selectedRequest.status === 'requested' && !noticeOnly && (
                 <Button
                   type="button"
                   variant="danger"
@@ -3846,7 +3930,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
                   삭제
                 </Button>
             )}
-            {canManageSelected &&
+            {canManageSelected && (!categoryWorkflow || selectedRequest.kind !== 'internal') &&
             (selectedRequest.status === 'requested' ||
               selectedRequest.status === 'reviewing') ? (
               <>
@@ -3911,7 +3995,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
                 </Button>
               </>
             ) : null}
-            <WorkRequestCancellation request={selectedRequest} canManage={canManageSelected} disabled={storage.saving} />
+            <WorkRequestCancellation request={selectedRequest} canManage={canManageSelected} disabled={storage.saving} visualDelete={selectedRequest.owner === 'design'} />
       </>
     )
 
@@ -4302,16 +4386,39 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
               || storage.directoryMembers.find(person => person.id === selectedRequest.requesterId)?.position?.trim()
               || storage.directoryMembers.find(person => person.id === selectedRequest.requesterId)?.jobGrade?.trim()
               || '',
-            status: status.label,
+            status: selectedRequest.status,
             requestedAt: selectedRequest.createdAt,
             dueDate,
             brand: brandLabelForRequest(selectedRequest, brands),
-            finalApprover: showFinalApproval ? (supervisorId ? memberName(supervisorId) : '미지정') : undefined,
           }}
           onClose={closeRequest}
           headerActions={headerActions}
           notice={notice}
           mainReferences={referenceCards}
+          renderMain={editableDetails && (canEdit || canEditInternal) ? children => <VisualInlineMain
+            blocks={splitVisualSections(selectedRequest.values.blocks).get('main') ?? []}
+            revision={selectedRequest.revision} disabled={storage.saving} save={async (blocks, revision) => {
+              if (selectedRequest.revision !== revision) return false
+              const firstCategory = selectedRequest.values.blocks.findIndex(block => Boolean(visualSectionId(block)))
+              return saveVisualEdit({ values: { ...selectedRequest.values,
+                blocks: firstCategory < 0 ? blocks : [...blocks, ...selectedRequest.values.blocks.slice(firstCategory)],
+              } })
+            }}>{children}</VisualInlineMain> : undefined}
+          renderDueDate={editableDetails && (canManageSelected || canEditOwnFields) ? children => <VisualInlineValue
+            label="마감 날짜" value={dueDate.slice(0, 10)} disabled={storage.saving}
+            renderInput={(value, setValue) => <Input aria-label="마감 날짜" className="min-w-0 px-1.5 text-xs" type="date" value={value}
+              disabled={storage.saving} onChange={event => setValue(event.target.value)} />}
+            save={value => {
+              const date = value + dueDate.slice(10)
+              return saveVisualEdit(canManageSelected ? { confirmedDueDate: date } : { values: { ...selectedRequest.values, dueDate: date } })
+            }}>{children}</VisualInlineValue> : undefined}
+          renderBrand={editableDetails && (canEditOwnFields || (canManageSelected && isBrandUndecided(selectedRequest))) && brands.length > 0
+            ? children => <VisualInlineValue label="브랜드" value={selectedRequest.brandId} disabled={storage.saving}
+              renderInput={(value, setValue) => <Select aria-label="브랜드" className="min-w-0 text-xs" value={value} disabled={storage.saving}
+                onChange={event => setValue(event.target.value)}><option value="">브랜드 선택</option>
+                {brands.map(brand => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
+              </Select>}
+              save={brandId => brands.some(brand => brand.id === brandId) ? saveVisualEdit({ brandId }) : Promise.resolve(false)}>{children}</VisualInlineValue> : undefined}
           management={categoryWorkflow ? undefined : management}
           workflow={categoryWorkflow ? { data: categoryWorkflow, request: selectedRequest, supervisors: activeSupervisorIds, members: teamMembers } : undefined}
           legacyConversation={workConversation}
@@ -4482,7 +4589,9 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
               취소
             </Button>
             <Button type="submit" disabled={storage.saving || (owner === 'design' && (visualSettings.isPending || visualSettings.isError || !visualSettings.data?.available))}>
-              {editingRequest ? '수정 내용 저장' : internal ? '업무 등록 · 바로 시작' : '작업 요청 등록'}
+              {editingRequest ? '수정 내용 저장' : internal
+                ? owner === 'design' && values.visualRequest?.categories.length ? '업무 등록' : '업무 등록 · 바로 시작'
+                : '작업 요청 등록'}
             </Button>
           </div>
         </div>
