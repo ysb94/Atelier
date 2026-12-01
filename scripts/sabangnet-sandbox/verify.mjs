@@ -409,6 +409,7 @@ test('live result renders HTML and image paths as text and keeps numeric zero an
   const html = renderToStaticMarkup(createElement(localModule.exports.SabangnetLiveProduct, {
     product: {
       ...liveProduct, optionInfo: { options }, managementCostPrice: 0, modelName: '예제 모델', modelNo: '007',
+      prtProductName: '모의 출력용 이름',
       manufacturerName: '예제 제조사', originName: '예제 원산지',
       addProductGroupId: 'MOCK-GROUP',
       attributeInfo: [{ attributeClassificationCode: 'WEAR', attributeSrno: 1, attributeText: '고시 예제' }],
@@ -420,6 +421,8 @@ test('live result renders HTML and image paths as text and keeps numeric zero an
     },
   }))
   assert.match(html, /상품번호<\/dt><dd[^>]*>00123456<\/dd>/)
+  assert.match(html, />상품명<\/dt><dd[^>]*>모의 운영 상품<\/dd>/)
+  assert.match(html, />출력 상품명<\/dt><dd[^>]*>모의 출력용 이름<\/dd>/)
   assert.match(html, /소비자가<\/dt><dd[^>]*>0<\/dd>/)
   assert.match(html, /브랜드<\/dt><dd[^>]*>빈 문자열<\/dd>/)
   assert.match(html, /추가 상세 HTML 2<\/summary><pre[^>]*>null<\/pre>/)

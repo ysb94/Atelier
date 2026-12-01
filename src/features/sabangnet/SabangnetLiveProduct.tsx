@@ -7,7 +7,7 @@ type Field = readonly [label: string, key: string, format?: typeof valueText]
 
 const productGroups: readonly [string, readonly Field[]][] = [
   ['상품 기본 정보', [
-    ['상품번호', 'productCode'], ['상품명', 'productName'],
+    ['상품번호', 'productCode'], ['상품명', 'productName'], ['출력 상품명', 'prtProductName'],
     ['자체상품코드', 'customProductCode'], ['브랜드', 'brandName'],
     ['추가상품 그룹 ID', 'addProductGroupId'],
     ['모델명', 'modelName'], ['모델번호', 'modelNo'], ['제조사', 'manufacturerName'],
