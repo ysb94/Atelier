@@ -74,7 +74,15 @@ assert.equal(releaseAccess({...staff,email:'dev@atelier.local',isAdmin:true,posi
 assert.equal(releaseAccess({...staff,departmentName:'운영지원팀'} as typeof staff).operations,false,'부서 이름이 아닌 지정 UUID')
 for (const site of RELEASE_DEPARTMENT_SITES) {
   const member = {...staff,departmentId:site.id}
-  assert.deepEqual(companyNavGroupsForProfile(member).filter(group=>group.items.some(item=>item.to==='/drafts')).map(group=>group.title),[site.title])
+  const groups = companyNavGroupsForProfile(member)
+  const draftsGroups = groups.filter(group => group.items.some(item => item.to === '/drafts')).map(group => group.title)
+  assert.deepEqual(draftsGroups, site.title === '중국팀' ? [] : [site.title])
+  if (site.title === '중국팀') {
+    assert.deepEqual(links(member), [RELEASE_HOME, '/china/work-orders'])
+    assert.equal(releaseHref(member, '/china/work-orders'), '/china/work-orders')
+    assert.equal(releaseHref(member, '/drafts'), '/drafts')
+    assert.equal(releaseHref(member, '/drafts/example?scope=all'), '/drafts/example?scope=all')
+  }
   for (const target of RELEASE_DEPARTMENT_SITES) for (const path of target.pages) {
     assert.equal(releaseHref(member,path),target.id===site.id||path==='/drafts'?path:null,'타부서 화면 공개 방지: '+site.title+' → '+path)
   }

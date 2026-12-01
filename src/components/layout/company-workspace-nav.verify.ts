@@ -64,10 +64,33 @@ assert.deepEqual(testMenus.at(-1)?.items.map(({ to, label }) => ({ to, label }))
 ])
 assert.equal(companyNavGroupsForProfile(testViewer).at(-1)?.title, '사방넷TEST')
 
-const regularViewer = { ...testViewer, id: 'regular-employee' }
-for (const profile of [ideaInboxViewer, regularViewer, { ...testViewer, status: 'pending' }, null]) {
+const sabangnetViewers = [
+  { name: '개발자', id: 'd0000000-0000-4000-8000-000000000001' },
+  { name: '윤설빈', id: 'a5afdd00-4a61-44dc-a1a3-082fa8a1345d' },
+  { name: '김준영', id: '56074867-fdc2-4ce5-8e97-cea431decc36' },
+]
+assert.deepEqual([...RELEASE_EXCEPTION_IDS].sort(), sabangnetViewers.map(viewer => viewer.id).sort())
+
+function verifySabangnetAccess(profile: Parameters<typeof companyNavGroupsForProfile>[0], allowed: boolean, label: string) {
   const groups = companyNavGroupsForProfile(profile)
   const hasLink = (path: string) => groups.some(group => group.items.some(item => item.to === path))
-  assert.equal(hasLink(sabangnetTestPath), hasLink('/test/spin360'))
-  assert.equal(releaseHref(profile, sabangnetTestPath) !== null, releaseHref(profile, '/test/spin360') !== null)
+  assert.equal(hasLink(sabangnetTestPath), allowed, label + ' 메뉴')
+  assert.equal(releaseHref(profile, sabangnetTestPath), allowed ? sabangnetTestPath : null, label + ' 직접 주소')
+  assert.equal(hasLink('/test/spin360'), allowed, label + ' 360 테스트 메뉴')
+  assert.equal(releaseHref(profile, '/test/spin360'), allowed ? '/test/spin360' : null, label + ' 360 테스트 직접 주소')
 }
+
+for (const { name, id } of sabangnetViewers) {
+  const profile = { ...testViewer, id }
+  verifySabangnetAccess(profile, true, name)
+  verifySabangnetAccess({ ...profile, status: 'pending' }, false, name + ' 승인 대기')
+  verifySabangnetAccess({ ...profile, status: 'disabled' }, false, name + ' 비활성')
+  verifySabangnetAccess({ ...profile, companyId: 'other-company' }, false, name + ' 타사')
+  verifySabangnetAccess({ ...profile, email: 'ui-preview@example.invalid' }, false, name + ' 가상 미리보기')
+}
+
+const regularViewer = { ...testViewer, id: 'regular-employee' }
+verifySabangnetAccess(regularViewer, false, '일반 직원')
+const otherAdmin = { ...regularViewer, isAdmin: true, email: 'dev@atelier.local' }
+verifySabangnetAccess(otherAdmin, false, '미지정 관리자')
+verifySabangnetAccess(null, false, '미로그인')
