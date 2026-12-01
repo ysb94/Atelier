@@ -7,7 +7,9 @@ import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useFeedbackRead } from '@/features/work-requests/use-feedback-read'
 import type { ChinaAssigneeWorkload } from '@/lib/supabase/china-assigned-work-orders'
-import { CHINA_DEPARTMENT_ID, listChinaWorkAssignees, saveChinaWorkAssigneeOrder } from '@/lib/supabase/china-work-assignees'
+import { verifiedDepartmentWorkParents } from '@/lib/company/workforce-management'
+import { useAuth } from '@/lib/supabase/auth'
+import { isChinaWorkDepartment, listChinaWorkAssignees, saveChinaWorkAssigneeOrder } from '@/lib/supabase/china-work-assignees'
 import { draftPriceError } from '@/lib/supabase/draft-price-requests'
 import { listOrgChartMembers, type OrgChartMember } from '@/lib/supabase/profiles'
 import type { ProductDraft } from '@/lib/types'
@@ -47,6 +49,8 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   priceDrafts?: readonly ProductDraft[]
   brandById?: ReadonlyMap<string, { name: string }>
 }) {
+  const { profile } = useAuth()
+  const parents = verifiedDepartmentWorkParents(profile)
   const [workTab, setWorkTab] = useState<WorkTab>('orders')
   const [assigneeTab, setAssigneeTab] = useState(NEW_ASSIGNEE)
   const [materialAssigneeTab, setMaterialAssigneeTab] = useState(NEW_ASSIGNEE)
@@ -78,7 +82,7 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   const members = membersQuery.data ?? emptyList<OrgChartMember>()
   const names = new Map(members.map(member => [member.id, member.displayName?.trim() ?? '']))
   const activeAssigneeIds = membersQuery.isSuccess
-    ? new Set(members.filter(member => member.departmentId === CHINA_DEPARTMENT_ID).map(member => member.id))
+    ? new Set(members.filter(member => isChinaWorkDepartment(member.departmentId, parents)).map(member => member.id))
     : null
   const workloadsById = new Map(workloads?.map(workload => [workload.profileId, workload]))
   const materialUnchecked = new Map<string, number>()

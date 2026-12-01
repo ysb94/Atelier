@@ -21,7 +21,7 @@ import { hasPermission } from '@/lib/company/permissions'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { emptyList } from '@/lib/utils'
 import { clearWorkFilters, DEPARTMENT_WORK_STAGES, filterDepartmentWork, inDepartmentWorkScope, inDepartmentWorkStage, needsVisualReceipt, type DepartmentWork, type DepartmentWorkScope, type DepartmentWorkStage, type WorkFilters } from './department-work'
-import { ownerFromDepartment, WORK_REQUEST_CONFIG, WORK_REQUEST_DEPARTMENT_IDS, type WorkRequestOwner } from './work-request-form-config'
+import { isWorkRequestDepartmentMember, ownerFromDepartment, WORK_REQUEST_CONFIG, WORK_REQUEST_DEPARTMENT_IDS, type WorkRequestOwner } from './work-request-form-config'
 import { isClosedStatus, STATUS_META } from './work-request-types'
 import { visualFinalPending, visualSummaryApprover, workRequestStatusMeta } from './visual-final-approval'
 
@@ -179,7 +179,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <h2 id="department-work-list-title" className="text-lg font-medium">{{ team: '팀 업무 목록', mine: '내 업무 목록', receipt: '총괄 확인 대기 목록', final: '총괄 승인 목록' }[scope]}</h2>
-          {activeSession && profile.departmentId === WORK_REQUEST_DEPARTMENT_IDS[owner] && <Link to="?mode=new"><Button size="sm" variant="ghost" className="h-6 gap-1 bg-muted px-2 text-xs text-muted-foreground"><Plus className="size-3" />업무 등록</Button></Link>}
+          {activeSession && isWorkRequestDepartmentMember(profile, owner) && <Link to="?mode=new"><Button size="sm" variant="ghost" className="h-6 gap-1 bg-muted px-2 text-xs text-muted-foreground"><Plus className="size-3" />업무 등록</Button></Link>}
         </div>
         <div className="flex max-w-full items-center gap-2">
           <div className="relative w-64 max-w-full"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" aria-label="업무 검색" placeholder="업무 검색" value={search} onChange={event => setSearch(event.target.value)} /></div>

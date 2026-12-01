@@ -3,11 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useRenderWatch } from '@/lib/diagnostics'
+import { verifiedDepartmentWorkParents } from '@/lib/company/workforce-management'
+import { useAuth } from '@/lib/supabase/auth'
 import { listOrgChartMembers, type OrgChartMember } from '@/lib/supabase/profiles'
 import type { ChinaAssigneeWorkload } from '@/lib/supabase/china-assigned-work-orders'
 import {
   addChinaWorkAssignee,
-  CHINA_DEPARTMENT_ID,
+  isChinaWorkDepartment,
   removeChinaWorkAssignee,
   type ChinaWorkAssignee,
 } from '@/lib/supabase/china-work-assignees'
@@ -30,6 +32,8 @@ export function ChinaAssigneeManager({
   onClose: () => void
 }) {
   useRenderWatch('ChinaAssigneeManager')
+  const { profile } = useAuth()
+  const parents = verifiedDepartmentWorkParents(profile)
   const queryClient = useQueryClient()
   const membersQuery = useQuery({
     queryKey: ['org-chart-members'],
@@ -55,7 +59,7 @@ export function ChinaAssigneeManager({
   const members = membersQuery.data ?? emptyList<OrgChartMember>()
   const byId = new Map(members.map(member => [member.id, member]))
   const selected = new Set(assignees.map(row => row.profileId))
-  const candidates = members.filter(member => member.departmentId === CHINA_DEPARTMENT_ID && !selected.has(member.id))
+  const candidates = members.filter(member => isChinaWorkDepartment(member.departmentId, parents) && !selected.has(member.id))
     .sort((left, right) => (left.displayName ?? '').localeCompare(right.displayName ?? '', 'ko'))
 
   useEffect(() => {

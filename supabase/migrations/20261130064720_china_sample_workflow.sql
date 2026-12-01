@@ -80,11 +80,10 @@ create function app.china_sample_worker(p_company uuid,p_worker text) returns te
 language sql stable security definer set search_path='' as $$
   select coalesce(p.display_name,'') from public.profiles p
   where p.id=(case when p_worker ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then p_worker::uuid end)
-    and p.company_id=p_company and p.status='active' and p.department_id=app.work_department('china')
+    and p.company_id=p_company and p.status='active' and app.work_department_matches(p.company_id,p.department_id,'china')
     and exists(select from public.china_work_assignees a where a.company_id=p_company and a.profile_id=p.id)
     and p.id not in ('d0000000-0000-4000-8000-000000000001','a5afdd00-4a61-44dc-a1a3-082fa8a1345d','56074867-fdc2-4ce5-8e97-cea431decc36')
-    and not exists(select from public.department_workforce_policies w where w.company_id=p.company_id
-      and w.department_id=p.department_id and w.mode='external' and p.id=any(w.contact_ids))
+    and not app.is_china_work_contact(p.company_id,p.department_id,p.id)
 $$;
 
 create function app.china_sample_valid_worker(p_draft uuid,p_worker text) returns boolean
@@ -95,7 +94,7 @@ begin
     and d.specs->'chinaWorkAssignment'->>'assigneeId'=p_worker;
   if not found or app.china_sample_worker(c,p_worker) is null then return false; end if;
   perform 1 from public.profiles p where p.id=p_worker::uuid and p.company_id=c and p.status='active'
-    and p.department_id=app.work_department('china') for share;
+    and app.work_department_matches(p.company_id,p.department_id,'china') for share;
   if not found then return false; end if;
   perform app.lock_china_assignee_for_assignment(c,p_worker::uuid);
   return app.china_sample_worker(c,p_worker) is not null;
@@ -287,14 +286,11 @@ begin
           for recipient in select p.id from public.profiles p
             where p.company_id=new.company_id and p.status='active'
               and (
-                (p.department_id=app.work_department('china') and exists(
-                  select from public.department_workforce_policies w where w.company_id=p.company_id
-                    and w.department_id=p.department_id and w.mode='external' and p.id=any(w.contact_ids)))
+                app.is_china_work_contact(p.company_id,p.department_id,p.id)
                 or (p.id in ('d0000000-0000-4000-8000-000000000001','a5afdd00-4a61-44dc-a1a3-082fa8a1345d','56074867-fdc2-4ce5-8e97-cea431decc36')
-                  and not exists(select from public.department_workforce_policies w join public.profiles active
-                    on active.id=any(w.contact_ids) and active.company_id=w.company_id
-                      and active.department_id=w.department_id and active.status='active'
-                    where w.company_id=new.company_id and w.department_id=app.work_department('china') and w.mode='external'))
+                  and not exists(select from public.profiles active
+                    where active.company_id=new.company_id and active.status='active'
+                      and app.is_china_work_contact(active.company_id,active.department_id,active.id)))
               )
           loop
             insert into public.china_sample_work_notices(company_id,recipient_id,draft_id,order_id,kind,audience,event,version)
@@ -384,7 +380,7 @@ begin
   if p_action in ('assign','handoff') then
     if p_assignee is null then raise exception '중국팀 재직 작업자를 선택하세요.' using errcode='22023'; end if;
     perform 1 from public.profiles p where p.id=p_assignee and p.company_id=d.company_id and p.status='active'
-      and p.department_id=app.work_department('china') for share;
+      and app.work_department_matches(p.company_id,p.department_id,'china') for share;
     if not found then raise exception '중국팀 재직 작업자를 선택하세요.' using errcode='22023'; end if;
     perform app.lock_china_assignee_for_assignment(d.company_id,p_assignee);
     assignee_name:=app.china_sample_worker(d.company_id,p_assignee::text);

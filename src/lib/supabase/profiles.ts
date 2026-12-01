@@ -64,6 +64,7 @@ export type Profile = {
   createdAt: string
   updatedAt: string
   departmentName?: string | null
+  departmentWorkParents?: ReadonlyMap<string, string>
   departmentPersonnelScope: PersonnelScope | null
   capabilities: WorkCapability[]
   memberships: BrandMembership[]
@@ -512,7 +513,44 @@ export async function listBrandDirectory(): Promise<BrandDirectoryItem[]> {
   }))
 }
 
-export async function getMyProfile(): Promise<Profile | null> {
+async function listDepartmentWorkParents(): Promise<ReadonlyMap<string, string>> {
+  const parents = new Map<string, string>()
+  const conflicts = new Set<string>()
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+  try {
+    const { data, error } = await getSupabase().rpc('list_department_work_parents')
+      .abortSignal(AbortSignal.timeout(5_000))
+    if (error) {
+      if (error.code !== 'PGRST202' && error.code !== '42883') {
+        console.warn('[auth] 업무 파트 부서 조회 실패', { code: error.code })
+      }
+      return parents
+    }
+    if (!Array.isArray(data)) return parents
+    for (const row of data) {
+      const departmentId = row?.department_id
+      const parentId = row?.permission_department_id
+      if (typeof departmentId !== 'string' || !uuid.test(departmentId) || typeof parentId !== 'string' || !uuid.test(parentId)) continue
+      if (parents.has(departmentId) && parents.get(departmentId) !== parentId) conflicts.add(departmentId)
+      parents.set(departmentId, parentId)
+    }
+    for (const departmentId of conflicts) parents.delete(departmentId)
+  } catch {
+    console.warn('[auth] 업무 파트 부서 조회 실패', { code: 'lookup' })
+  }
+  return parents
+}
+
+export async function getMyProfile({ includeDepartmentWorkParents = false } = {}): Promise<Profile | null> {
+  if (!includeDepartmentWorkParents) return readMyProfile()
+  const parents = listDepartmentWorkParents()
+  const profile = await readMyProfile()
+  if (profile?.status !== 'active' || profile.companyId !== DEFAULT_COMPANY_ID
+    || profile.email === 'ui-preview@example.invalid') return profile
+  return { ...profile, departmentWorkParents: await parents }
+}
+
+async function readMyProfile(): Promise<Profile | null> {
   const { data: userData, error: userError } = await getSupabase().auth.getUser()
   if (userError) throw toStoreError(userError)
   const userId = userData.user?.id

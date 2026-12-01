@@ -73,10 +73,10 @@ import { useRenderWatch } from '@/lib/diagnostics'
 import { cn, emptyList } from '@/lib/utils'
 import {
   departmentDisplayName,
+  isWorkRequestDepartmentMember,
   isWorkRequestOwner,
   resolveWorkRequestViewRole,
   WORK_REQUEST_CONFIG,
-  WORK_REQUEST_DEPARTMENT_IDS,
   type WorkRequestOwner,
 } from './work-request-form-config'
 import { WorkRequestAcceptDialog } from './WorkRequestAcceptDialog'
@@ -2071,7 +2071,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   const selfId=profile?.id??''
   const personal = surface !== 'department'
   const noticeOnly = surface === 'notice'
-  const ownDepartment = profile?.departmentId === WORK_REQUEST_DEPARTMENT_IDS[owner]
+  const ownDepartment = isWorkRequestDepartmentMember(profile, owner)
   const canCreate = !noticeOnly && profile?.status === 'active' && session?.user.id === selfId && (personal ? !ownDepartment : ownDepartment)
   const location = useLocation()
   const [searchParams] = useSearchParams()

@@ -1,5 +1,6 @@
 import { hasPermission, type PermissionProfile } from '../../lib/company/permissions'
 import { RELEASE_COMPANY_ID, RELEASE_EXCEPTION_IDS } from '../../lib/company/release-access'
+import { verifiedDepartmentWorkParents, workDepartmentId, type DepartmentWorkProfile } from '../../lib/company/workforce-management'
 import type { FieldOwner } from '@/lib/types'
 
 export const WORK_REQUEST_OWNERS = [
@@ -129,16 +130,23 @@ export function departmentDisplayName(value: string) {
 
 export type WorkRequestViewRole = 'manager' | 'employee' | 'requester'
 
+export function isWorkRequestDepartmentMember(profile: DepartmentWorkProfile | null | undefined, owner: WorkRequestOwner) {
+  return profile?.status === 'active' && profile.companyId === RELEASE_COMPANY_ID
+    && workDepartmentId(profile.departmentId, verifiedDepartmentWorkParents(profile)) === WORK_REQUEST_DEPARTMENT_IDS[owner]
+}
+
 export function resolveWorkRequestViewRole(
   owner: WorkRequestOwner,
   departmentName?: string | null,
   _position?: string | null,
   capabilities?: string[] | null,
-  profile?: PermissionProfile & { id?: string | null },
+  profile?: PermissionProfile & DepartmentWorkProfile & { id?: string | null },
 ): WorkRequestViewRole {
-  const inDepartment = isMemberOfOwnerDepartment(departmentName, owner)
-  const hasOwnerCapability = Boolean(capabilities?.includes(owner))
   const active = profile?.status === 'active' && profile.companyId === RELEASE_COMPANY_ID
+  const inDepartment = profile?.departmentId && profile.email !== 'ui-preview@example.invalid'
+    ? isWorkRequestDepartmentMember(profile, owner)
+    : isMemberOfOwnerDepartment(departmentName, owner)
+  const hasOwnerCapability = Boolean(capabilities?.includes(owner))
   const operator = active && RELEASE_EXCEPTION_IDS.some(id => id === profile?.id)
   const assigned = hasPermission(profile, 'work.manage', 'company', profile?.companyId)
     || hasPermission(profile, 'work.manage', 'department', WORK_REQUEST_DEPARTMENT_IDS[owner])

@@ -303,17 +303,20 @@
   {
     "id": "permissions",
     "label": "회사, 브랜드, 권한 지정과 부서",
-    "origin": "회사는 companies, 브랜드는 brands가 기준이다. 조직도에 표시할 그룹과 업무 파트는 departments의 organization_group, organization_part에 기록하며 직원 배치와 업무 권한 연결은 기존 departments.id를 사용한다.",
-    "write": "회사 부서의 부서 단위 관리는 기존 departments 저장 API와 권한을 사용한다. 업무 파트 추가·이름 변경은 회사 범위와 조직 관리 권한을 확인하는 save_department_work_part가 처리한다. 사용 상태 변경에는 기존 부서 관리자 권한이 필요하다. 멤버 카드와 배치 편집은 기존 직원·조직 관리 권한으로 profiles.department_id만 수정한다. 배치 저장은 save_member_department_assignments가 이동 전체를 같은 트랜잭션으로 처리하며, 직원 소속 변경·퇴사·부서 중지 등 한 건이라도 충돌하면 일괄 롤백한다.",
-    "propagation": "회사 부서 저장 후 부서와 직원 조회 캐시를 무효화한다. 회사 부서, 조직도의 파트 열과 인쇄, 직원 배치, 멤버 화면, 사이드바는 같은 부서 응답의 표시 정보를 사용한다. 멤버 카드에서 소속을 저장하면 멤버 그룹과 조직도, 직원 명부, 본사 관리 대상 조회를 갱신한다. 사이드바의 페이지 접근은 기존 권한과 부서 ID로 판정한다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
-    "copies": "권한 배정과 변경·인계 이력은 각자의 기준을 사용한다. 기존 분리 부서의 name은 운영 권한·업무 코드 호환을 위해 보존하고, 조직 표시는 organization_group과 organization_part를 사용한다. 신규 파트의 name은 권한 판단에 쓰이는 부서 이름과 충돌하지 않는 식별값이다. 배치 편집 중 이동 내역은 화면 메모리에 두고 배치 저장을 눌렀을 때만 전송한다.",
-    "reason": "파트의 표시명을 변경해도 기존 부서 UUID와 소속·승인·업무 기록을 보존한다. 기존 부서명의 파트 형식은 새 표시 정보로 이관하며 전환 전 기존 목록 조회도 지원한다.",
+    "origin": "회사는 companies, 브랜드는 brands가 기준이다. 실제 직원 소속은 profiles.department_id이고, 조직도 그룹과 파트는 departments의 organization_group, organization_part로 표시한다. 기획·MD·중국팀의 업무상 소속은 app.department_work_parents에 등록된 파트와 기존 업무 부서의 UUID 연결로 확인한다. 관리자 지정, 부서 권한과 브랜드 권한은 각각의 기존 설정을 사용한다.",
+    "write": "회사 부서의 부서 단위 관리는 기존 departments 저장 API와 권한을 사용한다. 업무 파트 추가·이름 변경은 회사 범위와 조직 관리 권한을 확인하는 save_department_work_part가 처리한다. 파트를 새로 만들면 검증된 기준 파트의 상위 업무 부서 연결도 같은 트랜잭션에서 기록한다. 사용 상태 변경에는 기존 부서 관리자 권한이 필요하다. 멤버 카드와 배치 편집은 기존 직원·조직 관리 권한으로 profiles.department_id만 수정한다. 배치 저장은 save_member_department_assignments가 이동 전체를 같은 트랜잭션으로 처리하며, 직원 소속 변경·퇴사·부서 중지 등 한 건이라도 충돌하면 일괄 롤백한다.",
+    "propagation": "회사 부서 저장 후 부서와 직원 조회 캐시를 무효화한다. 회사 부서, 조직도의 파트 열과 인쇄, 직원 배치, 멤버 화면, 사이드바는 같은 부서 응답의 표시 정보를 사용한다. 멤버 카드에서 소속을 저장하면 멤버 그룹과 조직도, 직원 명부, 본사 관리 대상 조회를 갱신한다. 서버는 기존 업무 부서 연결로 일반 업무 권한과 배정 대상 여부를 확인한다. 화면은 로그인 세션에서 같은 회사의 활성 파트 연결을 조회해 메뉴·작업요청·중국팀 담당자 후보에 반영한다. 파트 근무 정책은 직접 지정한 값을 우선하며, 별도 설정이 없으면 기존 업무 부서 기준을 따른다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
+    "copies": "업무 부서 연결은 파트별로 한 번 저장한다. 권한 배정과 변경·인계 이력은 각자의 기준을 사용한다. 조직 표시는 organization_group과 organization_part를 사용한다. 배치 편집 중 이동 내역은 화면 메모리에 두고 배치 저장을 눌렀을 때 전송한다.",
+    "reason": "파트 표시명을 변경하거나 같은 팀에서 직원 배치를 옮겨도 기존 업무 부서의 권한과 업무 기록을 이어서 사용한다. 타사·중지된 파트와 실제 관리자 지정 여부는 기존 업무 권한 판단에 반영한다.",
     "resources": [
       "table:public.companies",
       "table:public.brands",
       "table:public.departments",
       "table:public.profiles",
+      "table:app.department_work_parents",
+      "table:public.department_workforce_policies",
       "rpc:public.save_department_work_part",
+      "rpc:public.list_department_work_parents",
       "rpc:public.save_member_department_assignments",
       "table:public.permission_grants",
       "service:supabase-auth"
@@ -329,9 +332,12 @@
       "src/components/layout/CompanyLayout.tsx",
       "src/components/layout/company-workspace-nav.ts",
       "src/lib/company/department-organization.ts",
+      "src/lib/company/release-access.ts",
+      "src/lib/supabase/auth.tsx",
       "src/lib/supabase/profiles.ts",
       "supabase/migrations/20261130053821_department_work_parts.sql",
       "supabase/migrations/20261130061045_member_department_assignment_batch.sql",
+      "supabase/migrations/20261130062500_department_part_work_access.sql",
       "supabase/migrations/20261021055942_permission_assignment_storage.sql"
     ]
   },
@@ -601,7 +607,7 @@
   {
     "id": "sample-packs",
     "label": "샘플 회차, 중국 작업지시서, 받기 확인",
-    "origin": "기획안 ID, 샘플 종류·회차 ID, 지시서 파일 버전을 기준으로 삼는다. 관리자 샘플 현황은 기획안과 회차의 담당자 일치 여부, 재직·중국팀 담당자 목록, get_my_china_work_orders의 배정 대기 상품, 회차별 파일 받기·발송·수령 기록을 사용한다. 담당자는 기획안 전체에 지정하고 발송한 회차의 담당자는 해당 회차에 남긴다. 실제 첨부는 비공개 sample-work-orders 버킷에 있다.",
+    "origin": "기획안 ID, 샘플 종류·회차 ID, 지시서 파일 버전을 기준으로 삼는다. 관리자 샘플 현황은 기획안과 회차의 담당자 일치 여부, 재직·중국팀 담당자 목록, get_my_china_work_orders의 배정 대기 상품, 회차별 파일 받기·발송·수령 기록을 사용한다. 재직 중인 파트 직원은 등록된 상위 업무 부서 연결을 기준으로 중국팀 담당자 후보에 포함한다. 담당자는 기획안 전체에 지정하고 발송한 회차의 담당자는 해당 회차에 남긴다. 실제 첨부는 비공개 sample-work-orders 버킷에 있다.",
     "write": "기획안 수정 권한자가 회차별 최신 묶음을 등록한다. 중국팀 관리자는 미배정 회차가 있는 상품을 목록에서 배정하고, 예외 담당자 변경은 권한 있는 작업지시서 상세에서 기존 apply_china_work_order handoff를 호출한다. 발송 전 회차와 향후 지시서에 담당자를 반영하고 발송 당시 담당자는 보존한다. 관리자의 파일 버전 확인과 작업자의 최신 파일 받기·발송은 별도로 기록한다. 알림 읽음은 권한 있는 상세가 표시되면 별도로 저장한다.",
     "propagation": "기획안 SAMPLE 열에는 샘플 진행과 발송·수령 상태를 표시한다. 관리자 샘플 현황 전체는 상품별로 미배정, 발송 전 배정, 이력 순으로 표시한다. 진행 중과 새로운 지시서 보기는 각각 발송 전 배정 회차와 미배정 회차만 표시한다. 배정·발송·수령 결과는 기존 조회를 갱신해 반영하며, 발송 이력은 이동 중과 수령 완료를 구분한다. 해당 역할과 수신자가 접근 가능한 알림은 중국팀 탭과 종합 알림에 같이 나타난다.",
     "copies": "회차의 담당자와 묶음 참조, 파일 이력, 파일 버전별 수령·관리자 확인, 수신자별 알림과 그 읽음·처리 시각을 보존한다.",
@@ -611,6 +617,7 @@
       "table:public.china_sample_work_notices",
       "rpc:public.apply_china_work_order",
       "rpc:public.get_my_china_work_orders",
+      "rpc:public.list_department_work_parents",
       "rpc:public.list_china_sample_work_order_versions",
       "rpc:public.list_my_china_sample_notices",
       "rpc:public.read_china_sample_notice",
@@ -619,6 +626,7 @@
     ],
     "evidence": [
       "docs/architecture/SUPABASE.md",
+      "src/features/china/ChinaAssigneeManager.tsx",
       "src/features/china/ChinaAssignedWorkOrders.tsx",
       "src/features/china/ChinaSampleOrderDetail.tsx",
       "src/features/china/ChinaWorkOrderBoard.tsx",
@@ -627,8 +635,10 @@
       "src/features/china/china-sample-overview.ts",
       "src/features/china/use-china-sample-notices.ts",
       "src/lib/supabase/china-assigned-work-orders.ts",
+      "src/lib/supabase/china-work-assignees.ts",
       "src/lib/supabase/sample-work-order-packs.ts",
       "supabase/migrations/20261126081745_draft_planning_collaboration.sql",
+      "supabase/migrations/20261130062500_department_part_work_access.sql",
       "supabase/migrations/20261130064720_china_sample_workflow.sql"
     ]
   },
@@ -637,7 +647,7 @@
     "label": "자재요청, 전송 회차, 배정, 완료, 만족도",
     "origin": "기획/중국 업무가 같은 material_requests 서버 ID를 사용한다.",
     "write": "기획이 초안과 전송을 저장하고 중국팀이 해당 회차를 처리한다. 기획 권한자가 완료 기준과 내부 점수를 관리한다.",
-    "propagation": "기획과 중국 업무 목록은 권한 있는 요청·회차를 읽는다. 내부 만족도는 기획 쪽에서 조회한다.",
+    "propagation": "기획과 중국 업무 목록은 권한 있는 요청·회차를 읽는다. 중국팀의 연결된 파트도 같은 작업 권한과 내부 만족도 비공개 기준을 적용한다.",
     "copies": "전송 시 본문·파일 참조를 회차에 고정하고 완료 이력과 조르기 알림을 기록한다.",
     "reason": "전송 뒤 초안 편집이 기존 작업 내용을 덮지 않고, 재시도와 수신자별 처리를 추적할 수 있게 한다.",
     "resources": [
@@ -645,7 +655,8 @@
     ],
     "evidence": [
       "docs/architecture/MATERIAL_REQUEST_WORKFLOW.md",
-      "supabase/migrations/20261106133000_material_request_workflow.sql"
+      "supabase/migrations/20261106133000_material_request_workflow.sql",
+      "supabase/migrations/20261130062500_department_part_work_access.sql"
     ]
   },
   {

@@ -12,7 +12,9 @@ import { SampleWorkOrderPackDetails } from '@/features/drafts/SampleWorkOrderPac
 import { useRenderWatch } from '@/lib/diagnostics'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
 import { sampleElapsedDays, sampleTripSpanDays } from '@/lib/drafts/sample-work-order'
-import { CHINA_DEPARTMENT_ID, listChinaWorkAssignees } from '@/lib/supabase/china-work-assignees'
+import { verifiedDepartmentWorkParents } from '@/lib/company/workforce-management'
+import { useAuth } from '@/lib/supabase/auth'
+import { isChinaWorkDepartment, listChinaWorkAssignees } from '@/lib/supabase/china-work-assignees'
 import { applyChinaWorkOrder } from '@/lib/supabase/china-work-orders'
 import { downloadLegacySampleWorkOrder, receiveSamplePack, samplePackId } from '@/lib/supabase/sample-work-order-packs'
 import { useSamplePackDownload } from '@/features/drafts/useSamplePackDownload'
@@ -51,11 +53,13 @@ function firstAssignee(rows: readonly WorkOrderRow[]) {
 }
 
 export function useChinaSampleAssigneeOptions(sampleWorkflow: boolean) {
+  const { profile } = useAuth()
+  const parents = verifiedDepartmentWorkParents(profile)
   const assigneesQuery = useQuery({ queryKey: ['china-work-assignees'], queryFn: listChinaWorkAssignees })
   const membersQuery = useQuery({ queryKey: ['org-chart-members'], queryFn: () => listOrgChartMembers() })
   const members = membersQuery.data ?? emptyList<OrgChartMember>()
   const names = new Map(members.map(member => [member.id, member.displayName?.trim() || '담당자']))
-  const eligible = new Set(members.filter(member => member.departmentId === CHINA_DEPARTMENT_ID).map(member => member.id))
+  const eligible = new Set(members.filter(member => isChinaWorkDepartment(member.departmentId, parents)).map(member => member.id))
   const people = (assigneesQuery.data ?? emptyList<{ profileId: string; sortOrder: number }>())
     .filter(row => !sampleWorkflow || eligible.has(row.profileId)).map(row => ({ id: row.profileId, name: names.get(row.profileId) || '담당자' }))
   return { people, names, loading: assigneesQuery.isPending || membersQuery.isPending }

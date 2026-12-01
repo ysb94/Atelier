@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite'
 const db = new PGlite()
 const company = 'e0000000-0000-4000-8000-000000000001'
 const china = 'bf926822-910c-422f-9c17-5fd3d8ddb3ba'
+const chinaPart = '6059415e-47dd-4ecb-8260-74b60c01dc3c'
 const id = n => `60000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const sql = async (name) => (await readFile(new URL(`../supabase/migrations/${name}.sql`, import.meta.url), 'utf8')).replace(/\r\n/g, '\n')
 const revision = '2026-11-05T00:00:00Z'
@@ -268,6 +269,31 @@ try {
       ('${id(7)}','${company}',null,'active','backup manager');
     create or replace function app.work_operator() returns boolean language sql stable as
       $$ select auth.uid()='${id(7)}'::uuid $$;
+  `)
+  await db.exec(`
+    create table public.departments(id uuid primary key,company_id uuid,name text,is_active boolean,
+      organization_group text,organization_part text);
+    insert into public.departments values
+      ('${china}','${company}','중국팀',true,'중국팀',null),
+      ('${chinaPart}','${company}','업무 파트 ${chinaPart}',true,'중국팀','광저우');
+  `)
+  const workParts = await sql('20261130062500_department_part_work_access')
+  const sharedChecksEnd = workParts.indexOf('-- Replace only the affected conditions')
+  assert.ok(sharedChecksEnd > 0, 'work part schema and helpers precede the unrelated function updates')
+  await db.exec(workParts.slice(0, sharedChecksEnd))
+  await db.exec(`
+    create or replace function app.china_work_screen_role() returns text
+    language sql stable security definer set search_path='' as $$
+      select case
+        when app.work_operator() then 'manager'
+        when not app.work_department_matches(p.company_id,p.department_id,'china') then 'denied'
+        when app.is_china_work_contact(p.company_id,p.department_id,p.id) then 'manager'
+        else 'worker'
+      end
+      from public.profiles p
+      where p.id=auth.uid() and p.status='active' and app.basic_work_allowed('china')
+    $$;
+    update public.profiles set department_id='${chinaPart}' where id in ('${id(1)}','${id(3)}');
   `)
   await db.exec(await sql('20261130064720_china_sample_workflow'))
   workCommand='public.apply_china_work_order'

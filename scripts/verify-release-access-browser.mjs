@@ -274,12 +274,23 @@ try{
  for(const [role,title,paths] of [
   ['planning','기획',['/drafts','/planning/material-requests','/work-requests/planning']],
   ['md','MD',['/drafts','/product-work/md','/work-requests/md']],
-  ['china','중국팀',['/drafts','/china/work-orders']],
+  ['china','중국팀',['/china/work-orders']],
+  ['china-part','중국팀',['/china/work-orders']],
+  ['planning-part','기획',['/drafts','/planning/material-requests','/work-requests/planning']],
+  ['md-part','MD',['/drafts','/product-work/md','/work-requests/md']],
  ]){
   await load(role);await page.locator('aside nav').getByRole('button',{name:title,exact:true}).click()
   assert.deepEqual(await nav(),['/settings/profile',...paths],role+'는 자기 부서 메뉴만 표시')
-  await expectTabs(role==='china'?fieldStaffTabs:staffTabs)
+  await expectTabs(role==='china'||role==='china-part'?fieldStaffTabs:staffTabs)
  }
+ await load('china-part')
+ await page.locator('aside nav').getByRole('button',{name:'중국팀',exact:true}).click()
+ await page.locator('aside nav a[href="/china/work-orders"]').click()
+ await page.waitForURL(url=>url.pathname==='/china/work-orders')
+ assert.equal(await page.getByText('공개된 화면으로 이동합니다.',{exact:false}).count(),0)
+ await load('china-unmapped-part','/china/work-orders')
+ await page.waitForURL(url=>url.pathname==='/settings/profile')
+ assert.equal((await nav()).includes('/china/work-orders'),false)
  for(const [role,title] of [['contents','Contents'],['global','Global Online'],['visual','Visual'],['b2b','B2B 사업'],['offline','OFF LINE'],['china-global','CHINA'],['marketing','마케팅'],['executives','운영진']]){
   await load(role);await page.locator('aside nav').getByRole('button',{name:title,exact:true}).click()
   await page.locator('aside nav').getByRole('link',{name:'기획안',exact:true}).waitFor()
