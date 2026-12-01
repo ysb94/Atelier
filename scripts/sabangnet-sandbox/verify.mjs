@@ -9,6 +9,7 @@ import {
   parseSandboxCredentials,
   readLiveCredentials,
   readLiveProduct,
+  readLiveReads,
   readSandboxCredentials,
   readSandboxExamples,
   readSandboxProduct,
@@ -16,6 +17,8 @@ import {
   sandboxProductMiddleware,
 } from './vite-plugin.ts'
 import { liveProductPath } from '../../src/features/sabangnet/live-product-contract.ts'
+import { liveReadOperations, liveReadsPath } from '../../src/features/sabangnet/live-read-contract.ts'
+import { planLiveReads } from './live-read.ts'
 import {
   getSabangnetSendHistoryUrl, parseSabangnetSendHistoryPaste,
   readSabangnetSendHistory, saveSabangnetSendHistory,
@@ -661,6 +664,11 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
   assert.equal((await request({ url: sandboxExamplesPath + '?path=/order-status' })).status, 405)
   assert.equal((await request({ url: sandboxExamplesPath, method: 'GET' })).status, 405)
   const liveUrl = liveProductPath + '?productCode=' + liveProduct.productCode
+  const readsUrl = liveReadsPath + '?operation=orders'
+  assert.equal((await request({ url: readsUrl + '&url=https://example.invalid' })).status, 400)
+  assert.equal((await request({ url: readsUrl, method: 'GET' })).status, 405)
+  assert.equal((await request({ url: readsUrl, headers: { ...headers, 'transfer-encoding': 'chunked' } })).status, 405)
+  assert.equal((await request({ url: readsUrl, headers: { ...headers, 'sec-fetch-site': 'cross-site' } })).status, 403)
   for (const url of [liveProductPath, liveUrl + '&productCode=1', liveUrl + '&x=1', liveProductPath + '?productCode=1%2C2']) {
     assert.equal((await request({ url })).status, 400)
   }
@@ -685,7 +693,7 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
   assert.equal(liveCredentialsRead, 0)
   assert.equal(upstream.requests.length, 0)
   const activeRequest = request()
-  const overlap = await request({ url: liveUrl })
+  const overlap = await request({ url: readsUrl })
   assert.equal(overlap.status, 409)
   assert.deepEqual(JSON.parse(overlap.body), { error: 'busy' })
   const result = await activeRequest
@@ -703,6 +711,12 @@ test('middleware checks loopback socket, Host, Origin and bodyless browser POST 
   assert.equal(liveCredentialsRead, 1)
   assert.equal(credentialsRead, 1)
   assert.equal(upstream.requests.length, 5)
+  const skipped = await request({ url: liveReadsPath + '?operation=sku' })
+  assert.equal(skipped.status, 200)
+  assert.equal(skipped.responseHeaders['Cache-Control'], 'no-store')
+  assert.deepEqual(JSON.parse(skipped.body).results[0].missing, ['skuCode'])
+  assert.equal(liveCredentialsRead, 1)
+  assert.equal(upstream.requests.length, 5)
 })
 
 test('the Vite plugin is registered as a dev-server-only middleware', () => {
@@ -710,4 +724,112 @@ test('the Vite plugin is registered as a dev-server-only middleware', () => {
   assert.equal(plugin.apply, 'serve')
   assert.equal(typeof plugin.configureServer, 'function')
   assert.equal(plugin.configurePreviewServer, undefined)
+})
+
+test('plans every live read with real inputs, a Seoul date window and explicit alternative keys', () => {
+  const now = Date.UTC(2026, 10, 30, 15, 30)
+  const prepare = values => planLiveReads(new URLSearchParams(values), now)
+  const { plan } = prepare({ operation: 'all', page: '2', customProductCode: 'MOCK&CUSTOM', skuCode: 'SKU MOCK', noticeType: 'BAG',
+    categoryCode: '07', standardCategoryCode: 'MOCK-STD', standardLargeCategory: 'BEAUTY', shippingProductId: '987', shippingProductIds: '987, 988',
+    receivingPlanId: '989', memberId: '831', shippingOrderInfoId: '990', releaseCodes: 'MOCK-REL-1,MOCK-REL-2' })
+  assert.equal(plan.length, 30)
+  assert.deepEqual(plan.map(row => row.id), liveReadOperations.map(row => row.id))
+  assert.equal(plan.filter(row => row.request.method === 'POST').length, 3)
+  const request = id => plan.find(row => row.id === id).request
+  assert.equal(request('product').path, '/v3/sb/product?customProductCode=MOCK%26CUSTOM')
+  assert.equal(request('warehouse-stock').path, '/v3/sbf/inventory/stock/987')
+  assert.equal(request('warehouse-receiving-plan-result').path, '/v3/sbf/inventory/receiving_plan_result/989')
+  for (const id of ['warehouse-release-items', 'warehouse-release-item-stock']) {
+    const url = new URL(request(id).path, 'https://example.invalid')
+    assert.equal(url.searchParams.get('shipping_order_info_id'), '990')
+    assert.deepEqual(url.searchParams.getAll('release_codes'), ['MOCK-REL-1', 'MOCK-REL-2'])
+  }
+  assert.deepEqual(request('warehouse-location-stock'), { method: 'GET', path: '/v3/sbf/inventory/stock/locations?shipping_product_ids=987&shipping_product_ids=988' })
+  assert.deepEqual(request('orders').body, { page: 2, perPage: 100, startDate: '20261125', endDate: '20261201',
+    dateSearchCondition: 2, updateOrderStsYn: 'N', responseItems: sandboxOrderResponseItems })
+  assert.deepEqual(request('inquiries').body, { page: 2, perPage: 100, startDate: '20261125000000', endDate: '20261201235959' })
+  assert.deepEqual(request('claims').body.responseItems, sandboxClaimResponseItems)
+  assert.match(request('warehouse-shipping-work').path, /order_date=20261201/)
+  assert.match(prepare({ operation: 'warehouse-shipping-codes', warehouseDate: '2026-10-03' }).plan[0].request.path, /request_shipping_dt=20261003/)
+  const skipped = prepare({ operation: 'all' }).plan
+  assert.deepEqual(skipped.find(row => row.id === 'product').missing, ['productCode', 'customProductCode'])
+  const missing = skipped.find(row => row.id === 'warehouse-release-items')
+  assert.equal(missing.state, 'skipped')
+  assert.deepEqual(missing.missing, ['releaseIds', 'shippingOrderInfoId', 'releaseCodes'])
+  assert.match(missing.reason, /중 하나/)
+  assert.equal(skipped.find(row => row.id === 'warehouse-receiving-work').state, 'skipped')
+  assert.equal(skipped.find(row => row.id === 'warehouse-orders').request.path, '/v3/sbf/request/orders?page=1')
+})
+
+test('rejects unapproved live inputs and never sends over-limit periods or ID lists', () => {
+  const now = Date.UTC(2026, 11, 1)
+  const prepare = values => planLiveReads(new URLSearchParams(values), now)
+  for (const inputs of [
+    { operation: 'order-status' }, { operation: 'all', origin: 'https://example.invalid' }, { operation: 'orders', updateOrderStsYn: 'Y' },
+    { operation: 'orders', startDate: '2026-02-30' }, { operation: 'orders', startDate: '2026-12-02', endDate: '2026-12-01' },
+    { operation: 'orders', page: '0' }, { operation: 'category-one', categoryCode: '../order-status' },
+    { operation: 'warehouse-stock', shippingProductId: '9223372036854775808' },
+    { operation: 'warehouse-release-items', releaseCodes: Array(101).fill('MOCK').join(',') },
+    { operation: 'warehouse-expiring-stock', shippingProductIds: Array(51).fill('984').join(',') },
+    { operation: 'orders', startDate: '2026-10-02', endDate: '2026-12-01' },
+    { operation: 'claims', startDate: '2026-06-04', endDate: '2026-12-01' },
+  ]) assert.equal(prepare(inputs).error, 'invalid_input', JSON.stringify(inputs))
+  assert.equal(planLiveReads(new URLSearchParams('operation=all&page=1&page=2'), now).error, 'invalid_input')
+  assert.ok(prepare({ operation: 'orders', startDate: '2026-10-03', endDate: '2026-12-01' }).plan[0].request)
+  assert.ok(prepare({ operation: 'claims', startDate: '2026-06-05', endDate: '2026-12-01' }).plan[0].request)
+  const { plan } = prepare({ operation: 'all', startDate: '2026-08-01', endDate: '2026-12-01' })
+  assert.equal(plan.find(item => item.id === 'orders').state, 'failed')
+  assert.ok(plan.find(item => item.id === 'claims').request)
+  assert.ok(plan.find(item => item.id === 'inquiries').request)
+})
+
+test('uses one live token and isolates business failures, empty lists and each pagination format', async () => {
+  const calls = [], waits = []
+  let orderCount = 0
+  const result = await readLiveReads(new URLSearchParams({ operation: 'all', page: '3' }), () => liveCredentials, async (url, options) => {
+    calls.push({ url: new URL(url), options })
+    assert.equal(new URL(url).origin, 'https://api.sabangnet.co.kr')
+    if (url.endsWith('/oauth2/token')) return Response.json({ access_token: token })
+    assert.equal(options.cache, 'no-store')
+    assert.equal(options.redirect, 'error')
+    const pathname = new URL(url).pathname
+    if (pathname === '/v3/sb/order') {
+      if (orderCount++ === 0) return Response.json({ code: 'GW_RATE_001' }, { status: 429 })
+      return Response.json({ code: 200, data: { page: 3, totalPage: 9, totalItemCnt: 803, hasNext: true,
+        results: [{ ORDER_STATUS: 'ORDER_CONFIRM', authToken: token, note: liveCredentials.serviceAccountId }] } })
+    }
+    if (pathname === '/v3/sb/cs') return Response.json({ code: 200, data: null })
+    if (pathname === '/v3/sb/claim') throw new Error(token)
+    if (pathname === '/v3/sb/mall/CHOP') return Response.json({ code: 400, message: 'BAD_REQUEST', data: { totalCount: 0, malls: null } }, { status: 400 })
+    if (pathname === '/v3/sb/mall/SHOP') return Response.json({ code: 400, data: { totalCount: 0, malls: [] } }, { status: 403 })
+    if (pathname === '/v3/sb/mall/GLOBAL') return Response.json({ code: 400, data: { malls: null } }, { status: 400 })
+    if (pathname === '/v3/sbf/locations') return Response.json({ code: '9999', response: { current_page: 3, total_page: 3, total_count: 45, data_list: [] } })
+    if (pathname === '/v3/sbf/request/orders') return Response.json({ code: '4115' }, { status: 400 })
+    if (pathname === '/v3/sbf/release/shipping_codes') return Response.json({ code: '4115' }, { status: 403 })
+    if (pathname.startsWith('/v3/sbf')) return Response.json({ code: '4102', message: `모의 필수값 오류 ${token}` })
+    return Response.json({ results: [], totalPage: 0, totalItemCnt: 0 })
+  }, () => timestamp, async ms => { waits.push(ms) })
+  assert.equal(calls.filter(({ url }) => url.pathname === '/oauth2/token').length, 1)
+  const posts = calls.filter(({ options }) => options.method === 'POST').map(({ url }) => url.pathname)
+  assert.deepEqual(posts, ['/oauth2/token', '/v3/sb/order', '/v3/sb/order', '/v3/sb/cs', '/v3/sb/claim'])
+  const requests = calls.filter(({ url }) => url.pathname === '/v3/sb/order')
+  assert.equal(requests[0].options.body, requests[1].options.body)
+  assert.equal(JSON.parse(requests[1].options.body).updateOrderStsYn, 'N')
+  assert.equal(JSON.parse(requests[1].options.body).page, 3)
+  assert.deepEqual(waits.filter(ms => ms !== 250), [1000])
+  assert.equal(result.results.length, 30)
+  const byId = Object.fromEntries(result.results.map(item => [item.id, item]))
+  assert.deepEqual([byId.orders.state, byId.orders.page, byId.orders.totalPages, byId.orders.totalCount, byId.orders.hasNextPage], ['ok', 3, 9, 803, true])
+  assert.deepEqual(byId.orders.data.data.results[0], { ORDER_STATUS: 'ORDER_CONFIRM', authToken: '[가림]', note: '[가림]' })
+  assert.equal(byId.inquiries.state, 'failed')
+  assert.equal(byId.claims.state, 'failed')
+  assert.deepEqual([byId['mall-chop'].state, byId['mall-chop'].status, byId['mall-chop'].totalCount], ['ok', 400, 0])
+  assert.equal(byId['mall-shop'].state, 'failed')
+  assert.equal(byId['mall-global'].state, 'failed')
+  assert.equal(byId['warehouse-locations'].state, 'ok')
+  assert.equal(byId['warehouse-locations'].hasNextPage, false)
+  assert.equal(byId['warehouse-locations'].totalCount, 45)
+  assert.deepEqual([byId['warehouse-orders'].state, byId['warehouse-orders'].status, byId['warehouse-orders'].totalCount, byId['warehouse-orders'].hasNextPage], ['ok', 400, 0, false])
+  assert.equal(byId['warehouse-shipping-codes'].state, 'failed')
+  assert.equal(byId['warehouse-releases'].reason, '모의 필수값 오류 [가림]')
 })

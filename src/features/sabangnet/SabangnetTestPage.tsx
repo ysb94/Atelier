@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { useRenderWatch } from '@/lib/diagnostics/render-watch'
 import { SabangnetCrudTable, SabangnetExampleResults } from './SabangnetExamples'
 import { SabangnetLiveProduct } from './SabangnetLiveProduct'
+import { SabangnetLiveReads } from './SabangnetLiveReads'
 import { SabangnetSalesChannels } from './SabangnetSalesChannels'
 import { isLiveProductCode, liveProductPath, type LiveProductError, type LiveProductResult } from './live-product-contract'
 import {
@@ -41,22 +43,36 @@ const liveErrors: Record<LiveProductError, string> = {
 }
 
 export function SabangnetTestPage() {
-  const [loading, setLoading] = useState<'live' | 'product' | 'examples' | null>(null)
+  useRenderWatch('SabangnetTestPage')
+  const [loading, setLoading] = useState<'live' | 'product' | 'examples' | 'reads' | null>(null)
+  const lookupInProgress = useRef(false)
   const [result, setResult] = useState<SandboxProductResult | null>(null)
   const [examples, setExamples] = useState<SandboxExamplesResult | null>(null)
   const [liveCode, setLiveCode] = useState('')
   const [liveResult, setLiveResult] = useState<LiveProductResult | null>(null)
   const localDev = import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
 
+  function beginLookup(kind: NonNullable<typeof loading>) {
+    if (!localDev || lookupInProgress.current) return false
+    lookupInProgress.current = true
+    setLoading(kind)
+    return true
+  }
+
+  function endLookup() {
+    lookupInProgress.current = false
+    setLoading(null)
+  }
+
   async function lookupLive(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!localDev || loading) return
+    if (!localDev || lookupInProgress.current) return
     if (!isLiveProductCode(liveCode)) {
       setLiveResult({ error: 'invalid_code' })
       return
     }
+    if (!beginLookup('live')) return
     setLiveResult(null)
-    setLoading('live')
     try {
       const query = new URLSearchParams({ productCode: liveCode })
       const response = await fetch(`${liveProductPath}?${query}`, { method: 'POST', redirect: 'error' })
@@ -66,13 +82,12 @@ export function SabangnetTestPage() {
     } catch {
       setLiveResult({ error: 'lookup' })
     } finally {
-      setLoading(null)
+      endLookup()
     }
   }
 
   async function lookup(kind: 'product' | 'examples') {
-    if (!localDev || loading) return
-    setLoading(kind)
+    if (!beginLookup(kind)) return
     const path = kind === 'product' ? sandboxProductPath : sandboxExamplesPath
     if (kind === 'product') setResult(null)
     else setExamples(null)
@@ -92,7 +107,7 @@ export function SabangnetTestPage() {
     } catch {
       reportError('lookup')
     } finally {
-      setLoading(null)
+      endLookup()
     }
   }
 
@@ -100,6 +115,8 @@ export function SabangnetTestPage() {
     <>
       <PageHeader title="사방넷TEST" eyebrow={false} />
       <div className="space-y-4">
+        <SabangnetLiveReads localDev={localDev} busy={loading !== null} loading={loading === 'reads'}
+          beginLookup={() => beginLookup('reads')} endLookup={endLookup} />
         <Card aria-busy={loading === 'live'}>
           <CardHeader><CardTitle>운영 상품 단건 조회</CardTitle></CardHeader>
           <CardContent className="space-y-3 text-sm">

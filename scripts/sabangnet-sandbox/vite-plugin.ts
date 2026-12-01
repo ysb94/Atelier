@@ -25,6 +25,8 @@ import {
   type LiveProductResult,
 } from '../../src/features/sabangnet/live-product-contract.ts'
 import { sandboxClaimResponseItems, sandboxOrderResponseItems } from './response-fields.ts'
+import { liveReadsPath, type LiveReadItem, type LiveReadsResult } from '../../src/features/sabangnet/live-read-contract.ts'
+import { liveReadResponse, planLiveReads } from './live-read.ts'
 
 const sandboxOrigin = 'https://sandbox.sabangnet.co.kr'
 const liveOrigin = 'https://api.sabangnet.co.kr'
@@ -390,7 +392,63 @@ export async function readSandboxExamples(
   return { results }
 }
 
-function writeResult(res: ServerResponse, status: number, result: SandboxProductResult | SandboxExamplesResult | LiveProductResult) {
+export async function readLiveReads(
+  params: URLSearchParams,
+  loadCredentials: () => Credentials | undefined,
+  fetcher: typeof fetch = globalThis.fetch,
+  now: () => number = Date.now,
+  wait: (ms: number) => Promise<void> = delay,
+): Promise<LiveReadsResult> {
+  const date = now()
+  const planned = planLiveReads(params, date)
+  if ('error' in planned) return planned
+  const { plan } = planned
+  if (plan.every(item => 'state' in item)) return { results: plan }
+  const credentials = loadCredentials()
+  if (!credentials) return { error: 'not_configured' }
+  const session = await getAccessToken(credentials, 'live', fetcher, () => date)
+  if (!session) return { error: 'authentication' }
+  const redactText = createRedactor(credentials, session)
+  const headers = { Authorization: `Bearer ${session.accessToken}`, 'X-Svc-Acnt-Id': credentials.serviceAccountId }
+  const results: LiveReadItem[] = []
+  let retryAvailable = true
+
+  for (const item of plan) {
+    if ('state' in item) {
+      results.push(item)
+      continue
+    }
+    const { method, path, body } = item.request
+    const request = () => fetcher(`${liveOrigin}${path}`, {
+      method,
+      headers: method === 'POST' ? { ...headers, 'Content-Type': 'application/json' } : headers,
+      body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(outputTimeoutMs),
+    })
+    let status: number | undefined
+    try {
+      await wait(250)
+      let upstream = await request()
+      status = upstream.status
+      const retryAfter = upstream.headers.get('Retry-After')
+      if (status === 429 && retryAvailable && (retryAfter === null || /^(0|1)$/.test(retryAfter))) {
+        retryAvailable = false
+        await upstream.body?.cancel().catch(() => undefined)
+        await wait(1000)
+        upstream = await request()
+        status = upstream.status
+      }
+      const data = sanitizeJson(await upstream.json() as JsonValue, redactText)
+      results.push(liveReadResponse(item, status, data))
+    } catch {
+      results.push({ id: item.id, state: 'failed', page: item.page, status,
+        reason: status === undefined ? '사방넷에 연결하지 못했습니다.' : '사방넷 응답 본문을 읽지 못했습니다.' })
+    }
+  }
+  return { results }
+}
+
+function writeResult(res: ServerResponse, status: number, result: SandboxProductResult | SandboxExamplesResult | LiveProductResult | LiveReadsResult) {
   if (res.destroyed) return
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -409,14 +467,14 @@ export function sandboxProductMiddleware(
   let pending = false
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const path = req.url?.split('?', 1)[0]
-    if (path !== sandboxProductPath && path !== sandboxExamplesPath && path !== liveProductPath) return next()
+    if (path !== sandboxProductPath && path !== sandboxExamplesPath && path !== liveProductPath && path !== liveReadsPath) return next()
     const { host, origin, 'sec-fetch-site': fetchSite, 'content-length': length, 'transfer-encoding': encoding } = req.headers
     if (!allowedAddresses.has(req.socket.remoteAddress ?? '')
       || !host || !/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
       || origin !== `${protocol}://${host}` || fetchSite !== 'same-origin') {
       return writeResult(res, 403, errorResult('unavailable'))
     }
-    if (req.method !== 'POST' || (path !== liveProductPath && req.url !== path) || encoding || (length && length !== '0')) {
+    if (req.method !== 'POST' || (path !== liveProductPath && path !== liveReadsPath && req.url !== path) || encoding || (length && length !== '0')) {
       return writeResult(res, 405, errorResult('unavailable'))
     }
     let productCode = ''
@@ -428,6 +486,13 @@ export function sandboxProductMiddleware(
     if (pending) return writeResult(res, 409, errorResult('busy'))
     pending = true
     try {
+      if (path === liveReadsPath) {
+        const params = new URLSearchParams(req.url?.slice(path.length + 1))
+        const result = await readLiveReads(params, loadLive, fetcher)
+        const error = 'error' in result ? result.error : undefined
+        const status = error === 'invalid_input' ? 400 : error === 'not_configured' ? 503 : error ? 502 : 200
+        return writeResult(res, status, result)
+      }
       if (path === liveProductPath) {
         const result = await readLiveProduct(productCode, loadLive(), fetcher)
         const error = 'error' in result ? result.error : undefined

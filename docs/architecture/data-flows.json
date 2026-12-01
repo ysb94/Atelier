@@ -142,6 +142,24 @@
     ]
   },
   {
+    "id": "sabangnet-live-reads",
+    "label": "사방넷TEST 운영 주문관리·창고관리 조회",
+    "origin": "사방넷 공식 운영 v3 주문관리(OMS)·창고관리(WMS)에서 운영 서비스 계정의 조회 권한에 해당하는 자료를 읽는다. 기본 조회 기간은 서울 기준 오늘을 포함한 최근 7일이다. 주문은 주문일로 최대 60일을 조회하고 단일 창고 기준일은 지정한 날짜 또는 조회 종료일을 사용한다. 상품 단건은 사방넷 상품번호 또는 자체상품코드, 출고 대상상품·재고할당은 출고 ID 목록·출고지시 ID·릴리즈코드 목록 중 하나로 읽는다. 기타 상세 조회는 각 API의 SKU·카테고리 코드·창고 고객사·출고상품·입고예정 식별자를 사용한다.",
+    "write": "브라우저의 본문 없는 POST를 받은 로컬 개발 서버가 공식 운영 호스트의 지정된 조회 API를 호출한다. 주문 조회의 상태 변경 옵션 updateOrderStsYn은 서버에서 N으로 고정한다. 이 화면은 운영 레코드나 Atelier DB에 값을 기록하지 않는다.",
+    "propagation": "사방넷TEST의 로컬 개발 화면에서 사용자가 버튼을 눌렀을 때만 조회한다. 운영 전체 조회는 필수 입력이 채워진 항목과 별도 입력이 필요 없는 항목의 첫 페이지를 불러온다. 항목별 조회와 결과의 페이지 이동은 선택한 조건을 사용한다. 응답과 건수, 조회 실패, 누락된 필수 입력을 항목별로 표시한다.",
+    "copies": "자격증명은 로컬 서버 전용 파일을 사용한다. 서버가 인증값을 가린 결과만 브라우저의 React 화면 상태에 둔다. 조회 입력과 결과를 브라우저 저장소나 로그에 기록하지 않는다.",
+    "reason": "주문 상태를 유지하면서 운영 주문관리·창고관리의 조회 범위와 응답을 화면에서 확인하기 위해서다.",
+    "resources": ["external:api.sabangnet.co.kr"],
+    "evidence": [
+      "vite.config.ts",
+      "scripts/sabangnet-sandbox/vite-plugin.ts",
+      "scripts/sabangnet-sandbox/live-read.ts",
+      "src/features/sabangnet/live-read-contract.ts",
+      "src/features/sabangnet/SabangnetTestPage.tsx",
+      "src/features/sabangnet/SabangnetLiveReads.tsx"
+    ]
+  },
+  {
     "id": "spin360-html-download",
     "label": "로컬 360 제작 결과와 HTML 다운로드",
     "origin": "제품 3D 원본은 로컬 제작 서버의 작업 ID별 model.glb 파일이다.",
