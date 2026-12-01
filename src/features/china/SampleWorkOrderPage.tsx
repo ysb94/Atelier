@@ -2,6 +2,7 @@ import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useFeedbackRead } from '@/features/work-requests/use-feedback-read'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Button } from '@/components/ui/button'
@@ -22,14 +23,18 @@ import {
   previousSampleFailReason,
 } from '@/lib/drafts/sample-work-order'
 import { useAuth } from '@/lib/supabase/auth'
-import { getMyChinaWorkOrders, type ChinaAssigneeWorkload } from '@/lib/supabase/china-assigned-work-orders'
+import { getMyChinaWorkOrders } from '@/lib/supabase/china-assigned-work-orders'
 import { readPollInterval, sharedReadPolicy } from '@/lib/query/shared-read-policy'
+import { samplePackId } from '@/lib/supabase/sample-work-order-packs'
 import type { ProductDraft } from '@/lib/types'
 import { emptyList, formatNumber } from '@/lib/utils'
 import { ChinaWorkOrderTabs } from './ChinaWorkOrderTabs'
 import { ChinaWorkOrderBoard } from './ChinaWorkOrderBoard'
 import { ChinaAssignedWorkOrders } from './ChinaAssignedWorkOrders'
-import type { WorkOrderGroup, WorkOrderRow } from './work-order-types'
+import { ChinaSampleOrderDetail, type ChinaSampleDetail, type ChinaSampleNoticeDetail } from './ChinaSampleOrderDetail'
+import { useChinaSampleNotices } from './use-china-sample-notices'
+import { chinaSampleRoundKey, type WorkOrderGroup, type WorkOrderRow } from './work-order-types'
+import { chinaSampleOverview, chinaSampleRoundClosed, chinaSampleRoundLabels, classifyChinaSampleGroup, legacyChinaRoundHandedOff, type ChinaSampleView } from './china-sample-overview'
 
 type WorkOrderTab = 'all' | 'open' | 'done'
 
@@ -39,12 +44,14 @@ const WORK_ORDER_TABS: { value: WorkOrderTab; label: string }[] = [
   { value: 'done', label: '종료' },
 ]
 
+const SAMPLE_OVERVIEW_TABS: { value: ChinaSampleView; label: string }[] = [
+  { value: 'all', label: '전체' },
+  { value: 'active', label: '진행 중' },
+  { value: 'unassigned', label: '새로운 지시서' },
+]
+
 function workOrderFileName(name: string) {
   return name.trim() || '샘플 작업 지시서'
-}
-
-function closedRound(row: Pick<WorkOrderRow, 'shipped' | 'passed' | 'receivedAt'>) {
-  return Boolean(row.shipped || row.passed || row.receivedAt)
 }
 
 function flattenDraftWorkOrders(draft: ProductDraft): WorkOrderRow[] {
@@ -79,7 +86,7 @@ function flattenDraftWorkOrders(draft: ProductDraft): WorkOrderRow[] {
     },
   }))
   const colors = resolveColorSampleRounds(draft).filter(round => !isRecordedOnly(round.originCountry)).map((round) => {
-    const returned = Boolean(round.returnedAt || round.passed)
+    const returned = Boolean(round.returnedAt)
     return {
       china: sampleSentToChinaTeam(round.originCountry, draft.originCountry),
       row: {
@@ -107,30 +114,12 @@ function flattenDraftWorkOrders(draft: ProductDraft): WorkOrderRow[] {
   })
   const rounds = [...samples, ...colors]
   if (!rounds.some((item) => item.china)) return []
-  return rounds.filter((item) => item.china || closedRound(item.row)).map((item) => item.row)
-}
-
-function isWorkOrderDone(row: Pick<WorkOrderRow, 'shipped' | 'passed' | 'receivedAt'>) {
-  return closedRound(row)
+  return rounds.filter((item) => item.china || chinaSampleRoundClosed(item.row)).map(({ row, china }) => ({ ...row, china }))
 }
 
 function matchesListTab(row: WorkOrderRow, tab: WorkOrderTab) {
   if (tab === 'all') return true
-  if (tab === 'done') return isWorkOrderDone(row)
-  return !isWorkOrderDone(row)
-}
-
-function assignmentTime(value: string | null | undefined) {
-  if (!value) return null
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? null : time
-}
-
-function roundHandedOff(row: WorkOrderRow, assignedAt: string | null | undefined) {
-  const assigned = assignmentTime(assignedAt)
-  if (assigned == null) return false
-  const arrived = assignmentTime(row.shippedAt)
-  return arrived == null || arrived <= assigned
+  return tab === 'done' ? chinaSampleRoundClosed(row) : !chinaSampleRoundClosed(row)
 }
 
 function groupWorkOrders(rows: readonly WorkOrderRow[]): WorkOrderGroup[] {
@@ -148,13 +137,13 @@ function groupWorkOrders(rows: readonly WorkOrderRow[]): WorkOrderGroup[] {
   return [...groups.values()].sort((left, right) => right.draft.updatedAt.localeCompare(left.draft.updatedAt))
 }
 
-function assigneeUncheckedPlans(groups: readonly WorkOrderGroup[]) {
+function assigneeUncheckedPlans(groups: readonly WorkOrderGroup[], workflow: boolean) {
   const counts = new Map<string, number>()
   for (const group of groups) {
     const assignment = group.draft.specs.chinaWorkAssignment
     const assigneeId = assignment?.assigneeId
     if (!assigneeId || group.draft.status === 'confirmed') continue
-    const pending = group.rows.some(row => row.assigneeId === assigneeId && roundHandedOff(row, assignment.assignedAt) && Boolean(row.url) && !isWorkOrderDone(row) && !row.assigneeCheckedAt)
+    const pending = group.rows.some(row => row.assigneeId === assigneeId && (workflow || legacyChinaRoundHandedOff(row, assignment.assignedAt)) && Boolean(row.url) && !chinaSampleRoundClosed(row) && !row.assigneeCheckedAt)
     if (!pending) continue
     counts.set(assigneeId, (counts.get(assigneeId) ?? 0) + 1)
   }
@@ -162,7 +151,13 @@ function assigneeUncheckedPlans(groups: readonly WorkOrderGroup[]) {
 }
 
 function unreceivedWorkOrders(groups: readonly WorkOrderGroup[]) {
-  return groups.reduce((sum, group) => sum + group.rows.filter(row => !isWorkOrderDone(row) && Boolean(row.url) && !row.fileCheckedAt).length, 0)
+  return groups.reduce((sum, group) => sum + group.rows.filter(row => !chinaSampleRoundClosed(row) && Boolean(row.url) && !row.fileCheckedAt).length, 0)
+}
+
+function searchWorkOrders(group: WorkOrderGroup, keyword: string) {
+  return !keyword || [group.draft.draftNo, group.draft.nameKo, group.draft.nameEn, group.draft.owner,
+    ...group.rows.flatMap(row => [row.fileName, row.colorName]), ...group.draft.colors.map(color => color.name),
+  ].some(value => value.toLowerCase().includes(keyword))
 }
 
 export function CompanySampleWorkOrderPage() {
@@ -170,6 +165,8 @@ export function CompanySampleWorkOrderPage() {
   const { profile, session } = useAuth()
   const { brandById } = useCompanyBrandScope()
   const active = useWorkspaceTabActivity()
+  const [params, setParams] = useSearchParams()
+  const noticeId = params.get('sampleNotice') ?? ''
   const accountId = session?.user.id
   const enabled = Boolean(accountId && profile?.id === accountId && profile.status === 'active')
   const screen = useQuery({
@@ -181,10 +178,24 @@ export function CompanySampleWorkOrderPage() {
   })
   const screenRead = useFeedbackRead()
   const retryScreen = () => { void screenRead.run(() => screen.refetch()) }
+  const notices = useChinaSampleNotices(false, false, active && enabled && screen.data?.sampleWorkflowAvailable === true && Boolean(noticeId))
+  const noticeDetail: ChinaSampleNoticeDetail | undefined = active && noticeId && screen.data?.sampleWorkflowAvailable ? {
+    id: noticeId,
+    notice: notices.rows?.find(row => row.id === noticeId && row.audience === screen.data?.role),
+    loading: notices.checking,
+    loadError: Boolean(notices.error),
+    retry: () => { void notices.refetch(); void screen.refetch() },
+    onClose: () => setParams(previous => {
+      const next = new URLSearchParams(previous)
+      next.delete('sampleNotice')
+      return next
+    }, { replace: true }),
+  } : undefined
   if (enabled && !screen.isError && screen.data?.role === 'manager') return <ChinaManagedWorkOrders key={accountId}
-    revision={screen.data.revision} workloads={screen.data.workloads} />
+    screen={screen.data} noticeDetail={noticeDetail} />
   if (enabled && !screen.isError && accountId && screen.data?.role === 'worker') {
-    return <ChinaAssignedWorkOrders key={accountId} accountId={accountId} orders={screen.data.orders} brandById={brandById} />
+    return <ChinaAssignedWorkOrders key={accountId} accountId={accountId} orders={screen.data.orders} brandById={brandById}
+      sampleWorkflow={screen.data.sampleWorkflowAvailable === true} noticeDetail={noticeDetail} />
   }
   return <div>
     <PageHeader title="중국 업무" />
@@ -200,12 +211,26 @@ export function CompanySampleWorkOrderPage() {
   </div>
 }
 
-function ChinaManagedWorkOrders({ revision, workloads }: { revision?: string | null; workloads?: readonly ChinaAssigneeWorkload[] }) {
+function managerDetail(row: WorkOrderRow, status: string): ChinaSampleDetail {
+  return {
+    draftId: row.draft.id, draftNo: row.draft.draftNo, productName: row.draft.nameKo || row.draft.nameEn,
+    kind: row.kind, orderId: row.rowId, stageLabel: row.stageLabel, fileName: row.fileName,
+    packId: samplePackId(row.url), legacyUrl: row.url, managerRound: row,
+    status, note: chinaSampleRoundClosed(row) ? row.failReason : row.focusReason,
+  }
+}
+
+function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<ReturnType<typeof getMyChinaWorkOrders>>; noticeDetail?: ChinaSampleNoticeDetail }) {
   useRenderWatch('ChinaManagedWorkOrders')
+  const active = useWorkspaceTabActivity()
+  const { revision, workloads, managerPendingRounds, managerInitialReceiptRounds, pendingAssignmentDraftIds } = screen
+  const sampleWorkflow = screen.sampleWorkflowAvailable === true
   const { brandById } = useCompanyBrandScope()
   const { profile } = useAuth()
   const [search, setSearch] = useState('')
   const [listTab, setListTab] = useState<WorkOrderTab>('all')
+  const [overviewView, setOverviewView] = useState<ChinaSampleView>('all')
+  const [selectedRound, setSelectedRound] = useState<string | null>(null)
   const companyId = profile?.companyId ?? DEFAULT_COMPANY_ID
   const cache = useQueryClient()
   const previousRevision = useRef(revision)
@@ -224,29 +249,34 @@ function ChinaManagedWorkOrders({ revision, workloads }: { revision?: string | n
     void workOrdersRead.run(() => draftsQuery.refetch())
     void cache.invalidateQueries({ queryKey: ['china-work-screen'] })
   }
-  const workOrderGroups = useMemo(() => groupWorkOrders(
-    (draftsQuery.data ?? emptyList<ProductDraft>())
-      .filter(draftHasSampleWorkOrder).flatMap(flattenDraftWorkOrders),
-  ), [draftsQuery.data])
-  const unchecked = useMemo(() => assigneeUncheckedPlans(workOrderGroups), [workOrderGroups])
-  const unreceived = useMemo(() => unreceivedWorkOrders(workOrderGroups), [workOrderGroups])
+  const workOrderGroups = useMemo(() => {
+    const pending = new Set(managerPendingRounds?.map(chinaSampleRoundKey))
+    const awaitingFirst = new Set(managerInitialReceiptRounds?.map(chinaSampleRoundKey))
+    return groupWorkOrders((draftsQuery.data ?? emptyList<ProductDraft>()).filter(draft => draftHasSampleWorkOrder(draft) || draft.specs.colorSampleRounds?.length)
+      .flatMap(flattenDraftWorkOrders).map(row => {
+        if (!sampleWorkflow) return row
+        const key = chinaSampleRoundKey({ draftId: row.draft.id, orderId: row.rowId, kind: row.kind })
+        const initialReceipt = !row.fileCheckedAt && awaitingFirst.has(key)
+        return { ...row, managerPending: pending.has(key), initialReceipt }
+      }))
+  }, [draftsQuery.data, managerPendingRounds, managerInitialReceiptRounds, sampleWorkflow])
+  const notice = noticeDetail?.notice
+  const detailKey = noticeDetail ? notice ? chinaSampleRoundKey(notice) : null : selectedRound
+  const unchecked = useMemo(() => assigneeUncheckedPlans(workOrderGroups, sampleWorkflow), [workOrderGroups, sampleWorkflow])
+  const unreceived = sampleWorkflow ? new Set(managerPendingRounds?.map(chinaSampleRoundKey)).size : unreceivedWorkOrders(workOrderGroups)
   const visibleGroups = useMemo(() => {
-    const keyword = search.trim().toLowerCase()
     return workOrderGroups.flatMap(group => {
       if (group.draft.status === 'confirmed' && listTab !== 'done') return []
       const matched = group.rows.filter(row => matchesListTab(row, listTab))
       if (matched.length === 0) return []
       const rows = listTab === 'open'
-        ? group.rows.filter(row => isWorkOrderDone(row) || matchesListTab(row, listTab))
+        ? group.rows
         : matched
-      const matchesKeyword = !keyword || [
-        group.draft.draftNo, group.draft.nameKo, group.draft.nameEn, group.draft.owner,
-        ...rows.flatMap(row => [row.fileName, row.colorName]),
-        ...group.draft.colors.map(color => color.name),
-      ].some(value => value.toLowerCase().includes(keyword))
-      return matchesKeyword ? [{ ...group, rows }] : []
+      return [{ ...group, rows }]
     })
-  }, [workOrderGroups, listTab, search])
+  }, [workOrderGroups, listTab])
+  const pendingAssignments = useMemo(() => new Set(pendingAssignmentDraftIds), [pendingAssignmentDraftIds])
+  const keyword = search.trim().toLowerCase()
 
   return (
     <div>
@@ -255,17 +285,28 @@ function ChinaManagedWorkOrders({ revision, workloads }: { revision?: string | n
         description="같은 상품의 샘플 회차를 한 묶음으로 표시합니다. 발송하면 기획안 회차에 발송일이 남습니다."
       />
 
-      <ChinaWorkOrderTabs workloads={workloads} unchecked={unchecked} unreceived={unreceived} priceDrafts={draftsQuery.data} brandById={brandById}>
-      {({ assigneeId }) => {
-      const scopedGroups = visibleGroups.flatMap(group => {
+      <ChinaWorkOrderTabs workloads={workloads} unchecked={unchecked} unreceived={unreceived} sampleWorkflow={sampleWorkflow}
+        pendingAssignmentDraftIds={pendingAssignmentDraftIds} sampleNoticeId={noticeDetail?.id} priceDrafts={draftsQuery.data} brandById={brandById}>
+      {({ assigneeId, eligibleAssigneeIds }) => {
+      const overviewGroups = workOrderGroups.map(group => classifyChinaSampleGroup(group, sampleWorkflow, eligibleAssigneeIds, pendingAssignments.has(group.draft.id)))
+      const detailRow = detailKey && notice?.event !== 'reassigned_away' ? overviewGroups
+        .flatMap(group => group.rows).find(row => chinaSampleRoundKey({ draftId: row.draft.id, orderId: row.rowId, kind: row.kind }) === detailKey) : undefined
+      const scopedGroups = (!assigneeId ? chinaSampleOverview(overviewGroups, overviewView) : visibleGroups.flatMap(group => {
         const assignment = group.draft.specs.chinaWorkAssignment
         const assignedTo = assignment?.assigneeId ?? ''
-        const pending = group.rows.some(row => !roundHandedOff(row, assignedTo ? assignment?.assignedAt : null))
-        if (!assigneeId) return assignedTo && !pending ? [] : [group]
+        if (sampleWorkflow) {
+          const assigned = assignedTo && !pendingAssignments.has(group.draft.id)
+            && (!eligibleAssigneeIds || eligibleAssigneeIds.has(assignedTo)) ? assignedTo : null
+          return assigned === assigneeId ? [group] : []
+        }
         if (assignedTo !== assigneeId) return []
-        const rows = group.rows.filter(row => roundHandedOff(row, assignment?.assignedAt))
+        const rows = group.rows.filter(row => legacyChinaRoundHandedOff(row, assignment?.assignedAt))
         return rows.length ? [{ ...group, rows }] : []
-      })
+      })).filter(group => searchWorkOrders(group, keyword))
+      const currentDetailAssignment = detailRow?.draft.specs.chinaWorkAssignment?.assigneeId
+      const canReassign = Boolean(sampleWorkflow && detailRow?.china && detailRow.draft.status !== 'confirmed' && currentDetailAssignment
+        && (detailRow.overviewState === 'waiting' || detailRow.overviewState === 'working' || !pendingAssignments.has(detailRow.draft.id))
+        && (!eligibleAssigneeIds || eligibleAssigneeIds.has(currentDetailAssignment)))
       const scopedRounds = scopedGroups.reduce((count, group) => count + group.rows.length, 0)
       return <>
       <FilterBar>
@@ -275,7 +316,8 @@ function ChinaManagedWorkOrders({ revision, workloads }: { revision?: string | n
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
-        <FilterTabs tabs={WORK_ORDER_TABS} value={listTab} onChange={setListTab} ariaLabel="작업 지시서 상태" />
+        {assigneeId ? <FilterTabs tabs={WORK_ORDER_TABS} value={listTab} onChange={setListTab} ariaLabel="작업 지시서 상태" />
+          : <FilterTabs tabs={SAMPLE_OVERVIEW_TABS} value={overviewView} onChange={setOverviewView} ariaLabel="샘플 현황 보기" />}
         <div className="text-sm text-muted-foreground sm:ml-auto">
           {formatNumber(scopedGroups.length)}상품 · {formatNumber(scopedRounds)}회차
         </div>
@@ -287,12 +329,18 @@ function ChinaManagedWorkOrders({ revision, workloads }: { revision?: string | n
           작업 지시서를 불러오지 못했습니다.
         </p>
       ) : null}
-      <ChinaWorkOrderBoard groups={scopedGroups} brandById={brandById}
+      <ChinaWorkOrderBoard groups={scopedGroups} brandById={brandById} sampleWorkflow={sampleWorkflow} assignedTab={Boolean(assigneeId)}
+        onOpenDetail={row => setSelectedRound(chinaSampleRoundKey({ draftId: row.draft.id, orderId: row.rowId, kind: row.kind }))}
         listLoading={draftsQuery.isLoading || workOrdersRead.pending}
         listError={!workOrdersRead.pending && (draftsQuery.isLoadingError || (draftsQuery.isError && workOrdersRead.failedAt === draftsQuery.errorUpdatedAt))}
         listAttempt={workOrdersRead.attempt} retryList={refreshWorkOrders} emptyMessage={
-        draftsQuery.isLoading ? '불러오는 중...' : draftsQuery.isError ? '작업 지시서를 불러오지 못했습니다.' : search.trim() ? '조건에 맞는 상품이 없습니다.' : assigneeId ? '이 담당자에게 배정된 작업 지시서가 없습니다.' : '기획안에 등록된 작업 지시서가 여기에 상품별로 나타납니다.'
+        draftsQuery.isLoading ? '불러오는 중...' : draftsQuery.isError ? '작업 지시서를 불러오지 못했습니다.' : keyword ? '조건에 맞는 상품이 없습니다.' : assigneeId ? '이 담당자에게 배정된 작업 지시서가 없습니다.'
+          : overviewView === 'active' ? '진행 중인 작업지시서가 없습니다.' : overviewView === 'unassigned' ? '배정할 작업지시서가 없습니다.' : '등록된 작업지시서가 없습니다.'
       } />
+      {active && (noticeDetail || selectedRound) && <ChinaSampleOrderDetail key={noticeDetail?.id ?? selectedRound}
+        detail={detailRow ? managerDetail(detailRow, chinaSampleRoundLabels[detailRow.overviewState ?? 'history']) : undefined} notice={notice} canReassign={canReassign}
+        loading={noticeDetail?.loading || draftsQuery.isPending} loadError={noticeDetail?.loadError || draftsQuery.isError}
+        retry={() => { refreshWorkOrders(); noticeDetail?.retry() }} onClose={noticeDetail?.onClose ?? (() => setSelectedRound(null))} />}
       </>
       }}
       </ChinaWorkOrderTabs>

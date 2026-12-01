@@ -76,6 +76,13 @@ try {
 
   await db.exec('reset role')
   await db.query("update public.profiles set department_id=$1,status='pending' where id=$2", [departments.planning, ids.ordinary])
+  await db.query("update public.profiles set status='disabled' where id=$1", [ids.logistics])
+  for (const [id, visible] of [
+    [ids.md, 1], [ids.china, 1], [ids.design, 1], [ids.outsider, 0], [ids.ordinary, 0], [ids.logistics, 0],
+  ]) {
+    await actor(id)
+    assert.equal(await scalar('select count(*)::int from public.product_drafts where id=$1', [draft]), visible)
+  }
   for (const id of [ids.md, ids.china, ids.outsider, ids.ordinary]) {
     await actor(id)
     assert.equal((await scalar('select public.get_my_basic_work_access()')).planningDepartmentMember, false)
@@ -93,7 +100,7 @@ try {
   assert.equal(await scalar('delete from public.product_drafts where id=$1 returning id', [draft]), draft)
   await db.exec('reset role;set role anon')
   await assert.rejects(db.query('select public.get_my_basic_work_access()'), {code:'42501'})
-  console.log('Draft collaboration DB: coworker folder move, work order upload and publication, China receipt visibility, revision checks, owner-only deletion and permission boundaries passed.')
+  console.log('Draft collaboration DB: shared active company reads, blocked outsider/pending/disabled reads, direct edit restrictions, folder move, work orders, revision checks and owner-only deletion passed.')
 } catch (error) {
   console.error('Draft collaboration DB:', {message:error.message, code:error.code, where:error.where})
   process.exitCode = 1

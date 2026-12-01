@@ -24,6 +24,8 @@ export type Department = {
   sortOrder: number
   isActive: boolean
   personnelScope: PersonnelScope | null
+  organizationGroup?: string | null
+  organizationPart?: string | null
 }
 
 export type BrandDirectoryItem = {
@@ -126,6 +128,8 @@ type DepartmentRow = {
   sort_order: number
   is_active: boolean
   personnel_scope: PersonnelScope | null
+  organization_group?: string | null
+  organization_part?: string | null
 }
 
 type BrandDirectoryRow = {
@@ -451,7 +455,8 @@ export async function listDepartments(
 ): Promise<Department[]> {
   let query = getSupabase()
     .from('departments')
-    .select('id, company_id, name, sort_order, is_active, personnel_scope')
+    .select()
+    .eq('company_id', DEFAULT_COMPANY_ID)
     .order('sort_order', { ascending: true })
 
   if (activeOnly) query = query.eq('is_active', true)
@@ -466,7 +471,26 @@ export async function listDepartments(
     sortOrder: row.sort_order,
     isActive: row.is_active,
     personnelScope: row.personnel_scope,
+    organizationGroup: row.organization_group,
+    organizationPart: row.organization_part,
   }))
+}
+
+export async function saveDepartmentWorkPart(input: {
+  referenceId: string; name: string; isActive: boolean
+  previous?: { name: string; isActive: boolean }
+}): Promise<void> {
+  const { error } = await getSupabase().rpc('save_department_work_part', {
+    p_reference_id: input.referenceId,
+    p_part_name: input.name.trim(),
+    p_is_active: input.isActive,
+    p_previous_name: input.previous?.name ?? null,
+    p_previous_active: input.previous?.isActive ?? null,
+  })
+  if (!error) return
+  if (error.code === '23505') throw new Error('같은 이름의 업무 파트가 이미 있습니다.')
+  if (error.code === 'PGRST202') throw new Error('업무 파트 저장 기능이 아직 연결되지 않았습니다.')
+  throw toStoreError(error)
 }
 
 /** 승인 전에도 쓸 수 있는 브랜드 이름 목록 */
@@ -669,6 +693,38 @@ export async function saveMemberAccount(input: ApproveMemberInput): Promise<Prof
   return hydrateProfile(data)
 }
 
+export type MemberDepartmentChange = {
+  profileId: string
+  departmentId: string | null
+  previousDepartmentId: string | null
+}
+
+export async function saveMemberDepartment(input: MemberDepartmentChange): Promise<void> {
+  const update = getSupabase().from('profiles')
+    .update({ department_id: input.departmentId })
+    .eq('id', input.profileId)
+    .eq('company_id', DEFAULT_COMPANY_ID)
+    .in('status', ['active', 'disabled'])
+  const { data, error } = await (input.previousDepartmentId === null
+    ? update.is('department_id', null)
+    : update.eq('department_id', input.previousDepartmentId))
+    .select('id').maybeSingle()
+  if (error) throw toStoreError(error)
+  if (!data) throw new Error('현재 소속이 바뀌었거나 저장 권한이 없습니다. 새로고침 후 다시 확인해 주세요.')
+}
+
+export async function saveMemberDepartmentAssignments(changes: MemberDepartmentChange[]): Promise<void> {
+  const { error } = await getSupabase().rpc('save_member_department_assignments', {
+    p_changes: changes.map(change => ({
+      profile_id: change.profileId,
+      previous_department_id: change.previousDepartmentId,
+      department_id: change.departmentId,
+    })),
+  })
+  if (error?.code === 'PGRST202') throw new Error('배치 저장 기능이 아직 연결되지 않았습니다.')
+  if (error) throw toStoreError(error)
+}
+
 export async function setMemberDisabled(
   profileId: string,
   disabled: boolean,
@@ -738,6 +794,7 @@ export async function updateDepartment(
     .from('departments')
     .update(payload)
     .eq('id', id)
+    .eq('company_id', DEFAULT_COMPANY_ID)
     .select('id, company_id, name, sort_order, is_active, personnel_scope')
     .single()
 

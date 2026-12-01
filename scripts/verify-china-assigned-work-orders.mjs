@@ -19,8 +19,9 @@ const asActor = async (actor, role = 'authenticated') => {
 }
 const read = async () => (await db.query('select public.get_my_china_work_orders() as value')).rows[0].value
 const file = async (key) => (await db.query("select public.get_my_china_work_order_file($1,$2,'sample') as value", [id(11), key])).rows[0].value
+let workCommand = 'app.china_work_order'
 const act = (draftId, key, action, kind = 'sample', rev = revision, assignee = null) =>
-  db.query('select app.china_work_order($1,$2,$3,$4,$5,$6)', [draftId, key, kind, action, assignee, rev])
+  db.query('select '+workCommand+'($1,$2,$3,$4,$5,$6)', [draftId, key, kind, action, assignee, rev])
 try {
   await db.exec(`
     create schema app; create schema auth; create schema storage; create role authenticated; create role anon;
@@ -45,7 +46,7 @@ try {
     create function app.basic_work_allowed(text,uuid) returns boolean language sql stable as
       $$select $1='planning' and auth.uid()='60000000-0000-4000-8000-000000000004'::uuid$$;
     create function app.draft_write_allowed(uuid) returns boolean language sql stable as
-      $$select $1='60000000-0000-4000-8000-000000000013'::uuid and auth.uid()='60000000-0000-4000-8000-000000000004'::uuid$$;
+      $$select $1 in ('60000000-0000-4000-8000-000000000013'::uuid,'60000000-0000-4000-8000-000000000014'::uuid) and auth.uid()='60000000-0000-4000-8000-000000000004'::uuid$$;
     insert into public.profiles values ('${id(1)}','${company}','${china}','active','worker A'),
       ('${id(2)}','${company}','${china}','active','worker B'),
       ('${id(3)}','${company}','${china}','active','manager'),
@@ -243,6 +244,233 @@ try {
   await assert.rejects(read(), { code: '42501' })
   await assert.rejects(getPack(finalPack.id),{code:'42501'})
   console.log('China work: scoped reads and files, role restrictions, sample and color dispatch, duplicate guard, manager compatibility passed.')
+
+  await db.exec('reset role')
+  await db.exec('create publication supabase_realtime')
+  await db.exec(`
+    create table public.china_work_assignees(company_id uuid,profile_id uuid,primary key(company_id,profile_id));
+    create table app.material_requests(id uuid,company_id uuid,deleted_at timestamptz,status text);
+    create table app.material_request_rounds(request_id uuid,assignee_id uuid,shipped_at timestamptz);
+    insert into public.china_work_assignees values ('${company}','${id(1)}'),('${company}','${id(2)}');
+    grant select,delete on public.china_work_assignees to authenticated;
+  `)
+  const workloads=await sql('20261106144000_china_assignee_workloads')
+  await db.exec(workloads.slice(0,workloads.indexOf('do $migration$')))
+  await db.exec(`
+    create function public.apply_china_work_order(uuid,text,text,text,uuid,timestamptz)
+    returns void language sql security invoker set search_path='' as $$
+      select app.china_work_order($1,$2,$3,$4,$5,$6)
+    $$;
+    revoke all on function public.apply_china_work_order(uuid,text,text,text,uuid,timestamptz) from public,anon;
+    grant execute on function public.apply_china_work_order(uuid,text,text,text,uuid,timestamptz) to authenticated;
+    insert into public.profiles values ('${id(5)}','${id(90)}','${china}','active','other company'),
+      ('${id(6)}','${company}','${china}','active','unregistered worker'),
+      ('${id(7)}','${company}',null,'active','backup manager');
+    create or replace function app.work_operator() returns boolean language sql stable as
+      $$ select auth.uid()='${id(7)}'::uuid $$;
+  `)
+  await db.exec(await sql('20261130064720_china_sample_workflow'))
+  workCommand='public.apply_china_work_order'
+  assert.equal((await db.query("select count(*)::int n from pg_publication_tables where pubname='supabase_realtime' and tablename='china_sample_work_notices'")).rows[0].n,1)
+  const notices = () => packCall('list_my_china_sample_notices', [])
+  const stamp = async draft => (await db.query('select updated_at::text stamp from public.product_drafts where id=$1',[draft])).rows[0].stamp
+  const roundState = async (draft, key) => (await db.query(
+    "select j from public.product_drafts d cross join lateral jsonb_array_elements(d.sample_work_orders) j where d.id=$1 and j->>'id'=$2",
+    [draft,key])).rows[0].j
+  const append = (draft, rows) => db.query('update public.product_drafts set sample_work_orders=sample_work_orders||$2::jsonb,updated_at=clock_timestamp() where id=$1',[draft,JSON.stringify(rows)])
+  const updateRound = (draft,key,changes) => db.query(
+    "update public.product_drafts d set sample_work_orders=(select jsonb_agg(case when j->>'id'=$2 then j||$3::jsonb else j end order by ord) from jsonb_array_elements(d.sample_work_orders) with ordinality r(j,ord)),updated_at=clock_timestamp() where d.id=$1",
+    [draft,key,JSON.stringify(changes)])
+  const pendingManager = async (draft,key) => (await read()).managerPendingRounds.some(row=>row.draftId===draft&&row.orderId===key)
+  await asActor(id(3))
+  assert.equal((await read()).sampleWorkflowAvailable,true)
+  assert.deepEqual(await notices(),[],'Migration does not emit historical notices')
+  assert.equal((await read()).managerPendingRounds.some(n=>n.draftId===id(12)&&n.orderId==='their-color'),true)
+  assert.ok((await read()).pendingAssignmentDraftIds.includes(id(11)),'Legacy future rounds remain in the manager assignment queue')
+  await asActor(id(1))
+  assert.ok((await read()).orders.some(n=>n.orderId==='their-color'))
+  assert.ok((await read()).orders.find(n=>n.draftId===id(13)&&n.orderId==='packed').assigneeCheckedAt)
+  assert.equal(Object.hasOwn(await read(),'managerInitialReceiptRounds'),false)
+  const fresh=id(14)
+  await db.exec('reset role')
+  await db.query("insert into public.product_drafts values ($1,$2,clock_timestamp(),'open','중국','PL-new',null,'fixture','',null,'','[]','{}')",[fresh,company])
+  await asActor(id(4))
+  await append(fresh,[order('initial',null),order('external',null,revision,'CHINA 외부 업체')])
+  await asActor(id(3))
+  assert.deepEqual((await notices()).filter(n=>n.draftId===fresh).map(n=>[n.orderId,n.event]),[['initial','assignment_required']])
+  assert.ok((await read()).pendingAssignmentDraftIds.includes(fresh))
+  const initialReceipts=async ()=>(await read()).managerInitialReceiptRounds.filter(r=>r.draftId===fresh)
+  const initialRound=[{draftId:fresh,orderId:'initial',kind:'sample'}]
+  assert.deepEqual(await initialReceipts(),initialRound)
+  await asActor(id(7))
+  assert.deepEqual(await notices(),[],'Backup manager need not be the notice recipient')
+  assert.deepEqual(await initialReceipts(),initialRound)
+  await asActor(id(3))
+  const initialNotice=(await notices()).find(n=>n.draftId===fresh)
+  await packCall('read_china_sample_notice',[initialNotice.id])
+  assert.equal((await notices()).find(n=>n.id===initialNotice.id).resolvedAt,null)
+  assert.deepEqual(await initialReceipts(),initialRound)
+  await assert.rejects(act(fresh,'initial','handoff','sample',await stamp(fresh),id(1)),{code:'55000'})
+  await act(fresh,'initial','check','sample',await stamp(fresh))
+  assert.deepEqual(await initialReceipts(),[])
+  const initialRevision=await stamp(fresh)
+  await act(fresh,'initial','handoff','sample',initialRevision,id(1))
+  await act(fresh,'initial','handoff','sample',initialRevision,id(1))
+  assert.ok((await notices()).find(n=>n.id===initialNotice.id).resolvedAt)
+  assert.equal((await roundState(fresh,'external')).assigneeId ?? null,null)
+  assert.equal(await pendingManager(fresh,'initial'),false)
+  assert.equal((await notices()).filter(n=>n.draftId===fresh&&n.orderId==='initial'&&n.event==='submitted').length,0)
+  assert.equal((await read()).workloads.length,2)
+  await asActor(id(2))
+  assert.deepEqual((await notices()).filter(n=>n.draftId===fresh),[])
+  await assert.rejects(packCall('read_china_sample_notice',[initialNotice.id]),{code:'42501'})
+  await asActor(id(1))
+  await assert.rejects(act(fresh,'initial','confirm','sample',await stamp(fresh)),{code:'42501'})
+  await assert.rejects(act(fresh,'initial','ship','sample',await stamp(fresh)),{code:'55000'})
+  await act(fresh,'initial','check','sample',await stamp(fresh))
+  await act(fresh,'initial','ship','sample',await stamp(fresh))
+  const dispatched=await roundState(fresh,'initial')
+  await asActor(id(4))
+  await updateRound(fresh,'initial',{receivedAt:'2026-11-07',assigneeId:id(2),assigneeName:'forged'})
+  assert.equal((await roundState(fresh,'initial')).receivedAt,'2026-11-07')
+  assert.equal((await roundState(fresh,'initial')).assigneeName,dispatched.assigneeName)
+  await asActor(id(3))
+  assert.equal(await pendingManager(fresh,'initial'),false)
+  await assert.rejects(act(fresh,'initial','ship','sample',await stamp(fresh)),{code:'42501'})
+  await act(fresh,'initial','confirm','sample',await stamp(fresh))
+  assert.equal(await pendingManager(fresh,'initial'),false)
+
+  await asActor(id(4))
+  await append(fresh,[order('later',null),{...order('final',null),sampleStage:'final'}])
+  await db.query("update public.product_drafts set specs=specs||$2::jsonb,updated_at=clock_timestamp() where id=$1",
+    [fresh,JSON.stringify({colorSampleRequestedAt:revision,colorSampleRounds:[order('c1',null,''),order('c2',null,revision)]})])
+  await asActor(id(1))
+  const assigned=(await read()).orders.filter(row=>row.draftId===fresh)
+  assert.deepEqual(assigned.map(row=>row.orderId).sort(),['c1','c2','final','initial','later'])
+  assert.equal((await notices()).filter(n=>n.draftId===fresh&&n.event==='assigned').length,5)
+  await act(fresh,'later','check','sample',await stamp(fresh))
+  await asActor(id(3))
+  assert.ok(await pendingManager(fresh,'later'))
+  await act(fresh,'later','confirm','sample',await stamp(fresh))
+  const movedRevision=await stamp(fresh)
+  await assert.rejects(act(fresh,'','handoff','sample',movedRevision,id(6)),{code:'40001'})
+  await act(fresh,'','handoff','sample',movedRevision,id(2))
+  await act(fresh,'','handoff','sample',movedRevision,id(2))
+  await assert.rejects(act(fresh,'','handoff','sample',movedRevision,id(1)),{code:'40001'})
+  assert.equal((await roundState(fresh,'initial')).assigneeId,id(1))
+  assert.equal((await roundState(fresh,'later')).assigneeCheckedAt,null)
+  assert.equal(await pendingManager(fresh,'later'),false)
+  await asActor(id(1))
+  assert.deepEqual((await read()).orders.filter(row=>row.draftId===fresh).map(row=>row.orderId),['initial'])
+  assert.equal((await notices()).filter(n=>n.draftId===fresh&&n.event==='reassigned_away').length,1)
+  await asActor(id(2))
+  assert.equal((await notices()).filter(n=>n.draftId===fresh&&n.event==='handoff').length,4)
+  await act(fresh,'c1','check','color',await stamp(fresh))
+  await act(fresh,'c1','ship','color',await stamp(fresh))
+  const sentColor=(await read()).orders.find(row=>row.draftId===fresh&&row.orderId==='c1')
+  assert.ok(sentColor.returnedAt&&sentColor.closed)
+  await asActor(id(3))
+  assert.ok(await pendingManager(fresh,'c1'))
+  await assert.rejects(db.query('delete from public.china_work_assignees where profile_id=$1',[id(2)]),{code:'23503'})
+  await db.exec('reset role')
+  await db.query("update public.profiles set status='disabled' where id=$1",[id(2)])
+  await asActor(id(4))
+  await append(fresh,[order('repeat',null)])
+  await append(fresh,[order('repeat-later',null)])
+  assert.equal((await roundState(fresh,'later')).assigneeId,null)
+  assert.equal((await roundState(fresh,'repeat')).assigneeId,null)
+  await asActor(id(2))
+  assert.deepEqual(await notices(),[])
+  await asActor(id(3))
+  assert.ok((await notices()).find(n=>n.orderId==='repeat'&&n.event==='reassignment_required'))
+  assert.ok((await notices()).find(n=>n.orderId==='repeat-later'&&n.event==='reassignment_required'))
+  assert.deepEqual(await initialReceipts(),[],'Reassignment does not restore the initial file receipt requirement')
+  await act(fresh,'','handoff','sample',await stamp(fresh),id(1))
+  assert.ok(!(await read()).pendingAssignmentDraftIds.includes(fresh))
+  assert.ok(await pendingManager(fresh,'repeat'),'Assignment and manager review remain separate')
+  assert.equal((await notices()).filter(n=>n.orderId==='repeat'&&n.event==='submitted').length,0)
+  await asActor(id(1))
+  assert.ok((await notices()).find(n=>n.orderId==='repeat'&&n.event==='assigned'&&n.current))
+
+  await asActor(id(4))
+  const afterPack=await openPack('edit:follow')
+  const newSheet=await upload(afterPack,80,'새 치수표.pdf')
+  const p1=await savePack(afterPack,[newSheet])
+  const packRef=p=>'atelier-sample-pack:'+p.id+':'+p.revision
+  await append(id(13),[{...order('follow',null),url:packRef(p1)}])
+  await asActor(id(1))
+  const stale=await readStamp()
+  await db.query("select set_config('app.sample_pack_receipt',$1,false)",[p1.id])
+  await assert.rejects(act(id(13),'follow','check','sample',stale),{code:'55000'})
+  await receivePack(p1,stale)
+  await asActor(id(4))
+  const archiveEdit=await openPack('edit:follow')
+  const latestSheet=await upload(archiveEdit,81,'최신 치수표.pdf')
+  const p2=await savePack(archiveEdit,[latestSheet])
+  await updateRound(id(13),'follow',{url:packRef(p2),assigneeCheckedAt:revision,managerConfirmedAt:revision})
+  await updateRound(id(13),'follow',{url:packRef(p2)})
+  await asActor(id(1))
+  await assert.rejects(receivePack(p1,stale),{code:'42501'})
+  const workerRound=(await read()).orders.find(row=>row.orderId==='follow')
+  assert.equal(workerRound.assigneeCheckedAt,null)
+  assert.equal(Object.hasOwn(workerRound,'managerConfirmed'),false)
+  assert.equal(Object.hasOwn(await roundState(id(13),'follow'),'managerConfirmedAt'),false)
+  assert.equal((await notices()).filter(n=>n.orderId==='follow'&&n.event==='revised').length,1)
+  await assert.rejects(getPack(p1.id),{code:'42501'})
+  assert.equal((await db.query('select name from storage.objects where name=$1',[newSheet.path])).rows.length,0)
+  assert.equal((await db.query('select name from storage.objects where name=$1',[latestSheet.path])).rows.length,1)
+  await asActor(id(4))
+  await db.query("update public.product_drafts set updated_at=clock_timestamp() where id=$1",[id(13)])
+  await asActor(id(1))
+  assert.notEqual(await readStamp(),workerRound.revision)
+  await receivePack(p2,workerRound.revision)
+  await act(id(13),'follow','ship','sample',await readStamp())
+  await asActor(id(3))
+  assert.ok(await pendingManager(id(13),'follow'))
+  assert.equal((await notices()).filter(n=>n.orderId==='follow'&&n.event==='revised').length,1)
+  assert.deepEqual((await packCall('list_china_sample_work_order_versions',[id(13),'follow','sample'])).map(x=>[x.packId,x.current]),[[p2.id,true],[p1.id,false]])
+  assert.deepEqual((await getPack(p1.id)).files,[newSheet])
+  assert.equal((await db.query('select name from storage.objects where name=$1',[newSheet.path])).rows.length,1)
+  await asActor(id(4))
+  await updateRound(id(13),'follow',{receivedAt:revision})
+  await asActor(id(3))
+  assert.ok(await pendingManager(id(13),'follow'),'HQ receipt is independent of manager acknowledgement')
+  assert.ok((await notices()).some(n=>n.orderId==='follow'&&n.event==='revised'&&n.current&&!n.resolvedAt))
+  await act(id(13),'follow','confirm','sample',await readStamp())
+  assert.equal(await pendingManager(id(13),'follow'),false)
+
+  const oldUrl='https://fixture.invalid/legacy-a.xlsx'
+  const revisedUrl='https://fixture.invalid/legacy-b.xlsx'
+  await asActor(id(4))
+  await append(id(13),[{...order('legacy-history',null),name:'이전/치수.xlsx',url:oldUrl}])
+  await updateRound(id(13),'legacy-history',{url:revisedUrl,name:'두 번째.xlsx'})
+  const legacyEdit=await openPack('edit:legacy-history')
+  const replacement=await savePack(legacyEdit,[await upload(legacyEdit,82,'전체 파일.pdf')])
+  await updateRound(id(13),'legacy-history',{url:packRef(replacement)})
+  await updateRound(id(13),'legacy-history',{url:packRef(replacement)})
+  await asActor(id(3))
+  const history=await packCall('list_china_sample_work_order_versions',[id(13),'legacy-history','sample'])
+  assert.deepEqual(history.map(x=>[x.packId,x.url,x.fileName,x.current]),[
+    [replacement.id,undefined,undefined,true],
+    [null,revisedUrl,'두 번째.xlsx',false],
+    [null,oldUrl,'이전_치수.xlsx',false],
+  ])
+  assert.equal(new Set(history.slice(1).map(x=>x.id)).size,2)
+  assert.ok(history.every(x=>typeof x.publishedAt==='string'))
+  await asActor(id(1))
+  await assert.rejects(packCall('list_china_sample_work_order_versions',[id(13),'legacy-history','sample']),{code:'42501'})
+  await assert.rejects(db.query('select * from app.china_sample_legacy_file_history'),{code:'42501'})
+  await asActor(id(4))
+  assert.deepEqual(await notices(),[])
+  await assert.rejects(packCall('list_china_sample_work_order_versions',[id(13),'follow','sample']),{code:'42501'})
+  await assert.rejects(db.query('update public.china_sample_work_notices set read_at=clock_timestamp()'),{code:'42501'})
+  await assert.rejects(db.query('select * from app.china_sample_manager_checks'),{code:'42501'})
+  await asActor(id(5))
+  assert.deepEqual(await notices(),[])
+  await assert.rejects(act(fresh,'initial','confirm','sample',await stamp(fresh)),{code:'42501'})
+  await asActor('', 'anon')
+  await assert.rejects(notices(),{code:'42501'})
+  console.log('China sample workflow: first assignment, automatic sample/final/color handoff, staged completion, disabled reassignment, notification isolation, archive and stale revision passed.')
 } finally {
   await db.close()
 }

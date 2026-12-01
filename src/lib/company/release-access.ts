@@ -55,6 +55,11 @@ export function releasePersonalPart(profile: ReleaseProfile | null | undefined, 
   return releaseAccess(profile).unrestricted || !part || part === 'my-attendance' || part === 'overtime' || part === 'meetings' || ((part === 'approvals' || part === 'attendance') && approver)
 }
 const under = (path: string, root: string) => path === root || path.startsWith(root + '/')
+export const SHARED_DRAFTS_PATH = '/drafts'
+
+export function canOpenSharedDrafts(profile: ReleaseProfile | null | undefined) {
+  return profile?.status === 'active' && profile.companyId === RELEASE_COMPANY_ID
+}
 
 /** 미공개는 null. 기존 상세 링크는 비공개 부모 화면을 열지 않고 공개 경로로 연결한다. */
 export function releaseHref(profile: ReleaseProfile | null | undefined, href: string, approver = false, materialNudgeViewer = false, handoverViewer = false): string | null {
@@ -69,6 +74,7 @@ export function releaseHref(profile: ReleaseProfile | null | undefined, href: st
     return releasePersonalPart(profile, part, approver) || (part === 'approvals' && handoverViewer && profile?.status === 'active') ? href : null
   }
   if (path === '/work') return releasePersonalPart(profile, 'work') ? href : null
+  if (under(path, SHARED_DRAFTS_PATH)) return canOpenSharedDrafts(profile) ? href : null
   if (scope.unrestricted) return href
   if (path === '/work-requests') return null
   if (path === MATERIAL_REQUESTS_PATH && materialNudgeViewer && profile?.status === 'active'

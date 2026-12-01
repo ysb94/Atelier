@@ -1,10 +1,14 @@
 import { Upload } from 'tus-js-client'
+import type { DiagnosticContext } from '@/lib/diagnostics/workflow-trace'
 import { getSupabase } from './client'
 import { diagnosticQuery } from './diagnostic-query'
 
 export type SamplePackFile = { path: string; name: string; size: number; sha256: string }
 export type SamplePack = { id: string; revision: string; files: SamplePackFile[]; notes: string; published: boolean }
 export type SamplePackUpload = { path: string; digest?: string; uploadUrl?: string }
+export type ChinaSampleWorkOrderVersion = { publishedAt: string; current: boolean } & (
+  { packId: string; revision: string } | { id: string; packId: null; url: string; fileName: string }
+)
 
 export const SAMPLE_PACK_TOTAL_LIMIT = 10_000_000_000
 export const SAMPLE_PACK_PREVIEW_LIMIT = 30 * 1024 * 1024
@@ -37,13 +41,19 @@ export function saveSamplePack(pack: SamplePack, files: SamplePackFile[], notes:
     getSupabase().rpc('save_sample_work_order_pack', {p_id: pack.id, p_revision: pack.revision, p_files: files, p_notes: notes}))
 }
 
-export function receiveSamplePack(id: string, draftRevision: string) {
+export function receiveSamplePack(id: string, draftRevision: string, context?: DiagnosticContext) {
   return diagnosticQuery<void>('app', 'receive_sample_work_order_pack',
-    getSupabase().rpc('receive_sample_work_order_pack', { p_id: id, p_revision: draftRevision }))
+    getSupabase().rpc('receive_sample_work_order_pack', { p_id: id, p_revision: draftRevision }), context)
 }
 
 export function samplePackServerMissing(error: unknown) {
   return ['PGRST202', '42883'].includes((error as { cause?: { code?: string } } | null)?.cause?.code ?? '')
+}
+
+export function listChinaSampleWorkOrderVersions(draftId: string, orderId: string, kind: 'sample' | 'color') {
+  return diagnosticQuery<ChinaSampleWorkOrderVersion[]>('app', 'china_sample_work_order_versions', getSupabase().rpc('list_china_sample_work_order_versions', {
+    p_draft: draftId, p_order: orderId, p_kind: kind,
+  }))
 }
 
 export function validateSelectedSampleFiles(existing: readonly Pick<SamplePackFile, 'size'>[], files: readonly File[]) {
@@ -144,6 +154,18 @@ export function downloadSamplePackBlob(value: Blob, name: string) {
   const href = URL.createObjectURL(value)
   clickDownload(href, name)
   window.setTimeout(() => URL.revokeObjectURL(href), 60_000)
+}
+
+export async function downloadLegacySampleWorkOrder(value: string, name: string, verify: boolean) {
+  const url = new URL(value, window.location.href)
+  if (!['https:', 'http:', 'data:'].includes(url.protocol)) throw new Error('지원하지 않는 파일 주소입니다.')
+  const filename = safeSamplePackName(name)
+  if (!verify) { clickDownload(url.href, filename); return }
+  const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' })
+  if (!response.ok) throw new Error('작업지시서를 받지 못했습니다. 파일 주소를 확인해 주세요.')
+  const file = await response.blob()
+  if (!file.size || (url.protocol !== 'data:' && file.type.startsWith('text/html'))) throw new Error('작업지시서 파일을 읽지 못했습니다.')
+  downloadSamplePackBlob(file, filename)
 }
 
 export async function downloadSamplePackFile(file: SamplePackFile) {
