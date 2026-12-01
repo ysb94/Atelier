@@ -9,7 +9,7 @@ import {
 
 export const maxLiveProductEditBytes = 512 * 1024
 
-export function readLiveProductEditBody(req: IncomingMessage, length: number): Promise<unknown> {
+export function readLimitedJsonBody(req: IncomingMessage, length: number): Promise<unknown> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = []
     let bytes = 0

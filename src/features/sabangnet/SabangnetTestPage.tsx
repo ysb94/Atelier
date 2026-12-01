@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { useRenderWatch } from '@/lib/diagnostics/render-watch'
+import { SabangnetChannelDescriptionEdit } from './SabangnetChannelDescriptionEdit'
 import { SabangnetLiveProduct } from './SabangnetLiveProduct'
 import { SabangnetLiveProductEdit } from './SabangnetLiveProductEdit'
 import { SabangnetLiveReads } from './SabangnetLiveReads'
@@ -37,7 +38,7 @@ export function SabangnetTestPage() {
   useRenderWatch('SabangnetTestPage')
   const lookupTabsId = useId()
   const [activeTab, setActiveTab] = useState<LookupTab>('reads')
-  const [loading, setLoading] = useState<'live' | 'reads' | 'edit' | 'matrix' | null>(null)
+  const [loading, setLoading] = useState<'live' | 'reads' | 'edit' | 'matrix' | 'channel-malls' | 'channel-save' | null>(null)
   const lookupInProgress = useRef(false)
   const matrixRequest = useRef<AbortController | null>(null)
   const [liveCode, setLiveCode] = useState('')
@@ -195,7 +196,8 @@ export function SabangnetTestPage() {
                 <label className="grid gap-1.5">
                   사방넷 상품번호
                   <Input value={liveCode} onChange={event => { setLiveCode(event.target.value); setLiveResult(null); setLiveReadError(null) }}
-                    name="productCode" inputMode="numeric" autoComplete="off" disabled={!localDev || loading === 'live' || loading === 'edit'} />
+                    name="productCode" inputMode="numeric" autoComplete="off"
+                    disabled={!localDev || loading === 'live' || loading === 'edit' || loading === 'channel-malls' || loading === 'channel-save'} />
                 </label>
                 <Button type="submit" disabled={!localDev || Boolean(loading)}>
                   {loading === 'live' ? '운영 상품 조회 중…' : '운영 상품 조회'}
@@ -210,6 +212,12 @@ export function SabangnetTestPage() {
               {matrixResult === 'cancelled' && <p role="status" className="text-muted-foreground">전체 조회를 취소했습니다.</p>}
               {!localDev && <p className="text-muted-foreground">{liveErrors.unavailable}</p>}
               {liveReadError && <p role="alert" className="text-danger">{liveErrors[liveReadError]}</p>}
+              {localDev && liveResult && liveCode === String(liveResult.product.productCode) && (
+                <SabangnetChannelDescriptionEdit key={JSON.stringify([liveCode, liveResult.product.customProductCode])}
+                  product={liveResult.product} busy={loading !== null} loadingMalls={loading === 'channel-malls'}
+                  saving={loading === 'channel-save'} beginRequest={kind => beginLookup(kind === 'malls' ? 'channel-malls' : 'channel-save')}
+                  endRequest={endLookup} />
+              )}
             </CardContent>
           </Card>
           {matrixResult && matrixResult !== 'cancelled' && <SabangnetOrderMatrix result={matrixResult} />}

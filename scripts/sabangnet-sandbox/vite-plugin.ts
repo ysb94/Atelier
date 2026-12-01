@@ -22,8 +22,18 @@ import {
   liveProductPath,
   type LiveOrderChannels,
   type LiveProduct,
+  type LiveProductError,
   type LiveProductResult,
 } from '../../src/features/sabangnet/live-product-contract.ts'
+import {
+  liveChannelDescriptionPath,
+  liveChannelMallsPath,
+  maxLiveChannelDescriptionBytes,
+  type LiveChannelDescriptionError,
+  type LiveChannelDescriptionResult,
+  type LiveChannelMallsResult,
+} from '../../src/features/sabangnet/live-channel-description-contract.ts'
+import { parseLiveChannelDescription, readChannelMallGroups, verifyChannelDescriptionResponse } from './live-channel-description.ts'
 import { sandboxClaimResponseItems, sandboxOrderResponseItems } from './response-fields.ts'
 import { liveReadsPath, type LiveReadItem, type LiveReadsResult } from '../../src/features/sabangnet/live-read-contract.ts'
 import { liveReadResponse, planLiveReads } from './live-read.ts'
@@ -39,7 +49,7 @@ import {
   parseLiveProductEdit,
   planLiveProductEdit,
   productOptionNames,
-  readLiveProductEditBody,
+  readLimitedJsonBody,
   record,
   verifyLiveProductEdit,
 } from './live-product-edit.ts'
@@ -317,9 +327,17 @@ async function lookupLiveProduct(
     if (response.status === 404) return { error: 'not_found' }
     if (!response.ok) return { error: 'lookup' }
     const outer = record(await response.json())
+    if (options) {
+      const code = responseProductCode(outer?.code)
+      if (code === '401') return { error: 'authentication' }
+      if (code === '403') return { error: 'permission' }
+      if (code === '404') return { error: 'not_found' }
+      if ((code !== undefined && code !== '200') || outer?.success === false) return { error: 'lookup' }
+    }
     if (outer?.data === null) return { error: 'not_found' }
     const payload = outer && 'data' in outer ? record(outer.data) : outer
     if (!payload) return { error: 'response_format' }
+    if (options && payload.success === false) return { error: 'lookup' }
     const rows = Array.isArray(payload.results) ? payload.results
       : Object.hasOwn(payload, 'productCode') ? [payload] : undefined
     if (!rows) return { error: 'response_format' }
@@ -603,10 +621,79 @@ export async function readLiveOrderMatrix(
   }, redact, signal, wait)
 }
 
+function liveChannelApi(credentials: Credentials, accessToken: string, fetcher: typeof fetch) {
+  const headers = { Authorization: 'Bearer ' + accessToken, 'X-Svc-Acnt-Id': credentials.serviceAccountId }
+  return {
+    headers,
+    request: (path: string, body?: string) => fetcher(liveOrigin + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: body === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
+      body, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(outputTimeoutMs),
+    }),
+  }
+}
+
+export async function readLiveChannelMalls(
+  credentials: Credentials | undefined,
+  fetcher: typeof fetch = globalThis.fetch,
+  now: () => number = Date.now,
+): Promise<LiveChannelMallsResult> {
+  if (!credentials) return { error: 'not_configured' }
+  const session = await getAccessToken(credentials, 'live', fetcher, now)
+  if (!session) return { error: 'authentication' }
+  const api = liveChannelApi(credentials, session.accessToken, fetcher)
+  return readChannelMallGroups(api.request, createRedactor(credentials, session, false))
+}
+
+function channelProductLookupError(error: LiveProductError, byCustomCode: boolean): LiveChannelDescriptionError {
+  if (error === 'authentication' || error === 'permission') return error
+  if (error === 'not_found') return byCustomCode ? 'conflict' : 'not_found'
+  if (error === 'code_mismatch' || error === 'response_format') return 'conflict'
+  return 'lookup'
+}
+
+export async function saveLiveChannelDescription(
+  body: unknown,
+  loadCredentials: () => Credentials | undefined,
+  fetcher: typeof fetch = globalThis.fetch,
+  now: () => number = Date.now,
+): Promise<LiveChannelDescriptionResult> {
+  const patch = parseLiveChannelDescription(body)
+  if (!patch) return { error: 'invalid_input' }
+  const credentials = loadCredentials()
+  if (!credentials) return { error: 'not_configured' }
+  const session = await getAccessToken(credentials, 'live', fetcher, now)
+  if (!session) return { error: 'authentication' }
+  const { productCode, customProductCode, shopCode, detailHtml } = patch
+  const api = liveChannelApi(credentials, session.accessToken, fetcher)
+  const byProduct = await lookupLiveProduct(productCode, api.headers, fetcher, {})
+  if ('error' in byProduct) return { error: channelProductLookupError(byProduct.error, false) }
+  if (byProduct.product.customProductCode !== customProductCode) return { error: 'conflict' }
+  const byCustom = await lookupLiveProduct(productCode, api.headers, fetcher, { customProductCode })
+  if ('error' in byCustom) return { error: channelProductLookupError(byCustom.error, true) }
+  if (byCustom.product.customProductCode !== customProductCode) return { error: 'conflict' }
+
+  const available = await readChannelMallGroups(api.request, createRedactor(credentials, session, false))
+  if ('error' in available) return available
+  if (!available.malls.some(mall => mall.shopCode === shopCode)) {
+    return { error: available.partial ? 'lookup' : 'not_found', reason: '선택한 쇼핑몰을 사방넷 목록에서 확인하지 못했습니다.' }
+  }
+
+  try {
+    const result = await api.request('/v3/sb/channels-product', JSON.stringify({
+      products: [{ shopCode, customProductCode, productDetailDescription: detailHtml }],
+    }))
+    return await verifyChannelDescriptionResponse(result, patch)
+  } catch {
+    return { error: 'unverified', reason: '사방넷 응답으로 저장 여부를 확인하지 못했습니다.' }
+  }
+}
+
 function writeResult(
   res: ServerResponse,
   status: number,
-  result: SandboxProductResult | SandboxExamplesResult | LiveProductResult | LiveReadsResult | LiveProductEditResult | LiveOrderMatrixResult,
+  result: SandboxProductResult | SandboxExamplesResult | LiveProductResult | LiveReadsResult | LiveProductEditResult
+    | LiveOrderMatrixResult | LiveChannelMallsResult | LiveChannelDescriptionResult,
 ) {
   if (res.destroyed) return
   res.writeHead(status, {
@@ -630,6 +717,8 @@ const editErrorStatuses: Record<Extract<LiveProductEditResult, { error: string }
   lookup: 502,
 }
 
+const channelErrorStatuses: Record<LiveChannelDescriptionError, number> = { ...editErrorStatuses, unverified: 502 }
+
 export function sandboxProductMiddleware(
   load: () => Credentials | undefined,
   protocol: 'http' | 'https',
@@ -640,7 +729,8 @@ export function sandboxProductMiddleware(
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const path = req.url?.split('?', 1)[0]
     if (path !== sandboxProductPath && path !== sandboxExamplesPath && path !== liveProductPath
-      && path !== liveReadsPath && path !== liveProductEditPath && path !== liveOrderMatrixPath) return next()
+      && path !== liveReadsPath && path !== liveProductEditPath && path !== liveOrderMatrixPath
+      && path !== liveChannelMallsPath && path !== liveChannelDescriptionPath) return next()
     const {
       host, origin, 'sec-fetch-site': fetchSite, 'content-length': length,
       'transfer-encoding': encoding, 'content-type': contentType, 'content-encoding': contentEncoding,
@@ -650,19 +740,21 @@ export function sandboxProductMiddleware(
       || origin !== `${protocol}://${host}` || fetchSite !== 'same-origin') {
       return writeResult(res, 403, errorResult('unavailable'))
     }
-    const isEdit = path === liveProductEditPath
+    const isChannelEdit = path === liveChannelDescriptionPath
+    const hasJsonBody = path === liveProductEditPath || isChannelEdit
     if (req.method !== 'POST' || (path !== liveProductPath && path !== liveReadsPath && req.url !== path)
-      || encoding || (!isEdit && length && length !== '0')) {
+      || encoding || (!hasJsonBody && length && length !== '0')) {
       return writeResult(res, 405, errorResult('unavailable'))
     }
     let editBodyLength = 0
-    if (isEdit) {
+    if (hasJsonBody) {
       if (contentEncoding || !contentType || !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(contentType)) {
         return writeResult(res, 415, { error: 'invalid_input' })
       }
       if (!length || !/^[1-9][0-9]*$/.test(length)) return writeResult(res, 400, { error: 'invalid_input' })
       editBodyLength = Number(length)
-      if (editBodyLength > maxLiveProductEditBytes) return writeResult(res, 413, { error: 'invalid_input' })
+      const limit = isChannelEdit ? maxLiveChannelDescriptionBytes : maxLiveProductEditBytes
+      if (editBodyLength > limit) return writeResult(res, 413, { error: 'invalid_input' })
     }
     let productCode = ''
     if (path === liveProductPath) {
@@ -687,9 +779,17 @@ export function sandboxProductMiddleware(
           res.off('close', disconnect)
         }
       }
-      if (isEdit) {
-        const body = await readLiveProductEditBody(req, editBodyLength)
+      if (path === liveChannelMallsPath) {
+        const result = await readLiveChannelMalls(loadLive(), fetcher)
+        return writeResult(res, 'error' in result ? channelErrorStatuses[result.error] : 200, result)
+      }
+      if (hasJsonBody) {
+        const body = await readLimitedJsonBody(req, editBodyLength)
         if (req.aborted || res.destroyed) return
+        if (isChannelEdit) {
+          const result = await saveLiveChannelDescription(body, loadLive, fetcher)
+          return writeResult(res, 'error' in result ? channelErrorStatuses[result.error] : 200, result)
+        }
         const result = await editLiveProduct(body, loadLive, fetcher)
         return writeResult(res, 'error' in result ? editErrorStatuses[result.error] : 200, result)
       }

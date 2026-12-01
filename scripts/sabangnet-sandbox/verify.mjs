@@ -10,6 +10,7 @@ import { compare, genSaltSync } from 'bcryptjs'
 import {
   editLiveProduct,
   parseSandboxCredentials,
+  readLiveChannelMalls,
   readLiveCredentials,
   readLiveOrderMatrix,
   readLiveProduct,
@@ -19,7 +20,11 @@ import {
   readSandboxProduct,
   sabangnetSandboxPlugin,
   sandboxProductMiddleware,
+  saveLiveChannelDescription,
 } from './vite-plugin.ts'
+import {
+  liveChannelDescriptionPath, liveChannelMallsPath, maxLiveChannelDescriptionBytes,
+} from '../../src/features/sabangnet/live-channel-description-contract.ts'
 import { editableLiveProductCode, liveProductEditPath } from '../../src/features/sabangnet/live-product-edit-contract.ts'
 import { maxLiveProductEditBytes } from './live-product-edit.ts'
 import { liveProductPath } from '../../src/features/sabangnet/live-product-contract.ts'
@@ -1147,6 +1152,201 @@ test('order matrix middleware rejects body and query parameters and aborts upstr
   assert.equal(tokens, 1)
   assert.equal(orders, 1)
   assert.equal(active.res.listenerCount('close'), 0)
+})
+
+const channelPatch = {
+  productCode: '000777', customProductCode: 'mock&item+1', shopCode: 'shop0077',
+  detailHtml: '  <p>예제 설명 &amp; 테스트</p>\n',
+}
+const channelProduct = {
+  productCode: channelPatch.productCode, customProductCode: channelPatch.customProductCode, status: true, productName: '예제',
+}
+const vendorMall = { shopCode: channelPatch.shopCode, shopName: '예제 몰' }
+
+function channelMallsFixture() {
+  return [
+    Response.json({ code: 400, data: { totalCount: 0, malls: null } }, { status: 400 }),
+    Response.json({ code: 200, data: { totalCount: 1, malls: [{ ...vendorMall, accessToken: token }] } }),
+    Response.json({ totalCount: 1, malls: [{ ...vendorMall, shopCode: 'shop0088', shopName: '해외 몰' }] }),
+  ]
+}
+
+function channelSaveFixture(final) {
+  return [
+    Response.json({ access_token: token }),
+    Response.json({ code: 200, data: { results: [channelProduct] } }),
+    Response.json({ code: 200, data: { results: [channelProduct] } }),
+    ...channelMallsFixture(),
+    final,
+  ]
+}
+
+function channelAckFixture(mode, row = {}, counts = {}) {
+  return {
+    totalCount: 1, successCount: 1, failCount: 0, ...counts,
+    results: [{ shopCode: channelPatch.shopCode, customProductCode: channelPatch.customProductCode, status: true, mode, ...row }],
+  }
+}
+
+test('channel malls use only the three account mall GETs, including the documented empty 400', async () => {
+  const upstream = mockUpstream([Response.json({ access_token: token }), ...channelMallsFixture()])
+  const list = await readLiveChannelMalls(liveCredentials, upstream.fetcher, () => timestamp)
+  assert.deepEqual(list, { partial: false, malls: [vendorMall, { shopCode: 'shop0088', shopName: '해외 몰' }] })
+  assert.deepEqual(upstream.requests.slice(1).map(({ input, init }) => [input, init.method, init.body]), [
+    ['https://api.sabangnet.co.kr/v3/sb/mall/CHOP', 'GET', undefined],
+    ['https://api.sabangnet.co.kr/v3/sb/mall/SHOP', 'GET', undefined],
+    ['https://api.sabangnet.co.kr/v3/sb/mall/GLOBAL', 'GET', undefined],
+  ])
+})
+
+test('channel malls preserve verified groups, reject code/name conflicts and report total failure', async () => {
+  const [empty, shop] = channelMallsFixture()
+  const malformed = Response.json({ code: 400, data: { totalCount: 0 } }, { status: 400 })
+  const limited = mockUpstream([Response.json({ access_token: token }), malformed, shop, new Response(null, { status: 403 })])
+  assert.deepEqual(await readLiveChannelMalls(liveCredentials, limited.fetcher), { malls: [vendorMall], partial: true })
+  const conflicts = mockUpstream([
+    Response.json({ access_token: token }), empty, channelMallsFixture()[1],
+    Response.json({ totalCount: 1, malls: [{ ...vendorMall, shopName: '다른 몰' }] }),
+  ])
+  assert.deepEqual(await readLiveChannelMalls(liveCredentials, conflicts.fetcher), { malls: [], partial: true })
+  const denied = mockUpstream([Response.json({ access_token: token }), ...Array.from({ length: 3 }, () => new Response(null, { status: 403 }))])
+  assert.deepEqual(await readLiveChannelMalls(liveCredentials, denied.fetcher), { error: 'permission' })
+})
+
+test('channel description checks both product keys and writes exactly the shopping mall description once', async () => {
+  for (const mode of ['I', 'U']) {
+    const ack = channelAckFixture(mode)
+    const response = Response.json(mode === 'I' ? { code: 200, data: ack } : ack)
+    const upstream = mockUpstream(channelSaveFixture(response))
+    const saved = await saveLiveChannelDescription(channelPatch, () => liveCredentials, upstream.fetcher)
+    assert.deepEqual(saved, {
+      status: mode === 'I' ? 'registered' : 'updated', productCode: channelPatch.productCode,
+      customProductCode: channelPatch.customProductCode, shopCode: channelPatch.shopCode,
+    })
+    const calls = upstream.requests.map(({ input, init }) => ({ url: new URL(input), ...init }))
+    assert.deepEqual(calls.map(({ url, method }) => [url.origin, url.pathname, method]), [
+      ['https://api.sabangnet.co.kr', '/oauth2/token', 'POST'],
+      ['https://api.sabangnet.co.kr', '/v3/sb/product', 'GET'],
+      ['https://api.sabangnet.co.kr', '/v3/sb/product', 'GET'],
+      ['https://api.sabangnet.co.kr', '/v3/sb/mall/CHOP', 'GET'],
+      ['https://api.sabangnet.co.kr', '/v3/sb/mall/SHOP', 'GET'],
+      ['https://api.sabangnet.co.kr', '/v3/sb/mall/GLOBAL', 'GET'],
+      ['https://api.sabangnet.co.kr', '/v3/sb/channels-product', 'POST'],
+    ])
+    assert.deepEqual([...calls[1].url.searchParams], [['productCode', channelPatch.productCode]])
+    assert.deepEqual([...calls[2].url.searchParams], [['customProductCode', channelPatch.customProductCode]])
+    assert.deepEqual(JSON.parse(calls[6].body), {
+      products: [{ shopCode: channelPatch.shopCode, customProductCode: channelPatch.customProductCode,
+        productDetailDescription: channelPatch.detailHtml }],
+    })
+    assert.equal(calls[6].redirect, 'error')
+  }
+})
+
+test('channel description blocks wrong product or mall inputs before any vendor write', async () => {
+  for (const body of [
+    { ...channelPatch, arbitraryField: 'x' }, { ...channelPatch, productCode: '777,888' },
+    { ...channelPatch, productCode: 777 }, { ...channelPatch, shopCode: '/mall/SHOP' },
+    { ...channelPatch, detailHtml: '  ' },
+  ]) {
+    assert.deepEqual(await saveLiveChannelDescription(body, () => assert.fail('Credentials loaded for invalid input')), { error: 'invalid_input' })
+  }
+  for (const [alter, expected, count] of [
+    [responses => { responses[1] = Response.json({ results: [{ ...channelProduct, customProductCode: 'other' }] }) }, 'conflict', 2],
+    [responses => { responses[2] = Response.json({ results: [{ ...channelProduct, productCode: '777' }] }) }, 'conflict', 3],
+    [responses => { responses[2] = Response.json({ results: [channelProduct, channelProduct] }) }, 'conflict', 3],
+    [responses => { responses[2] = Response.json({ code: 403, data: { results: [channelProduct] } }) }, 'permission', 3],
+    [responses => { responses[4] = Response.json({ totalCount: 0, malls: [] }) }, 'not_found', 6],
+    [responses => { responses[4] = new Response(null, { status: 503 }) }, 'lookup', 6],
+  ]) {
+    const responses = channelSaveFixture(undefined)
+    alter(responses)
+    const upstream = mockUpstream(responses)
+    assert.equal((await saveLiveChannelDescription(channelPatch, () => liveCredentials, upstream.fetcher)).error, expected)
+    assert.equal(upstream.requests.length, count)
+    assert.ok(upstream.requests.every(({ input }) => !input.endsWith('/channels-product')))
+  }
+})
+
+test('channel description distinguishes rejection and uncertain responses and never retransmits', async () => {
+  const deniedAck = channelAckFixture('U', { status: false, errorMessage: token }, { successCount: 0, failCount: 1 })
+  for (const [final, expected] of [
+    [Response.json({ code: 400, data: deniedAck }, { status: 400 }), 'vendor_rejected'],
+    [new Response(null, { status: 403 }), 'permission'],
+    [new Response(null, { status: 401 }), 'authentication'],
+    [Response.json({ data: { ...channelAckFixture('U'), results: [] } }), 'unverified'],
+    [Response.json(channelAckFixture('U', { shopCode: 'shop9999' })), 'unverified'],
+    [Response.json(channelAckFixture('U', { customProductCode: 'other' })), 'unverified'],
+    [Response.json(channelAckFixture('OTHER')), 'unverified'],
+    [Response.json(channelAckFixture('U', {}, { failCount: 1 })), 'unverified'],
+    [Response.json(deniedAck, { status: 408 }), 'unverified'],
+    [new Response(null, { status: 429 }), 'unverified'],
+    [new Response('{', { status: 200 }), 'unverified'],
+    [new DOMException('Mock timeout', 'TimeoutError'), 'unverified'],
+  ]) {
+    const upstream = mockUpstream(channelSaveFixture(final))
+    const result = await saveLiveChannelDescription(channelPatch, () => liveCredentials, async (...args) => {
+      const response = await upstream.fetcher(...args)
+      if (response instanceof Error) throw response
+      return response
+    })
+    assert.equal(result.error, expected)
+    assert.equal(upstream.requests.filter(({ input }) => input.endsWith('/channels-product')).length, 1)
+    assert.equal(upstream.requests.length, 7)
+    assert.ok(!JSON.stringify(result).includes(token))
+  }
+})
+
+test('channel routes enforce local POST, JSON limits and a shared busy lock while a save is active', async () => {
+  const upstream = mockUpstream(channelSaveFixture(Response.json(channelAckFixture('U'))))
+  let settingsReads = 0
+  const handler = sandboxProductMiddleware(
+    () => assert.fail('Sandbox settings read'), 'http', upstream.fetcher, () => {
+      settingsReads++
+      return liveCredentials
+    },
+  )
+  const body = JSON.stringify(channelPatch)
+  const headers = { host: 'localhost:5173', origin: 'http://localhost:5173', 'sec-fetch-site': 'same-origin' }
+  const json = { ...headers, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) }
+  function start(overrides = {}) {
+    const req = Object.assign(new PassThrough(), {
+      url: liveChannelDescriptionPath, method: 'POST', socket: { remoteAddress: '127.0.0.1' }, headers: json,
+      ...overrides,
+    })
+    const result = {}
+    const done = handler(req, {
+      writeHead(status, responseHeaders) { Object.assign(result, { status, responseHeaders }) },
+      end(body) { result.body = JSON.parse(body) },
+    }, () => assert.fail('Channel request delegated')).then(() => result)
+    return { req, done }
+  }
+  for (const [overrides, status] of [
+    [{ url: liveChannelDescriptionPath + '?shopCode=shop0077' }, 405],
+    [{ url: liveChannelMallsPath + '?group=SHOP', headers }, 405],
+    [{ url: liveChannelMallsPath }, 405],
+    [{ method: 'GET' }, 405],
+    [{ socket: { remoteAddress: '10.0.0.1' } }, 403],
+    [{ headers: { ...json, 'sec-fetch-site': 'same-site' } }, 403],
+    [{ headers: { ...json, 'transfer-encoding': 'chunked' } }, 405],
+    [{ headers }, 415],
+    [{ headers: { ...json, 'content-length': String(maxLiveChannelDescriptionBytes + 1) } }, 413],
+  ]) assert.equal((await start(overrides).done).status, status)
+  const invalidBody = start()
+  invalidBody.req.end('!'.repeat(Buffer.byteLength(body)))
+  assert.equal((await invalidBody.done).status, 400)
+  assert.equal(settingsReads, 0)
+  const active = start()
+  for (const overlap of [start(), start({ url: liveChannelMallsPath, headers })]) {
+    assert.equal((await overlap.done).status, 409)
+  }
+  active.req.end(body)
+  const result = await active.done
+  assert.equal(result.status, 200)
+  assert.equal(result.responseHeaders['Cache-Control'], 'no-store')
+  assert.equal(result.body.status, 'updated')
+  assert.equal(upstream.requests.filter(({ input }) => input.endsWith('/channels-product')).length, 1)
+  assert.equal(settingsReads, 1)
 })
 
 test('the Vite plugin is registered as a dev-server-only middleware', () => {

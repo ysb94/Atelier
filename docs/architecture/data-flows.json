@@ -144,6 +144,23 @@
     ]
   },
   {
+    "id": "sabangnet-live-channel-description",
+    "label": "사방넷TEST 쇼핑몰별 상세설명 등록·수정",
+    "origin": "운영 상품 단건 조회에서 받은 사방넷 품번·상품명·자체상품코드와 공식 쇼핑몰 목록의 쇼핑몰 코드·이름을 사용한다. 쇼핑몰 상세설명 원문은 사용자가 입력한다. 기존 쇼핑몰별 HTML 조회는 공식 API에서 제공하지 않는다.",
+    "write": "로컬 개발 화면에서 창을 열면 /__atelier-sabangnet-live/channel-malls로 쇼핑몰 목록을 조회한다. 전송 버튼을 눌렀을 때 /__atelier-sabangnet-live/channel-description에 대상 품번과 자체상품코드·쇼핑몰 코드·입력한 상세 HTML을 보낸다. UTF-8 JSON 요청 전체 한도는 512 KiB다. 서버가 현재 상품을 대조하고 공식 상품 등록·수정 API의 채널 상세설명 필드에 자체상품코드·쇼핑몰 코드·HTML을 전달한다.",
+    "propagation": "운영 상품 단건 조회 폼 아래에서 쇼핑몰별 상세설명등록 창을 연다. 사방넷 API 응답의 I는 등록, U는 수정으로 표시하고 응답이 확정되지 않으면 확인 불가로 안내한다. 사방넷 판매채널별 상품관리에서 해당 상세설명을 확인한다. 상품 공통 상세 HTML 수정과 쇼핑몰 송신은 별도의 업무 경로다.",
+    "copies": "쇼핑몰 목록, 입력 원문 및 전송 결과는 현재 상품의 편집 화면 상태에 둔다. HTML의 입력 공백을 그대로 전송하고 화면에서는 코드 텍스트로 다룬다.",
+    "reason": "사용자가 선택한 쇼핑몰의 상품 상세설명을 입력한 HTML로 등록하거나 수정하기 위해서다.",
+    "resources": ["external:api.sabangnet.co.kr"],
+    "evidence": [
+      "scripts/sabangnet-sandbox/vite-plugin.ts",
+      "scripts/sabangnet-sandbox/live-channel-description.ts",
+      "src/features/sabangnet/live-channel-description-contract.ts",
+      "src/features/sabangnet/SabangnetTestPage.tsx",
+      "src/features/sabangnet/SabangnetChannelDescriptionEdit.tsx"
+    ]
+  },
+  {
     "id": "sabangnet-live-order-matrix",
     "label": "사방넷TEST 최근 6개월 주문 상품코드 전체 조회",
     "origin": "사방넷 운영 주문 API의 서울 기준 최근 6개월 주문에서 사방넷 상품번호(SB_PRD_CD), 쇼핑몰명(SHOP_NM), 쇼핑몰 상품코드(SHOP_PRD_CD)를 읽는다.",
