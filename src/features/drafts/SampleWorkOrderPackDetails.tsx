@@ -17,8 +17,8 @@ function SampleWorkOrderPackFile({ file, busy, onDownload }: { file: SamplePackF
   </li>
 }
 
-export function SampleWorkOrderPackDetails({ id, label, showBulk = false, initiallyExpanded = false }: { id: string; label: string; showBulk?: boolean; initiallyExpanded?: boolean }) {
-  const [expandedId, setExpandedId] = useState<string | null>(initiallyExpanded ? id : null)
+export function SampleWorkOrderPackDetails({ id, label, showBulk = false }: { id: string; label: string; showBulk?: boolean }) {
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const bulk = useSamplePackDownload()

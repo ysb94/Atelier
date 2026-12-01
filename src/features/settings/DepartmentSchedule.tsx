@@ -1,3 +1,4 @@
+import { profileDepartmentLabel } from '@/lib/company/department-organization'
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
@@ -19,7 +20,7 @@ export function useDepartmentSchedule(month: string, visible: boolean, active: b
   })
   const rows = authorized && visible && !query.isError && query.data?.ready ? query.data.rows : emptyList<DepartmentAbsence>()
   const entries = useMemo(() => departmentAbsenceIndex(rows, month, search), [rows, month, search])
-  return { entries, authorized, department: profile?.departmentName || '같은 부서', loading: enabled && query.isPending,
+  return { entries, authorized, department: profileDepartmentLabel(profile, '같은 부서'), loading: enabled && query.isPending,
     failed: enabled && query.isError, pending: enabled && query.data?.ready === false, fetching: query.isFetching, refresh: query.refetch }
 }
 type Schedule = ReturnType<typeof useDepartmentSchedule>

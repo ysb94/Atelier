@@ -1,3 +1,4 @@
+import { departmentDisplayName } from '@/lib/company/department-organization'
 import { useId, useMemo, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -69,6 +70,7 @@ function ContactPicker({ departmentName, members, selected, disabled, onChange }
 }
 
 function PolicyRow({ department, members, policy, canEdit }: { department: Department; members: OrgChartMember[]; policy: DepartmentWorkforcePolicy; canEdit: boolean }) {
+  const departmentLabel = departmentDisplayName(department)
   const [mode, setMode] = useState(policy.mode)
   const [from, setFrom] = useState(policy.trackingStart ?? '2026-11-02')
   const [contacts, setContacts] = useState(policy.contactIds)
@@ -97,16 +99,16 @@ function PolicyRow({ department, members, policy, canEdit }: { department: Depar
     finally { setBusy(false) }
   }
   return <tr className="border-t border-border align-top">
-    <td className="px-4 py-3 font-medium">{department.name}<small className="mt-1 block font-normal text-muted-foreground">소속 직원 {members.length}명 · 신규·이동 직원 자동 적용</small></td>
+    <td className="px-4 py-3 font-medium">{departmentLabel}<small className="mt-1 block font-normal text-muted-foreground">소속 직원 {members.length}명 · 신규·이동 직원 자동 적용</small></td>
     <td className="px-4 py-3"><Badge variant="outline">{LABELS[policy.mode]}</Badge></td>
-    <td className="px-4 py-3"><Select aria-label={`${department.name} 관리 방식`} value={mode} disabled={!canEdit || busy} onChange={event => {
+    <td className="px-4 py-3"><Select aria-label={`${departmentLabel} 관리 방식`} value={mode} disabled={!canEdit || busy} onChange={event => {
       const next = event.target.value as DepartmentWorkforcePolicy['mode']
       setMode(next); setNotice('')
       if (next === 'head-office' && policy.mode !== 'head-office') setFrom(koreaDateKey())
     }}>{Object.entries(LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></td>
-    <td className="px-4 py-3">{mode === 'head-office' ? <Input aria-label={`${department.name} 본사 근태 시작일`} type="date" value={from} min={policy.mode === 'head-office' ? '2026-11-02' : koreaDateKey()} disabled={!canEdit || busy} onChange={event => setFrom(event.target.value)} /> : <span className="text-muted-foreground">본사 근태 미사용</span>}</td>
+    <td className="px-4 py-3">{mode === 'head-office' ? <Input aria-label={`${departmentLabel} 본사 근태 시작일`} type="date" value={from} min={policy.mode === 'head-office' ? '2026-11-02' : koreaDateKey()} disabled={!canEdit || busy} onChange={event => setFrom(event.target.value)} /> : <span className="text-muted-foreground">본사 근태 미사용</span>}</td>
     <td className="px-4 py-3 text-xs text-muted-foreground">
-      {mode === 'external' ? <ContactPicker departmentName={department.name} members={members} selected={chosen} disabled={!canEdit || busy} onChange={ids => { setContacts(ids); setNotice('') }} /> : mode === 'local' ? '직원 명부 유지 · 해당 현장에서 관리' : '본사 출퇴근·연차 관리'}
+      {mode === 'external' ? <ContactPicker departmentName={departmentLabel} members={members} selected={chosen} disabled={!canEdit || busy} onChange={ids => { setContacts(ids); setNotice('') }} /> : mode === 'local' ? '직원 명부 유지 · 해당 현장에서 관리' : '본사 출퇴근·연차 관리'}
     </td>
     <td className="px-4 py-3"><Button size="sm" disabled={!canEdit || !changed || busy} onClick={() => void save()}>{busy ? '저장 중…' : '저장'}</Button>{error && <p role="alert" className="mt-2 max-w-64 text-xs text-danger">{error}</p>}{notice && <p role="status" className="mt-2 text-xs text-muted-foreground">{notice}</p>}</td>
   </tr>
@@ -126,7 +128,7 @@ export function WorkforceManagementPanel({ members, departments, canEdit }: { me
     const people = members.filter(member => member.departmentId === department.id)
     return { department, people, policy: policies.find(item => item.departmentId === department.id) ?? { departmentId: department.id, mode: fallback === 'logistics' ? 'local' : fallback, trackingStart: null, contactIds: [], version: 0 } }
   }), [departments, members, policies])
-  const visible = rows.filter(({ department, policy }) => (filter === 'all' || policy.mode === filter) && department.name.includes(search.trim()))
+  const visible = rows.filter(({ department, policy }) => (filter === 'all' || policy.mode === filter) && (departmentDisplayName(department).includes(search.trim()) || department.name.includes(search.trim())))
   const contactCount = rows.filter(row => row.policy.mode === 'external')
     .reduce((sum, row) => sum + row.people.filter(member => row.policy.contactIds.includes(member.id)).length, 0)
   const error = query.error || management?.error

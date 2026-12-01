@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { listDepartments, listOrgChartMembers, type Department, type OrgChartMember } from '@/lib/supabase/profiles'
 import { emptyList } from '@/lib/utils'
+import { departmentLabels } from '@/lib/company/department-organization'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { sharedReadPolicy, readPollInterval } from '@/lib/query/shared-read-policy'
 import { useAuth } from '@/lib/supabase/auth'
@@ -73,7 +74,7 @@ export function useOpsDirectory(scope: 'all' | 'head-office' | 'personnel' = 'al
     return needsEnrollment ? filtered.map(member => ({ ...member, attendanceTrackedFrom: attendanceTrackingStart(member.hireDate, member.attendanceTrackedFrom, enrollmentById.get(member.id)) })) : filtered
   }, [sourceMembers, scope, workforce, needsEnrollment, enrollmentQuery.isPending, enrollmentError, enrollmentById])
   const departmentNames = useMemo(
-    () => new Map(departments.map((dept) => [dept.id, dept.name])),
+    () => departmentLabels(departments),
     [departments],
   )
   const departmentName = useCallback(

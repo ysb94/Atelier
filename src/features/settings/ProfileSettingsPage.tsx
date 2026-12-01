@@ -1,3 +1,4 @@
+import { profileDepartmentLabel } from '@/lib/company/department-organization'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { HomeAttendanceSummary } from '@/features/home/HomeAttendanceSummary'
 import { LateArrivalHeaderButton } from '@/features/home/LateArrivalClockIn'
@@ -199,7 +200,7 @@ function ProfileSettingsContent() {
               <div className="space-y-1.5">
                 <p className="text-sm font-medium">팀</p>
                 <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm">
-                  {profile?.departmentName || '팀 미정'}
+                  {profileDepartmentLabel(profile, '팀 미정')}
                 </p>
               </div>
               <div className="space-y-1.5">

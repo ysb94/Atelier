@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import { NavLink, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   Building2,
@@ -14,9 +14,10 @@ import { CompanyAiAssistant } from '@/components/ai/CompanyAiAssistant'
 import { useAuth } from '@/lib/supabase/auth'
 import { useNavigationPreviewProfile } from '@/lib/company/developer-preview-context'
 import { cn, emptyList } from '@/lib/utils'
-import { RELEASE_HOME, SHARED_DRAFTS_PATH } from '@/lib/company/release-access'
+import { RELEASE_HOME } from '@/lib/company/release-access'
+import { canPreviewProfile } from '@/lib/company/profile-preview'
+import { readImpersonationState } from '@/lib/supabase/impersonation'
 import { listDepartments, type Department } from '@/lib/supabase/profiles'
-import { departmentGroups } from '@/lib/company/department-organization'
 import { ReleaseAccessProvider, useReleaseAccess } from './release-access-context'
 import { ReleasePageGate } from './ReleasePageGate'
 import { ImpersonationViewRestore } from './ImpersonationViewRestore'
@@ -26,7 +27,6 @@ import {
   companyNavItemActive,
   companyTopNavForProfile,
   insertMissingDepartmentGroups,
-  sharedDraftsGroup,
   type CompanyNavItem,
 } from './company-workspace-nav'
 import { WorkspaceHeaderActions } from './WorkspaceHeaderActions'
@@ -80,12 +80,13 @@ export function CompanyLayout() {
 
 function CompanyReleasedLayout() {
   const { scope } = useReleaseAccess()
-  const { email, profile, signOut } = useAuth()
-  const navigationProfile = useNavigationPreviewProfile(profile)
+  const { profile, session } = useAuth()
+  const stored = readImpersonationState()
+  const switchingAccount = Boolean(stored && session?.user.id === stored.targetId && session.user.id !== stored.operatorId)
   const departmentsQuery = useQuery({
-    queryKey: ['departments', 'active'],
+    queryKey: ['departments', 'active', profile?.id, profile?.companyId],
     queryFn: () => listDepartments(true),
-    enabled: scope.unrestricted || (navigationProfile?.status === 'active' && Boolean(navigationProfile.departmentId)),
+    enabled: scope.unrestricted || canPreviewProfile(profile, session?.user.email ?? null) || switchingAccount,
   })
   useEffect(() => {
     if (departmentsQuery.error) console.warn('[sidebar] 부서 목록 조회 실패', departmentsQuery.error)
@@ -93,36 +94,31 @@ function CompanyReleasedLayout() {
   const departments = departmentsQuery.data ?? emptyList<Department>()
   return (
     <div className="flex h-full min-h-0">
-      <CompanySidebar departments={departments} navigationProfile={navigationProfile} email={email} profile={profile} signOut={signOut} />
+      <CompanySidebar departments={departments} />
       <CompanyWorkspaceMain departments={departments} />
       {scope.unrestricted && <CompanyAiAssistant />}
     </div>
   )
 }
 
-function CompanySidebar({ departments, navigationProfile, email, profile, signOut }: {
-  departments: Department[]
-  navigationProfile: ReturnType<typeof useNavigationPreviewProfile>
-} & Pick<ReturnType<typeof useAuth>, 'email' | 'profile' | 'signOut'>) {
+function CompanySidebar({ departments }: { departments: Department[] }) {
   const location = useLocation()
+  const { email, profile, signOut } = useAuth()
   const { scope, materialNudgeViewer } = useReleaseAccess()
+  const navigationProfile = useNavigationPreviewProfile(profile)
   const companyTopNav = useMemo(() => companyTopNavForProfile(navigationProfile), [navigationProfile])
   const [openTitles, setOpenTitles] = useState<Set<string>>(() => new Set())
-  const [preferredDraftsGroup, setPreferredDraftsGroup] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const navGroups = useMemo(() => {
-    const departmentId = navigationProfile?.departmentId
-    const organization = departmentGroups(departments).find(group => group.root?.id === departmentId || group.parts.some(part => part.record.id === departmentId))
-    const groups = companyNavGroupsForProfile(navigationProfile, materialNudgeViewer, organization?.name)
+    const groups = companyNavGroupsForProfile(navigationProfile, materialNudgeViewer, navigationProfile?.departmentOrganizationName ?? undefined)
     if (!scope.unrestricted) return groups
     return insertMissingDepartmentGroups(groups, departments)
   }, [navigationProfile, scope.unrestricted, departments, materialNudgeViewer])
-  const activeDraftsGroup = sharedDraftsGroup(navGroups, preferredDraftsGroup)
   const flatNavItems = useMemo(
     () => [
       ...companyTopNav.map((item) => ({ ...item, tip: item.label })),
       ...navGroups.flatMap((group) =>
-        group.items.filter(item => item.to !== SHARED_DRAFTS_PATH || group.title === activeDraftsGroup).map((item) => ({
+        group.items.map((item) => ({
           ...item,
           tip:
             group.title === item.label
@@ -131,12 +127,12 @@ function CompanySidebar({ departments, navigationProfile, email, profile, signOu
         })),
       ),
     ],
-    [navGroups, companyTopNav, activeDraftsGroup],
+    [navGroups, companyTopNav],
   )
 
   useEffect(() => {
     const active = navGroups.find((group) =>
-      companyGroupIsActive(group, location.pathname, activeDraftsGroup),
+      companyGroupIsActive(group, location.pathname),
     )
     if (!active) return
     setOpenTitles((prev) => {
@@ -145,7 +141,7 @@ function CompanySidebar({ departments, navigationProfile, email, profile, signOu
       next.add(active.title)
       return next
     })
-  }, [location.pathname, navGroups, activeDraftsGroup])
+  }, [location.pathname, navGroups])
 
   function toggleGroup(title: string) {
     setOpenTitles((prev) => {
@@ -264,16 +260,8 @@ function CompanySidebar({ departments, navigationProfile, email, profile, signOu
                 </NavLink>
               ))
           : navGroups.map((group, groupIndex) => {
-              const directItem = group.standalone ? group.items[0] : undefined
-              if (directItem) {
-                return (
-                  <div key={group.title} className={cn(groupIndex > 0 && 'mt-2')}>
-                    <NavItem item={directItem} collapsed={false} pathname={location.pathname} />
-                  </div>
-                )
-              }
               const open = openTitles.has(group.title)
-              const active = companyGroupIsActive(group, location.pathname, activeDraftsGroup)
+              const active = companyGroupIsActive(group, location.pathname)
               return (
                 <div
                   key={group.title}
@@ -311,8 +299,6 @@ function CompanySidebar({ departments, navigationProfile, email, profile, signOu
                           item={item}
                           collapsed={false}
                           pathname={location.pathname}
-                          activeGroup={item.to !== SHARED_DRAFTS_PATH || group.title === activeDraftsGroup}
-                          onSelect={item.to === SHARED_DRAFTS_PATH ? () => setPreferredDraftsGroup(group.title) : undefined}
                         />
                       ))
                     : null}
@@ -412,24 +398,19 @@ function NavItem({
   item,
   collapsed,
   pathname,
-  activeGroup = true,
-  onSelect,
 }: {
   item: CompanyNavItem
   collapsed: boolean
   pathname: string
-  activeGroup?: boolean
-  onSelect?: () => void
 }) {
   const Icon = item.icon
-  const active = activeGroup && companyNavItemActive(item.to, pathname, item.end)
+  const active = companyNavItemActive(item.to, pathname, item.end)
   return (
-    <Link
+    <NavLink
       to={item.to}
-      onClick={onSelect}
-      aria-current={active ? 'page' : undefined}
+      end={item.end}
       title={collapsed ? item.label : undefined}
-      className={
+      className={() =>
         cn(
           'flex items-center rounded-md transition-colors',
           collapsed ? 'justify-center p-2.5' : 'gap-2.5 px-2.5 py-2 text-sm',
@@ -441,6 +422,6 @@ function NavItem({
     >
       <Icon className="size-4 shrink-0" aria-label={collapsed ? item.label : undefined} />
       {collapsed ? null : item.label}
-    </Link>
+    </NavLink>
   )
 }

@@ -36,14 +36,11 @@ const workTabs: { value: WorkTab; label: string }[] = [
   { value: 'outbound', label: '출고작업' },
 ]
 
-export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived, sampleWorkflow, pendingAssignmentDraftIds, sampleNoticeId, priceDrafts, brandById }: {
-  children: (scope: { assigneeId: string | null; eligibleAssigneeIds: ReadonlySet<string> | null }) => ReactNode
+export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived, priceDrafts, brandById }: {
+  children: (scope: { assigneeId: string | null }) => ReactNode
   workloads?: readonly ChinaAssigneeWorkload[]
   unchecked: ReadonlyMap<string, number>
   unreceived: number
-  sampleWorkflow: boolean
-  pendingAssignmentDraftIds?: readonly string[]
-  sampleNoticeId?: string
   priceDrafts?: readonly ProductDraft[]
   brandById?: ReadonlyMap<string, { name: string }>
 }) {
@@ -83,8 +80,6 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   const workloadsById = new Map(workloads?.map(workload => [workload.profileId, workload]))
   const materialUnchecked = new Map<string, number>()
   const assigneeIds = new Set(assignees.map(row => row.profileId))
-  const eligibleAssigneeIds = assigneesQuery.isSuccess && activeAssigneeIds
-    ? new Set([...assigneeIds].filter(id => activeAssigneeIds.has(id))) : null
   let newMaterials = 0
   let unreadMaterials = 0
   let completedMaterials = 0
@@ -113,9 +108,8 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
     return unread > 0 ? { ...tab, aboveCount: unread } : tab
   })
   const assigneeTabs: FilterTab<string>[] = [
-    { value: NEW_ASSIGNEE, label: isMaterials ? '새로운 자재요청' : '샘플 현황',
-      parenCount: isMaterials ? newMaterials : sampleWorkflow ? new Set(pendingAssignmentDraftIds).size : unreceived },
-    ...assignees.filter(row => isMaterials || !sampleWorkflow || !eligibleAssigneeIds || eligibleAssigneeIds.has(row.profileId)).map(row => {
+    { value: NEW_ASSIGNEE, label: isMaterials ? '새로운 자재요청' : '새로운 작업지시서', parenCount: isMaterials ? newMaterials : unreceived },
+    ...assignees.map(row => {
       const pending = (isMaterials ? materialUnchecked : unchecked).get(row.profileId) ?? 0
       const label = names.get(row.profileId) || '담당자'
       const counts = workloadsById.get(row.profileId)
@@ -162,7 +156,6 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   useEffect(() => {
     if (!assignees.some(row => row.profileId === assigneeTab) && assigneeTab !== NEW_ASSIGNEE) setAssigneeTab(NEW_ASSIGNEE)
   }, [assignees, assigneeTab])
-  useEffect(() => { if (sampleNoticeId) setWorkTab('orders') }, [sampleNoticeId])
 
   return <>
     <div className="mb-5">
@@ -231,7 +224,7 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
     {managerMode && <WorkspaceTabOverlay>
       <ChinaAssigneeManager assignees={assignees} mode={managerMode} workloads={workloadsById} onClose={() => setManagerMode(null)} />
     </WorkspaceTabOverlay>}
-    {workTab === 'orders' ? children({ assigneeId: selectedAssigneeId, eligibleAssigneeIds }) : workTab === 'materials'
+    {workTab === 'orders' ? children({ assigneeId: selectedAssigneeId }) : workTab === 'materials'
       ? <ChinaMaterialRequests key={currentAssignee.value} selectedAssigneeId={selectedAssigneeId} showHistory={showHistory} activeAssigneeIds={assigneesQuery.isSuccess ? activeAssigneeIds : null}
         assignees={assignees.map(row => ({ id: row.profileId, name: names.get(row.profileId) || '담당자' }))} />
       : isPrices ? <><WorkspaceFeedback
