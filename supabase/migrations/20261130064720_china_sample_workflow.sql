@@ -83,7 +83,6 @@ language sql stable security definer set search_path='' as $$
     and p.company_id=p_company and p.status='active' and app.work_department_matches(p.company_id,p.department_id,'china')
     and exists(select from public.china_work_assignees a where a.company_id=p_company and a.profile_id=p.id)
     and p.id not in ('d0000000-0000-4000-8000-000000000001','a5afdd00-4a61-44dc-a1a3-082fa8a1345d','56074867-fdc2-4ce5-8e97-cea431decc36')
-    and not app.is_china_work_contact(p.company_id,p.department_id,p.id)
 $$;
 
 create function app.china_sample_valid_worker(p_draft uuid,p_worker text) returns boolean
@@ -241,7 +240,7 @@ create function app.china_sample_notice_changes() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare k text; j jsonb; prev jsonb; version uuid; evt text; worker uuid; former uuid;
   previous_notified uuid[]:='{}'; recipient uuid; previous_pack uuid; next_pack uuid;
-  manager_evt text; worker_evt text; legacy_ref text; legacy_date text;
+  manager_evt text; worker_evt text; legacy_ref text; legacy_date text; worker_has_manager_revision boolean;
 begin
   if new.company_id is distinct from 'e0000000-0000-4000-8000-000000000001'::uuid then return new; end if;
   if tg_op='UPDATE' and (new.sample_work_orders,new.specs->'colorSampleRounds',new.origin_country)
@@ -282,6 +281,7 @@ begin
           where n.draft_id=new.id and n.kind=k and n.order_id=j->>'id' and n.resolved_at is null and n.event<>'reassigned_away'
             and not (n.audience='manager' and evt='handoff');
         manager_evt:=case when evt in ('assignment_required','reassignment_required','revised','submitted') then evt end;
+        worker_has_manager_revision:=false;
         if manager_evt is not null then
           for recipient in select p.id from public.profiles p
             where p.company_id=new.company_id and p.status='active'
@@ -295,10 +295,13 @@ begin
           loop
             insert into public.china_sample_work_notices(company_id,recipient_id,draft_id,order_id,kind,audience,event,version)
               values(new.company_id,recipient,new.id,j->>'id',k,'manager',manager_evt,version) on conflict do nothing;
+            if manager_evt='revised' and recipient=worker then
+              worker_has_manager_revision:=true;
+            end if;
           end loop;
         end if;
         worker_evt:=case when evt in ('handoff','assigned','revised') then evt when evt='submitted' then 'assigned' end;
-        if worker is not null and worker_evt is not null then
+        if worker is not null and worker_evt is not null and not worker_has_manager_revision then
           insert into public.china_sample_work_notices(company_id,recipient_id,draft_id,order_id,kind,audience,event,version)
             values(new.company_id,worker,new.id,j->>'id',k,'worker',worker_evt,version) on conflict do nothing;
         end if;
@@ -353,7 +356,7 @@ returns void language plpgsql security definer set search_path='' as $$
 declare d public.product_drafts; screen_role text:=app.china_work_screen_role();
   k text; j jsonb; target_round jsonb; result jsonb; samples jsonb; specs_next jsonb;
   assignee_name text; pack uuid; event text; stamp timestamptz; trusted uuid; pending_count int:=0;
-  prior_assignee text; needs_initial_receipt boolean; changing_assignment boolean;
+  prior_assignee text; needs_initial_receipt boolean; changing_assignment boolean; worker_action boolean;
 begin
   if auth.uid() is null or coalesce(screen_role,'denied') not in ('manager','worker') then
     raise exception '중국팀 작업 권한이 없습니다.' using errcode='42501';
@@ -364,14 +367,19 @@ begin
   end if;
   select * into d from public.product_drafts where id=p_draft and company_id=app.permission_company_id() for update;
   if not found then raise exception '지시서를 볼 권한이 없습니다.' using errcode='42501'; end if;
-  if p_action='ship' and screen_role<>'worker' or p_action in ('assign','handoff','confirm') and screen_role<>'manager' then
+  if p_action in ('assign','handoff','confirm') and screen_role<>'manager' then
     raise exception '현재 역할에서는 처리할 수 없습니다.' using errcode='42501';
   end if;
   if p_action<>'handoff' then
     select value into target_round from jsonb_array_elements(app.china_sample_array(d,p_kind)) where value->>'id'=p_order;
+    worker_action:=screen_role='worker' or (p_action in ('check','ship')
+      and app.china_sample_worker(d.company_id,auth.uid()::text) is not null
+      and exists(select from app.china_assigned_rounds(d) r
+        where r.kind=p_kind and r.item->>'id'=p_order and not r.closed));
     if target_round is null or nullif(target_round->>'url','') is null
       or (screen_role='manager' and not app.china_sample_sent(d,p_kind,target_round))
-      or (screen_role='worker' and not exists(select from app.china_assigned_rounds(d) r
+      or (p_action='ship' and not worker_action)
+      or (worker_action and not exists(select from app.china_assigned_rounds(d) r
         where r.kind=p_kind and r.item->>'id'=p_order and (p_action='check' or not r.closed))) then
       raise exception '처리할 수 있는 작업지시서가 없습니다.' using errcode='42501';
     end if;
@@ -401,6 +409,9 @@ begin
   end if;
   if d.updated_at is distinct from p_revision then
     raise exception '다른 직원이 수정했습니다. 다시 조회해 주세요.' using errcode='40001';
+  end if;
+  if screen_role='manager' and worker_action then
+    perform app.lock_china_assignee_for_assignment(d.company_id,auth.uid());
   end if;
   pack:=app.sample_pack_id(target_round->>'url');
   if p_action='check' and pack is not null and not exists(
@@ -452,7 +463,7 @@ begin
         pending_count:=pending_count+1;
       elsif not changing_assignment and k=p_kind and j->>'id'=p_order then
         if p_action='check' then
-          if screen_role='worker' then j:=j||jsonb_build_object('assigneeCheckedAt',coalesce(nullif(j->>'assigneeCheckedAt',''),stamp::text));
+          if worker_action then j:=j||jsonb_build_object('assigneeCheckedAt',coalesce(nullif(j->>'assigneeCheckedAt',''),stamp::text));
           else j:=j||jsonb_build_object('fileCheckedAt',coalesce(nullif(j->>'fileCheckedAt',''),stamp::text)); end if;
         elsif p_action='ship' then
           j:=j||jsonb_build_object('returnedAt',stamp);
@@ -564,7 +575,9 @@ $$;
 
 create function app.china_sample_notice_visible(p_audience text) returns boolean
 language sql stable security definer set search_path='' as $$
-  select auth.uid() is not null and app.china_work_screen_role()=p_audience
+  select auth.uid() is not null and (app.china_work_screen_role()=p_audience
+    or (p_audience='worker' and app.china_work_screen_role()='manager'
+      and app.china_sample_worker(app.permission_company_id(),auth.uid()::text) is not null))
 $$;
 alter policy china_sample_notices_self on public.china_sample_work_notices
   using ((select auth.uid())=recipient_id and (select app.permission_company_id())=company_id

@@ -15,7 +15,7 @@ import {
 import { ChinaWorkOrderPreviewButton } from './ChinaWorkOrderPreview'
 import { chinaSampleNoticesKey, useReadChinaSampleNotice, type ChinaSampleNotice } from './use-china-sample-notices'
 import type { WorkOrderRow } from './work-order-types'
-import { saveChinaSampleHandoff, useChinaSampleAssigneeOptions } from './ChinaWorkOrderBoard'
+import { isOwnOpenChinaSampleRound, saveChinaSampleHandoff, useChinaSampleAssigneeOptions } from './ChinaWorkOrderBoard'
 
 export type ChinaSampleDetail = ChinaSampleRoundKey & {
   draftNo: string
@@ -33,7 +33,7 @@ export type ChinaSampleDetail = ChinaSampleRoundKey & {
 
 export type ChinaSampleNoticeDetail = { id: string; notice?: ChinaSampleNotice; loading: boolean; loadError: boolean; retry: () => void; onClose: () => void }
 
-export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, retry, onClose, onReceive, onShip, canShip, workerAction, receiveError, canReassign }: {
+export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, retry, onClose, onReceive, onShip, canShip, workerAction, receiveError, canReassign, selfAssigneeId }: {
   detail?: ChinaSampleDetail
   notice?: ChinaSampleNotice
   loading?: boolean
@@ -46,11 +46,12 @@ export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, ret
   workerAction?: 'download' | 'ship' | null
   receiveError?: string
   canReassign?: boolean
+  selfAssigneeId?: string | null
 }) {
   const title = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
-  const [action, setAction] = useState<'download' | 'confirm' | null>(null)
+  const [action, setAction] = useState<'download' | 'confirm' | 'receive' | 'ship' | null>(null)
   const [error, setError] = useState('')
   const busy = useRef(false)
   const cache = useQueryClient()
@@ -69,6 +70,8 @@ export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, ret
   })
   const legacyUrl = detail?.readLegacyUrl ? legacy.data : detail?.legacyUrl
   const attachmentsReady = Boolean(detail && (packId ? pack.isSuccess && pack.data?.published && pack.data.files.length : legacyUrl))
+  const managerRound = detail?.managerRound
+  const ownRound = managerRound && isOwnOpenChinaSampleRound(managerRound, selfAssigneeId ?? null, true) ? managerRound : null
   const noticeRead = useReadChinaSampleNotice(notice, open && !loading && !loadError && Boolean(handoffOnly || attachmentsReady))
 
   useEffect(() => {
@@ -78,22 +81,26 @@ export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, ret
     return () => element?.close()
   }, [])
 
-  async function run(next: 'download' | 'confirm') {
+  async function run(next: 'download' | 'confirm' | 'receive' | 'ship') {
     if (!detail || !attachmentsReady || busy.current) return
+    if ((next === 'receive' && !ownRound) || (next === 'ship' && !ownRound?.assigneeCheckedAt)) return
     busy.current = true
     setAction(next)
     setError('')
-    const trace = startWorkflow('app', next === 'confirm' ? 'china_work_manager_confirm' : 'china_work_manager_download')
+    const trace = startWorkflow('app', { confirm: 'china_work_manager_confirm', download: 'china_work_manager_download',
+      receive: 'china_assigned_work_file', ship: 'china_work_ship' }[next])
     try {
       trace.step('validate_input')
-      if (next === 'download') {
+      if (next === 'download' || next === 'receive') {
         const saved = await trace.run('get_file', async () => {
           if (packId) return bulk.download(packId, `${detail.draftNo} ${detail.stageLabel}`)
           await downloadLegacySampleWorkOrder(legacyUrl!, detail.fileName, true)
           return true
         })
-        const row = detail.managerRound
-        if (saved && row?.initialReceipt) {
+        const row = next === 'receive'
+          ? ownRound && !ownRound.assigneeCheckedAt ? ownRound : null
+          : managerRound?.initialReceipt ? managerRound : null
+        if (saved && row) {
           await trace.run('save', async context => {
             if (packId) await receiveSamplePack(packId, row.draft.updatedAt, context)
             else await applyChinaWorkOrder(row.draft, row.rowId, row.kind, 'check', null, context)
@@ -101,12 +108,14 @@ export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, ret
           await trace.run('refresh', () => Promise.all([
             cache.invalidateQueries({ queryKey: ['product-drafts'] }),
             cache.invalidateQueries({ queryKey: ['china-work-screen', actor] }),
+            ...(next === 'receive' ? [cache.invalidateQueries({ queryKey: chinaSampleNoticesKey(actor) })] : []),
           ]), { writeOutcome: 'committed' })
         }
-        trace.done({ writeOutcome: saved && row?.initialReceipt ? 'committed' : 'none' })
-      } else if (detail.managerRound?.managerPending) {
-        const row = detail.managerRound
-        await trace.run('save', context => applyChinaWorkOrder(row.draft, row.rowId, row.kind, 'confirm', null, context))
+        trace.done({ writeOutcome: saved && row ? 'committed' : 'none' })
+      } else {
+        const row = next === 'ship' ? ownRound : managerRound?.managerPending ? managerRound : null
+        if (!row) { trace.done({ writeOutcome: 'none' }); return }
+        await trace.run('save', context => applyChinaWorkOrder(row.draft, row.rowId, row.kind, next, null, context))
         await trace.run('refresh', () => Promise.all([
           cache.invalidateQueries({ queryKey: ['product-drafts'] }),
           cache.invalidateQueries({ queryKey: ['china-work-screen', actor] }),
@@ -117,6 +126,7 @@ export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, ret
     } catch (cause) {
       trace.fail(cause)
       setError(next === 'confirm' ? '관리자 확인 결과를 확인하지 못했습니다. 최신 내용을 다시 조회해 주세요.'
+        : next === 'ship' ? '발송 결과를 확인하지 못했습니다. 최신 내용을 다시 조회해 주세요.'
         : cause instanceof Error ? cause.message : '파일을 받지 못했습니다.')
     } finally {
       busy.current = false
@@ -149,7 +159,10 @@ export function ChinaSampleOrderDetail({ detail, notice, loading, loadError, ret
             : <p className="text-sm text-muted-foreground">등록된 파일이 없습니다.</p>}
           {detail.managerRound && <ChinaSampleOrderHistory round={detail} currentPackId={packId} />}
           {detail.managerRound && <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" variant="outline" disabled={!attachmentsReady || Boolean(action)} onClick={() => void run('download')}>{action === 'download' ? '파일 준비 중…' : detail.managerRound.initialReceipt ? packId ? '배정 전 전체 받기' : '배정 전 받기' : packId ? '전체 다운로드' : '파일 다운로드'}</Button>
+            {ownRound ? <>
+              <Button type="button" variant="outline" disabled={!attachmentsReady || Boolean(action)} onClick={() => void run('receive')}>{action === 'receive' ? '파일 준비 중…' : packId ? '담당자 전체 받기' : '담당자 받기'}</Button>
+              <Button type="button" variant="outline" disabled={!attachmentsReady || !ownRound.assigneeCheckedAt || Boolean(action)} onClick={() => void run('ship')}>{action === 'ship' ? '발송 저장 중…' : '발송 하기'}</Button>
+            </> : <Button type="button" variant="outline" disabled={!attachmentsReady || Boolean(action)} onClick={() => void run('download')}>{action === 'download' ? '파일 준비 중…' : detail.managerRound.initialReceipt ? packId ? '배정 전 전체 받기' : '배정 전 받기' : packId ? '전체 다운로드' : '파일 다운로드'}</Button>}
             {detail.managerRound.managerPending && <Button type="button" disabled={!attachmentsReady || Boolean(action)} onClick={() => void run('confirm')}>{action === 'confirm' ? '저장 중…' : '관리자 확인'}</Button>}
           </div>}
           {canReassign && detail.managerRound && <ChinaSampleReassignment draft={detail.managerRound.draft} disabled={Boolean(action)} />}

@@ -26,7 +26,7 @@ const act = (draftId, key, action, kind = 'sample', rev = revision, assignee = n
 try {
   await db.exec(`
     create schema app; create schema auth; create schema storage; create role authenticated; create role anon;
-    grant usage on schema app to authenticated;
+    grant usage on schema app,auth to authenticated;
     grant usage on schema storage to authenticated;
     create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint);
     create table storage.objects(bucket_id text,name text,metadata jsonb,primary key(bucket_id,name));
@@ -41,7 +41,7 @@ try {
     create table public.draft_colors(id uuid,draft_id uuid,sample_work_order_url text,sample_work_order_shipped boolean,sample_work_order_shipped_at timestamptz);
     grant select,update on public.product_drafts to authenticated;
     create function app.work_department(text) returns uuid language sql as $$select '${china}'::uuid$$;
-    create function app.permission_company_id() returns uuid language sql stable as $$select company_id from public.profiles where id=auth.uid() and status='active'$$;
+    create function app.permission_company_id() returns uuid language sql stable security definer set search_path='' as $$select company_id from public.profiles where id=auth.uid() and status='active'$$;
     create function app.basic_work_allowed(text) returns boolean language sql stable as $$select app.permission_company_id()='${company}'::uuid$$;
     create function app.work_operator() returns boolean language sql stable as $$select false$$;
     create function app.basic_work_allowed(text,uuid) returns boolean language sql stable as
@@ -295,6 +295,10 @@ try {
     $$;
     update public.profiles set department_id='${chinaPart}' where id in ('${id(1)}','${id(3)}');
   `)
+  const closedSelfDraft = id(16)
+  const closedSelfRound = { ...order('manager-self-closed',id(3)), returnedAt:assignedAt }
+  await db.query("insert into public.product_drafts values ($1,$2,clock_timestamp(),'open','중국','PL-self-closed',null,'fixture','',null,'',$3,$4)",
+    [closedSelfDraft,company,JSON.stringify([closedSelfRound]),JSON.stringify({ chinaWorkAssignment:{ assigneeId:id(3),assignedAt } })])
   await db.exec(await sql('20261130064720_china_sample_workflow'))
   workCommand='public.apply_china_work_order'
   assert.equal((await db.query("select count(*)::int n from pg_publication_tables where pubname='supabase_realtime' and tablename='china_sample_work_notices'")).rows[0].n,1)
@@ -494,6 +498,61 @@ try {
   await asActor(id(5))
   assert.deepEqual(await notices(),[])
   await assert.rejects(act(fresh,'initial','confirm','sample',await stamp(fresh)),{code:'42501'})
+
+  const selfDraft = id(15)
+  await db.exec('reset role')
+  await db.query("insert into public.product_drafts values ($1,$2,clock_timestamp(),'open','중국','PL-self',null,'fixture','',null,'','[]','{}')", [selfDraft,company])
+  await db.query('insert into public.china_work_assignees values ($1,$2)', [company,id(3)])
+  await db.query("insert into public.profiles values ($1,$2,$3,'active','second designated manager')", [id(8),company,china])
+  await db.query('update public.department_workforce_policies set contact_ids=array_append(contact_ids,$1) where company_id=$2 and department_id=$3', [id(8),company,china])
+  await db.exec("create or replace function app.draft_write_allowed(uuid) returns boolean language sql stable as $$ select auth.uid()='60000000-0000-4000-8000-000000000004'::uuid and $1='60000000-0000-4000-8000-000000000015'::uuid $$")
+  await asActor(id(4))
+  await append(selfDraft,[order('manager-self',null)])
+  await asActor(id(3))
+  await assert.rejects(act(selfDraft,'manager-self','handoff','sample',await stamp(selfDraft),id(3)),{code:'55000'})
+  await act(selfDraft,'manager-self','check','sample',await stamp(selfDraft))
+  await act(selfDraft,'manager-self','handoff','sample',await stamp(selfDraft),id(3))
+  const managerNotices = async () => (await notices()).filter(n=>n.draftId===selfDraft&&n.orderId==='manager-self')
+  assert.ok((await managerNotices()).some(n=>n.audience==='worker'&&n.event==='assigned'&&n.current))
+  await assert.rejects(act(selfDraft,'manager-self','ship','sample',await stamp(selfDraft)),{code:'55000'})
+  await asActor(id(4))
+  const newUrl='https://fixture.invalid/self-revised.xlsx'
+  await updateRound(selfDraft,'manager-self',{url:newUrl})
+  await updateRound(selfDraft,'manager-self',{url:newUrl})
+  await asActor(id(3))
+  const revised = (await managerNotices()).filter(n=>n.event==='revised')
+  assert.deepEqual(revised.map(n=>n.audience),['manager'])
+  assert.ok(revised[0].current && !revised[0].resolvedAt)
+  assert.equal(await pendingManager(selfDraft,'manager-self'),true)
+  const countRevised = async () => (await db.query("select count(*)::int as value from public.china_sample_work_notices where draft_id=$1 and event='revised' and audience='worker'", [selfDraft])).rows[0].value
+  assert.equal(await countRevised(),0)
+  await asActor(id(8))
+  assert.equal(await countRevised(),0)
+  assert.deepEqual((await managerNotices()).filter(n=>n.event==='revised').map(n=>n.audience),['manager'])
+  await assert.rejects(act(selfDraft,'manager-self','ship','sample',await stamp(selfDraft)),{code:'42501'})
+  await asActor(id(7))
+  assert.equal(await countRevised(),0)
+  assert.equal((await managerNotices()).length,0)
+  await assert.rejects(act(selfDraft,'manager-self','ship','sample',await stamp(selfDraft)),{code:'42501'})
+  await asActor(id(2))
+  await assert.rejects(act(selfDraft,'manager-self','check','sample',await stamp(selfDraft)),{code:'42501'})
+  await asActor(id(3))
+  await act(selfDraft,'manager-self','check','sample',await stamp(selfDraft))
+  assert.ok((await roundState(selfDraft,'manager-self')).assigneeCheckedAt)
+  assert.equal((await managerNotices()).find(n=>n.id===revised[0].id).resolvedAt,null)
+  await act(selfDraft,'manager-self','ship','sample',await stamp(selfDraft))
+  assert.ok((await roundState(selfDraft,'manager-self')).returnedAt)
+  assert.equal(await pendingManager(selfDraft,'manager-self'),true)
+  await act(selfDraft,'manager-self','confirm','sample',await stamp(selfDraft))
+  assert.ok((await managerNotices()).find(n=>n.id===revised[0].id).resolvedAt)
+  assert.equal(await pendingManager(selfDraft,'manager-self'),false)
+
+  await assert.rejects(act(closedSelfDraft,'manager-self-closed','ship','sample',await stamp(closedSelfDraft)),{code:'42501'})
+  await act(closedSelfDraft,'manager-self-closed','check','sample',await stamp(closedSelfDraft))
+  const closedChecked = await roundState(closedSelfDraft,'manager-self-closed')
+  assert.ok(closedChecked.fileCheckedAt,'The existing manager check remains available on a legacy closed item')
+  assert.equal(closedChecked.assigneeCheckedAt ?? null,null,'The manager worker exception cannot change a closed item')
+
   await asActor('', 'anon')
   await assert.rejects(notices(),{code:'42501'})
   console.log('China sample workflow: first assignment, automatic sample/final/color handoff, staged completion, disabled reassignment, notification isolation, archive and stale revision passed.')

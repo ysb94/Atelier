@@ -1,8 +1,8 @@
 import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChinaAssignmentWarning } from './ChinaAssignmentWarning'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Download, FileText } from 'lucide-react'
+import { Download, FileText, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Select } from '@/components/ui/input'
@@ -12,17 +12,17 @@ import { SampleWorkOrderPackDetails } from '@/features/drafts/SampleWorkOrderPac
 import { useRenderWatch } from '@/lib/diagnostics'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
 import { sampleElapsedDays, sampleTripSpanDays } from '@/lib/drafts/sample-work-order'
-import { verifiedDepartmentWorkParents } from '@/lib/company/workforce-management'
-import { useAuth } from '@/lib/supabase/auth'
-import { isChinaWorkDepartment, listChinaWorkAssignees } from '@/lib/supabase/china-work-assignees'
+import { listChinaWorkAssignees } from '@/lib/supabase/china-work-assignees'
 import { applyChinaWorkOrder } from '@/lib/supabase/china-work-orders'
 import { downloadLegacySampleWorkOrder, receiveSamplePack, samplePackId } from '@/lib/supabase/sample-work-order-packs'
 import { useSamplePackDownload } from '@/features/drafts/useSamplePackDownload'
-import { listOrgChartMembers, type OrgChartMember } from '@/lib/supabase/profiles'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
 import type { ChinaSampleRoundState, WorkOrderGroup, WorkOrderRow } from './work-order-types'
 import { ChinaWorkOrderPreviewButton } from './ChinaWorkOrderPreview'
-import { chinaSampleRoundClosed, chinaSampleRoundLabels } from './china-sample-overview'
+import { chinaSampleRoundClosed, chinaSampleRoundLabels, legacyChinaRoundHandedOff } from './china-sample-overview'
+import { useChinaAssigneeDirectory } from './ChinaAssigneeManager'
+import { chinaSampleNoticesKey } from './use-china-sample-notices'
+import { chinaSampleRoundKey } from './work-order-types'
 
 const overviewTones: Record<ChinaSampleRoundState, StatusTone> = {
   unassigned: 'warning', waiting: 'outline', working: 'default', inTransit: 'default', received: 'success', history: 'muted',
@@ -53,15 +53,11 @@ function firstAssignee(rows: readonly WorkOrderRow[]) {
 }
 
 export function useChinaSampleAssigneeOptions(sampleWorkflow: boolean) {
-  const { profile } = useAuth()
-  const parents = verifiedDepartmentWorkParents(profile)
+  const { query: membersQuery, names, activeIds } = useChinaAssigneeDirectory()
   const assigneesQuery = useQuery({ queryKey: ['china-work-assignees'], queryFn: listChinaWorkAssignees })
-  const membersQuery = useQuery({ queryKey: ['org-chart-members'], queryFn: () => listOrgChartMembers() })
-  const members = membersQuery.data ?? emptyList<OrgChartMember>()
-  const names = new Map(members.map(member => [member.id, member.displayName?.trim() || '담당자']))
-  const eligible = new Set(members.filter(member => isChinaWorkDepartment(member.departmentId, parents)).map(member => member.id))
   const people = (assigneesQuery.data ?? emptyList<{ profileId: string; sortOrder: number }>())
-    .filter(row => !sampleWorkflow || eligible.has(row.profileId)).map(row => ({ id: row.profileId, name: names.get(row.profileId) || '담당자' }))
+    .filter(row => !sampleWorkflow || (membersQuery.isSuccess && activeIds.has(row.profileId)))
+    .map(row => ({ id: row.profileId, name: names.get(row.profileId) || '담당자' }))
   return { people, names, loading: assigneesQuery.isPending || membersQuery.isPending }
 }
 
@@ -142,7 +138,15 @@ function fileTime(value: string | null) {
   return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
 }
 
-export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoading, listError, listAttempt, retryList, sampleWorkflow, assignedTab, onOpenDetail }: {
+export function isOwnOpenChinaSampleRound(row: WorkOrderRow, selfAssigneeId: string | null, sampleWorkflow: boolean) {
+  const assignment = row.draft.specs.chinaWorkAssignment
+  return Boolean(selfAssigneeId && row.assigneeId === selfAssigneeId && assignment?.assigneeId === selfAssigneeId
+    && row.china && row.url && !row.initialReceipt && !chinaSampleRoundClosed(row) && row.draft.status !== 'confirmed'
+    && (!row.overviewState || row.overviewState === 'waiting' || row.overviewState === 'working')
+    && (sampleWorkflow ? row.shippedAt : legacyChinaRoundHandedOff(row, assignment.assignedAt)))
+}
+
+export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoading, listError, listAttempt, retryList, sampleWorkflow, assignedTab, selfAssigneeId, onOpenDetail }: {
   groups: readonly WorkOrderGroup[]
   brandById: ReadonlyMap<string, { name: string }>
   emptyMessage: string
@@ -152,11 +156,13 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
   retryList: () => void
   sampleWorkflow: boolean
   assignedTab: boolean
+  selfAssigneeId: string | null
   onOpenDetail: (row: WorkOrderRow) => void
 }) {
   useRenderWatch('ChinaWorkOrderBoard')
   const queryClient = useQueryClient()
-  const [receivingId, setReceivingId] = useState<string | null>(null)
+  const savingRound = useRef(false)
+  const [roundAction, setRoundAction] = useState<{ key: string; action: 'receive' | 'ship' } | null>(null)
   const [receiveError, setReceiveError] = useState('')
   const bulk = useSamplePackDownload()
   const [choices, setChoices] = useState<Record<string, { assigneeId: string; saving: boolean }>>({})
@@ -171,35 +177,48 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
     })
   }, [])
 
-  async function receive(row: WorkOrderRow) {
-    if (!row.url || (!sampleWorkflow && chinaSampleRoundClosed(row))) return
+  function canShip(row: WorkOrderRow) {
+    return isOwnOpenChinaSampleRound(row, selfAssigneeId, sampleWorkflow) && Boolean(row.assigneeCheckedAt)
+      && (sampleWorkflow || !samplePackId(row.url) || Boolean(row.fileCheckedAt))
+  }
+
+  async function actOnRound(row: WorkOrderRow, action: 'receive' | 'ship') {
+    if (savingRound.current || !row.url || (action === 'ship' && !canShip(row))
+      || (!sampleWorkflow && chinaSampleRoundClosed(row))) return
+    savingRound.current = true
+    const ownRound = isOwnOpenChinaSampleRound(row, selfAssigneeId, sampleWorkflow)
     const pack = samplePackId(row.url)
-    setReceivingId(row.rowId)
+    setRoundAction({ key: chinaSampleRoundKey({ draftId: row.draft.id, kind: row.kind, orderId: row.rowId }), action })
     setReceiveError('')
-    const trace = startWorkflow('app', 'china_work_check')
+    const trace = startWorkflow('app', action === 'ship' ? 'china_work_ship' : 'china_work_check')
     try {
       trace.step('validate_input')
-      if (pack) {
-        const saved = await trace.run('get_file', () => bulk.download(pack, `${row.draft.draftNo} ${row.stageLabel}`))
-        if (!saved) { trace.done({ writeOutcome: 'none' }); return }
-      } else await trace.run('get_file', () => downloadLegacySampleWorkOrder(row.url!, row.fileName, sampleWorkflow))
-      if ((sampleWorkflow && !row.initialReceipt) || row.fileCheckedAt) { trace.done({ writeOutcome: 'none' }); return }
+      if (action === 'receive') {
+        if (pack) {
+          const saved = await trace.run('get_file', () => bulk.download(pack, `${row.draft.draftNo} ${row.stageLabel}`))
+          if (!saved) { trace.done({ writeOutcome: 'none' }); return }
+        } else await trace.run('get_file', () => downloadLegacySampleWorkOrder(row.url!, row.fileName, sampleWorkflow))
+        const shouldCheck = ownRound ? !row.assigneeCheckedAt : (!sampleWorkflow || row.initialReceipt) && !row.fileCheckedAt
+        if (!shouldCheck) { trace.done({ writeOutcome: 'none' }); return }
+      }
       await trace.run('save', async context => {
-        if (pack) await receiveSamplePack(pack, row.draft.updatedAt, context)
-        else await applyChinaWorkOrder(row.draft, row.rowId, row.kind, 'check', null, context)
+        if (action === 'receive' && pack) await receiveSamplePack(pack, row.draft.updatedAt, context)
+        else await applyChinaWorkOrder(row.draft, row.rowId, row.kind, action === 'ship' ? 'ship' : 'check', null, context)
       })
       trace.step('refresh')
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['product-drafts'] }),
-        ...(sampleWorkflow ? [queryClient.invalidateQueries({ queryKey: ['china-work-screen'] })] : []),
+        ...(sampleWorkflow || ownRound ? [queryClient.invalidateQueries({ queryKey: ['china-work-screen'] })] : []),
+        ...(sampleWorkflow && ownRound ? [queryClient.invalidateQueries({ queryKey: chinaSampleNoticesKey(selfAssigneeId ?? undefined) })] : []),
       ])
       trace.done({ writeOutcome: 'committed' })
     } catch (cause) {
       trace.fail(cause)
-      console.warn('[china-work] 작업 지시서 받기 실패', { code: 'check' })
-      setReceiveError(cause instanceof Error ? cause.message : '전체 받기를 완료하지 못했습니다. 다시 시도해 주세요.')
+      console.warn('[china-work] 작업 지시서 처리 실패', { action })
+      setReceiveError(cause instanceof Error ? cause.message : '작업 지시서를 처리하지 못했습니다.')
     } finally {
-      setReceivingId(null)
+      savingRound.current = false
+      setRoundAction(null)
     }
   }
 
@@ -218,11 +237,12 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
       setHandingOffId(null)
     }
   }
-  const actionBusy = handingOffId || receivingId || Object.values(choices).some(choice => choice.saving)
+  const actionBusy = handingOffId || roundAction || Object.values(choices).some(choice => choice.saving)
   const actionError = handoffError || receiveError
   return <Card className="overflow-hidden">
     <WorkspaceFeedback
-      loading={actionBusy && !bulk.dialog ? (receivingId ? '작업 지시서를 받는 중입니다.' : '업무 배정을 저장하는 중입니다.') :
+      loading={actionBusy && !bulk.dialog ? (roundAction?.action === 'ship' ? '발송 처리를 저장하는 중입니다.'
+        : roundAction ? '작업 지시서를 받는 중입니다.' : '업무 배정을 저장하는 중입니다.') :
         listLoading && '작업 지시서를 불러오는 중입니다.'}
       error={actionError ? '업무 처리 결과를 확인하지 못했습니다. 최신 목록에서 반영 여부를 확인해 주세요.' :
         listError && '작업 지시서를 불러오지 못했습니다. 다시 조회해 주세요.'}
@@ -251,6 +271,8 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
           return <tbody key={draft.id} className="border-b border-primary/35 last:border-b-0" aria-label={`${draft.draftNo} 상품 묶음`}>
             {rows.map((row, index) => {
               const done = chinaSampleRoundClosed(row)
+              const ownRound = isOwnOpenChinaSampleRound(row, selfAssigneeId, sampleWorkflow)
+              const workingOnRound = roundAction?.key === chinaSampleRoundKey({ draftId: draft.id, kind: row.kind, orderId: row.rowId })
               const canReceive = row.china && (sampleWorkflow || !done) && Boolean(row.url)
               const receivedFile = Boolean(row.fileCheckedAt)
               const pack = samplePackId(row.url)
@@ -295,11 +317,12 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
                         <StatusPill tone={overviewTones[row.overviewState]}>{chinaSampleRoundLabels[row.overviewState]}</StatusPill>
                         {(received || sent) && <span className="text-xs text-muted-foreground">{received || sent}</span>}
                       </div> : <p className="mt-1 text-xs text-muted-foreground">{received ? `${received} 본사 수령 완료` : sent || row.shipped ? [sent, '본사로 이동 중'].filter(Boolean).join(' ')
-                        : sampleWorkflow && assignedTab ? row.assigneeCheckedAt ? '작업 중' : '파일 받기 대기' : registered ? `${registered} 지시서 발송` : '발송일 미등록'}</p>}
+                        : ownRound || (sampleWorkflow && assignedTab) ? row.assigneeCheckedAt ? '작업 중' : '파일 받기 대기' : registered ? `${registered} 지시서 발송` : '발송일 미등록'}</p>}
                       {row.managerPending && <p className="mt-1 text-xs font-medium text-warning">관리자 미확인</p>}
                     </div>
                     <div className="flex shrink-0 gap-2">
-                      <Button type="button" variant={receivedFile && !sampleWorkflow ? 'secondary' : 'outline'} size="sm" disabled={!canReceive || Boolean(receivingId)} onClick={() => void receive(row)} className={cn('disabled:opacity-100', receivedFile || done ? 'text-muted-foreground' : 'text-primary')}><Download className="size-3.5" aria-hidden="true" />{receivingId === row.rowId ? '받는 중…' : row.initialReceipt ? '배정 전 받기' : sampleWorkflow ? pack ? '전체 다운로드' : '다운로드' : pack ? '전체 받기' : '받기'}</Button>
+                      <Button type="button" variant={receivedFile && !sampleWorkflow ? 'secondary' : 'outline'} size="sm" disabled={!canReceive || Boolean(roundAction)} onClick={() => void actOnRound(row, 'receive')} className={cn('disabled:opacity-100', (ownRound ? row.assigneeCheckedAt : receivedFile) || done ? 'text-muted-foreground' : 'text-primary')}><Download className="size-3.5" aria-hidden="true" />{workingOnRound && roundAction.action === 'receive' ? '받는 중…' : row.initialReceipt ? '배정 전 받기' : ownRound ? pack ? '담당자 전체 받기' : '담당자 받기' : sampleWorkflow ? pack ? '전체 다운로드' : '다운로드' : pack ? '전체 받기' : '받기'}</Button>
+                      {ownRound && <Button type="button" variant="outline" size="sm" disabled={!canShip(row) || Boolean(roundAction)} onClick={() => void actOnRound(row, 'ship')}><Send className="size-3.5" aria-hidden="true" />{workingOnRound && roundAction.action === 'ship' ? '발송 저장 중…' : '발송 하기'}</Button>}
                       {sampleWorkflow && row.china && row.url && <Button type="button" variant="outline" size="sm" onClick={() => onOpenDetail(row)}>{row.managerPending ? '상세 확인' : '상세'}</Button>}
                       {!pack && <ChinaWorkOrderPreviewButton url={row.url} name={row.fileName} />}
                     </div>

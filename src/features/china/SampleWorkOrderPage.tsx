@@ -181,7 +181,7 @@ export function CompanySampleWorkOrderPage() {
   const notices = useChinaSampleNotices(false, false, active && enabled && screen.data?.sampleWorkflowAvailable === true && Boolean(noticeId))
   const noticeDetail: ChinaSampleNoticeDetail | undefined = active && noticeId && screen.data?.sampleWorkflowAvailable ? {
     id: noticeId,
-    notice: notices.rows?.find(row => row.id === noticeId && row.audience === screen.data?.role),
+    notice: notices.rows?.find(row => row.id === noticeId && (row.audience === screen.data?.role || screen.data?.role === 'manager')),
     loading: notices.checking,
     loadError: Boolean(notices.error),
     retry: () => { void notices.refetch(); void screen.refetch() },
@@ -287,7 +287,7 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
 
       <ChinaWorkOrderTabs workloads={workloads} unchecked={unchecked} unreceived={unreceived} sampleWorkflow={sampleWorkflow}
         pendingAssignmentDraftIds={pendingAssignmentDraftIds} sampleNoticeId={noticeDetail?.id} priceDrafts={draftsQuery.data} brandById={brandById}>
-      {({ assigneeId, eligibleAssigneeIds }) => {
+      {({ assigneeId, eligibleAssigneeIds, selfAssigneeId }) => {
       const overviewGroups = workOrderGroups.map(group => classifyChinaSampleGroup(group, sampleWorkflow, eligibleAssigneeIds, pendingAssignments.has(group.draft.id)))
       const detailRow = detailKey && notice?.event !== 'reassigned_away' ? overviewGroups
         .flatMap(group => group.rows).find(row => chinaSampleRoundKey({ draftId: row.draft.id, orderId: row.rowId, kind: row.kind }) === detailKey) : undefined
@@ -329,7 +329,7 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
           작업 지시서를 불러오지 못했습니다.
         </p>
       ) : null}
-      <ChinaWorkOrderBoard groups={scopedGroups} brandById={brandById} sampleWorkflow={sampleWorkflow} assignedTab={Boolean(assigneeId)}
+      <ChinaWorkOrderBoard groups={scopedGroups} brandById={brandById} sampleWorkflow={sampleWorkflow} assignedTab={Boolean(assigneeId)} selfAssigneeId={selfAssigneeId}
         onOpenDetail={row => setSelectedRound(chinaSampleRoundKey({ draftId: row.draft.id, orderId: row.rowId, kind: row.kind }))}
         listLoading={draftsQuery.isLoading || workOrdersRead.pending}
         listError={!workOrdersRead.pending && (draftsQuery.isLoadingError || (draftsQuery.isError && workOrdersRead.failedAt === draftsQuery.errorUpdatedAt))}
@@ -339,6 +339,7 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
       } />
       {active && (noticeDetail || selectedRound) && <ChinaSampleOrderDetail key={noticeDetail?.id ?? selectedRound}
         detail={detailRow ? managerDetail(detailRow, chinaSampleRoundLabels[detailRow.overviewState ?? 'history']) : undefined} notice={notice} canReassign={canReassign}
+        selfAssigneeId={selfAssigneeId}
         loading={noticeDetail?.loading || draftsQuery.isPending} loadError={noticeDetail?.loadError || draftsQuery.isError}
         retry={() => { refreshWorkOrders(); noticeDetail?.retry() }} onClose={noticeDetail?.onClose ?? (() => setSelectedRound(null))} />}
       </>
