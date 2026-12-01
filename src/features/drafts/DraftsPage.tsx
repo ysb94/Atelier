@@ -832,35 +832,14 @@ function CompanyDraftsContent() {
                         return { ...input, specs: { ...input.specs, colorSampleRounds: receiveColorSample(resolveColorSampleRounds(input), id, input.originCountry) } }
                       })
                     }}
-                    onSetColorSampleDone={(colorId, done) => {
-                      const current = currentDraft(draft.id)
-                      if (!current) return Promise.reject(new Error('기획안을 찾지 못했습니다.'))
-                      const currentRounds = resolveColorSampleRounds(current)
-                      const latest = currentRounds.at(-1)
-                      if (!latest || !isColorSampleReceived(latest)) return Promise.reject(new Error('컬러샘플을 수령 확인한 뒤에 완료로 바꿀 수 있습니다.'))
-                      const optimistic: ProductDraft = {
-                        ...current,
-                        specs: { ...current.specs, colorSampleDone: setColorSampleDone(current.specs.colorSampleDone, latest.id, colorId, done, currentRounds) },
-                      }
-                      queryClient.setQueryData<ProductDraft[]>(['product-drafts', 'company', companyId], list => list?.map(item => item.id === draft.id ? optimistic : item))
+                    onSetColorSampleDone={(roundId, colorId, done) => {
                       return saveDraftChange(draft.id, (base) => {
                         const next = draftToInput(base)
-                        const rounds = resolveColorSampleRounds(next)
-                        const round = rounds.at(-1)
-                        if (round?.id !== latest.id || !isColorSampleReceived(round)) throw new Error('현재 수령한 컬러샘플을 다시 확인해 주세요.')
-                        return { ...next, specs: { ...next.specs, colorSampleDone: setColorSampleDone(next.specs.colorSampleDone, round.id, colorId, done, rounds) } }
-                      }).then(() => undefined).catch((error: unknown) => {
-                        queryClient.setQueryData<ProductDraft[]>(['product-drafts', 'company', companyId], list => list?.map(item => {
-                          if (item.id !== draft.id) return item
-                          const rounds = resolveColorSampleRounds(item)
-                          const round = rounds.at(-1)
-                          if (round?.id !== latest.id) return item
-                          const marked = (item.specs.colorSampleDone?.[round.id] ?? []).includes(colorId)
-                          if (marked !== done) return item
-                          return { ...item, specs: { ...item.specs, colorSampleDone: setColorSampleDone(item.specs.colorSampleDone, round.id, colorId, !done, rounds) } }
-                        }))
-                        throw error
-                      })
+                        const round = resolveColorSampleRounds(next).at(-1)
+                        if (round?.id !== roundId || !isColorSampleReceived(round)) throw new Error('현재 수령한 컬러샘플을 다시 확인해 주세요.')
+                        if (!next.colors.some(color => color.id === colorId && color.name.trim())) throw new Error('현재 등록된 컬러를 다시 확인해 주세요.')
+                        return { ...next, specs: { ...next.specs, colorSampleDone: setColorSampleDone(next.specs.colorSampleDone, roundId, colorId, done) } }
+                      }).then(() => undefined)
                     }}
                     onUploadColorWorkOrder={async (file) => {
                       await saveDraftChange(draft.id, (current) => {

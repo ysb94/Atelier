@@ -247,7 +247,7 @@ function normalizeSpecs(raw: ProductDraft['specs'] | null | undefined, colors: D
       ? raw.colorSampleRequestedAt
       : null
   base.colorSampleRounds = normalizeColorSampleRounds(raw?.colorSampleRounds)
-  base.colorSampleDone = normalizeColorSampleDone(raw?.colorSampleDone, base.colorSampleRounds)
+  base.colorSampleDone = normalizeColorSampleDone(raw?.colorSampleDone)
   const assignment = raw?.chinaWorkAssignment
   if (
     assignment

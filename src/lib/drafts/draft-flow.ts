@@ -94,6 +94,14 @@ export function isColorSampleReceived(round: ColorSampleReceipt | null | undefin
   return Boolean(round && (round.receivedAt || (isLegacyColorSampleRound(round) && (round.legacyTransfer?.state === 'received' || round.passed))))
 }
 
+export function isColorSampleComplete(round: ColorSampleReceipt, colors: readonly Pick<DraftColorRow, 'id' | 'name'>[], doneIds: readonly string[] = []) {
+  if (!isColorSampleReceived(round)) return false
+  const registeredColors = colors.filter(color => color.name.trim())
+  if (!registeredColors.length) return isLegacyColorSampleRound(round) && round.passed
+  const done = new Set(doneIds)
+  return registeredColors.every(color => done.has(color.id))
+}
+
 export function colorSampleReadyForNextRound(round: ColorSampleReceipt | null | undefined) {
   return Boolean(round && (isLegacyColorSampleRound(round) ? isColorSampleReceived(round) : round.url?.trim() && (round.receivedAt || round.passed)))
 }
@@ -269,22 +277,21 @@ export function receiveColorSample(
 
 export type ColorSampleLineStatus = 'waiting' | 'sampling' | 'done'
 
-/** 컬러샘플이 시작되면 샘플중이다. 수령 확인 뒤에 완료로 표시한 컬러만 완료다. */
-export function colorSampleLineStatus(started: boolean, received: boolean, done: boolean): ColorSampleLineStatus {
+/** 검수 완료로 저장된 색은 새 지시서에서도 수령 전부터 완료로 읽는다. */
+export function colorSampleLineStatus(started: boolean, done: boolean): ColorSampleLineStatus {
   if (!started) return 'waiting'
-  if (received && done) return 'done'
+  if (done) return 'done'
   return 'sampling'
 }
 
-export function normalizeColorSampleDone(raw: unknown, rounds: readonly DraftColorSampleRound[] = []): Record<string, string[]> {
+export function normalizeColorSampleDone(raw: unknown): Record<string, string[]> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  const legacyRoundIds = new Set(rounds.filter(isLegacyColorSampleRound).map(round => round.id))
   const done: Record<string, string[]> = {}
   for (const [roundId, colors] of Object.entries(raw)) {
     if (!roundId.trim() || !Array.isArray(colors)) continue
     const ids = [...new Set(colors.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map(id => id.trim()))]
-    // An empty array overrides the completed color IDs seeded by the migration.
-    if (ids.length || (colors.length === 0 && legacyRoundIds.has(roundId))) done[roundId] = ids
+    // An explicit empty array can clear all carried or imported completions.
+    if (ids.length || colors.length === 0) done[roundId] = ids
   }
   return done
 }
@@ -294,13 +301,11 @@ export function setColorSampleDone(
   roundId: string,
   colorId: string,
   complete: boolean,
-  rounds: readonly DraftColorSampleRound[] = [],
 ): Record<string, string[]> {
-  const next = normalizeColorSampleDone(done, rounds)
+  const next = normalizeColorSampleDone(done)
   const ids = new Set(next[roundId] ?? [])
   if (complete) ids.add(colorId)
   else ids.delete(colorId)
-  if (ids.size || rounds.some(round => round.id === roundId && isLegacyColorSampleRound(round))) next[roundId] = [...ids]
-  else delete next[roundId]
+  next[roundId] = [...ids]
   return next
 }

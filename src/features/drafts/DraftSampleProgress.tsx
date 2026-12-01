@@ -30,8 +30,8 @@ export function legacyDraftSampleStatus(order: Pick<DraftSampleWorkOrder, 'url' 
   return order.returnedAt ? '본사로 이동 중' : '제작 중'
 }
 
-export function legacyColorSampleStatus(round: Parameters<typeof isColorSampleReceived>[0]) {
-  if (round?.passed) return '컬러 샘플 완료'
+export function legacyColorSampleStatus(round: Parameters<typeof isColorSampleReceived>[0], complete: boolean) {
+  if (complete) return '컬러 샘플 완료'
   if (isColorSampleReceived(round)) return '입고 · 판정 전'
   return round?.returnedAt ? '본사로 이동 중' : '제작 중'
 }
@@ -40,6 +40,7 @@ type Props = {
   orders: readonly (Pick<DraftSampleWorkOrder, 'id' | 'round' | 'url' | 'name' | 'originCountry' | 'shippedAt' | 'returnedAt' | 'receivedAt' | 'shipped' | 'passed' | 'sampleStage' | 'assigneeCheckedAt' | 'legacyTransfer'>
     & { assigneeId?: string | null })[]
   kind?: 'sample' | 'color'
+  completedColorRoundIds?: ReadonlySet<string>
   /** 다음 단계 목록이 이미 아래에 있으면 경과·다음샘플을 샘플 줄처럼 붙여 둔다. */
   joined?: boolean
   originCountry: string
@@ -51,7 +52,7 @@ type Props = {
   onRevise?: (id: string) => void
 }
 
-export function DraftSampleProgress({ orders, kind = 'sample', joined = false, originCountry, readOnly = false, saving = false, onReceive, onOpen, onRevise }: Props) {
+export function DraftSampleProgress({ orders, kind = 'sample', completedColorRoundIds, joined = false, originCountry, readOnly = false, saving = false, onReceive, onOpen, onRevise }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const bulk = useSamplePackDownload()
@@ -84,6 +85,7 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
 
   return <div className={`draft-sample-progress${joined ? ' is-joined' : ''}`} aria-label={kind === 'color' ? '컬러샘플 등록·수령 이력' : '샘플 등록·수령 이력'}>
     {list.map(order => {
+      const colorComplete = kind === 'color' && completedColorRoundIds?.has(order.id)
       const legacy = !order.url?.trim()
       const receivedFromLegacy = legacy && (kind === 'color' ? isColorSampleReceived(order) : wasLegacySampleReceived(order))
       const completedLegacy = legacy && (receivedFromLegacy || Boolean(order.receivedAt) || order.passed)
@@ -119,7 +121,7 @@ export function DraftSampleProgress({ orders, kind = 'sample', joined = false, o
               {`${order.receivedAt ? '' : '+'}${registered} day`}
             </span>}
           </div>
-          {(!order.receivedAt || country.code === 'CN') && <p className="draft-sample-dispatch">{country.code === 'CN'
+          {(colorComplete || !order.receivedAt || country.code === 'CN') && <p className="draft-sample-dispatch">{colorComplete ? '완료' : country.code === 'CN'
             ? chinaDraftSampleStatus(order, legacy ? { received: receivedFromLegacy, working: order.legacyTransfer?.state === 'working' } : undefined)
             : country.code === 'PROMO' ? '프로모션 샘플 · 기록용'
               : isExternalSample ? '외부 업체 샘플 · 기록용' : '국내 샘플'}</p>}

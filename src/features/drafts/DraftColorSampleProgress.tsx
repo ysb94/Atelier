@@ -2,8 +2,9 @@ import type { DraftColorSampleRound } from '@/lib/types'
 import { DraftSampleProgress } from './DraftSampleProgress'
 
 /** 대표·최종 샘플과 같은 등록/발송/수령/다음 단계 UI를 사용한다. */
-export function DraftColorSampleProgress({ rounds, originCountry, readOnly, saving, onReceive, onOpen, onRevise }: {
+export function DraftColorSampleProgress({ rounds, completedRoundIds, originCountry, readOnly, saving, onReceive, onOpen, onRevise }: {
   rounds: readonly DraftColorSampleRound[]
+  completedRoundIds: ReadonlySet<string>
   originCountry: string
   readOnly?: boolean
   saving?: boolean
@@ -11,6 +12,6 @@ export function DraftColorSampleProgress({ rounds, originCountry, readOnly, savi
   onOpen?: () => void
   onRevise?: (id: string) => void
 }) {
-  return <DraftSampleProgress kind="color" orders={rounds.map(round => ({ ...round, shipped: Boolean(round.returnedAt) }))}
+  return <DraftSampleProgress kind="color" completedColorRoundIds={completedRoundIds} orders={rounds.map(round => ({ ...round, shipped: Boolean(round.returnedAt) }))}
     originCountry={originCountry} readOnly={readOnly} saving={saving} onReceive={onReceive} onOpen={onOpen} onRevise={onRevise} />
 }

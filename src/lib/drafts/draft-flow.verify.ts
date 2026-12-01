@@ -15,6 +15,7 @@ import {
   requestNextColorSampleRound,
   receiveColorSample,
   colorSampleLineStatus,
+  isColorSampleComplete,
   canReceiveColorSample,
   colorSampleReadyForNextRound,
   isColorSampleReceived,
@@ -126,14 +127,12 @@ assert(published.rounds[1]?.url === 'data:file,china' && published.rounds[1]?.re
 assert(published.colors[0]?.sampleWorkOrderUrl === 'data:file,china' && published.colors[0]?.sampleWorkOrderShipped === false, '중국팀에는 새 파일을 미발송으로 보낸다')
 assert(again[0]?.returnedAt, '이전 차수 회신일은 남긴다')
 assert(passLatestColorSampleRound(again)[1]?.passed !== true, '회신 전 차수는 합격하지 않는다')
-assert(colorSampleLineStatus(false, false, false) === 'waiting', '컬러샘플 시작 전에는 대기')
-assert(colorSampleLineStatus(true, false, false) === 'sampling', '시작 후 수령 전에는 샘플중')
-assert(colorSampleLineStatus(true, true, false) === 'sampling', '수령 후에도 완료 표시 전에는 샘플중')
-assert(colorSampleLineStatus(true, true, true) === 'done', '수령 후 완료 표시')
-assert(colorSampleLineStatus(true, false, true) === 'sampling', '수령 전 완료 표시는 샘플중으로 둔다')
+assert(colorSampleLineStatus(false, false) === 'waiting', '컬러샘플 시작 전에는 대기')
+assert(colorSampleLineStatus(true, false) === 'sampling', '수령 여부와 관계없이 미검수 색은 샘플중')
+assert(colorSampleLineStatus(true, true) === 'done', '새 회차에서 이어받은 완료색도 완료 표시')
 const marked = setColorSampleDone({}, received[0]!.id, 'color-1', true)
 assert(marked[received[0]!.id]?.includes('color-1') === true, '완료 컬러를 차수에 남긴다')
-assert(setColorSampleDone(marked, received[0]!.id, 'color-1', false)[received[0]!.id] == null, '완료를 해제하면 차수 기록을 지운다')
+assert(setColorSampleDone(marked, received[0]!.id, 'color-1', false)[received[0]!.id]?.length === 0, '마지막 완료를 해제하면 빈 목록을 저장')
 assert(normalizeColorSampleDone({ [received[0]!.id]: ['color-1', 'color-1', ' '] })[received[0]!.id]?.join() === 'color-1', '완료 컬러는 비운 값 없이 한 번만 남긴다')
 
 const legacyColor = { id: 'sheet-color', round: 0, originCountry: '중국', legacyTransfer: { state: 'working', assigneeName: '담당자', sourceDate: '2026-11-20' } }
@@ -150,15 +149,23 @@ const [complete] = normalizeColorSampleRounds([{ ...arrived, passed: true }])
 assert(complete && isColorSampleReceived(complete) && complete.passed, '완료는 시트의 별도 판정값을 사용')
 assert(setColorSampleDone({}, complete.id, 'c1', true)[complete.id]?.[0] === 'c1', '완료한 컬러는 실제 컬러 ID에 남김')
 const importedDone = { [complete.id]: ['c1'] }
-const cleared = setColorSampleDone(importedDone, complete.id, 'c1', false, [complete])
+const cleared = setColorSampleDone(importedDone, complete.id, 'c1', false)
 assert(Object.hasOwn(cleared, complete.id) && cleared[complete.id]?.length === 0, '이관 회차의 마지막 완료 해제를 빈 배열로 저장')
-const reloadedDone = normalizeColorSampleDone(JSON.parse(JSON.stringify(cleared)), [complete])
+const reloadedDone = normalizeColorSampleDone(JSON.parse(JSON.stringify(cleared)))
 assert(Object.hasOwn(reloadedDone, complete.id) && reloadedDone[complete.id]?.length === 0, '재조회 후에도 이관 초기 완료값을 복원하지 않음')
-const otherDone = setColorSampleDone(reloadedDone, received[0]!.id, 'other', true, [complete, received[0]!])
+const otherDone = setColorSampleDone(reloadedDone, received[0]!.id, 'other', true)
 assert(Object.hasOwn(otherDone, complete.id) && otherDone[received[0]!.id]?.[0] === 'other', '다른 실제 회차를 변경해도 기존 해제 배열 보존')
-assert(!Object.hasOwn(normalizeColorSampleDone({ [received[0]!.id]: [] }, [received[0]!]), received[0]!.id), '기존 실제 회차 빈 배열은 이전과 같이 제거')
-assert(!Object.hasOwn(normalizeColorSampleDone({ [complete.id]: [' '] }, [complete]), complete.id), '손상된 배열을 명시적 전체 해제로 취급하지 않음')
+assert(Object.hasOwn(normalizeColorSampleDone({ [received[0]!.id]: [] }), received[0]!.id), '실제 회차의 명시적 해제 목록도 보존')
+assert(!Object.hasOwn(normalizeColorSampleDone({ [complete.id]: [' '] }), complete.id), '손상된 배열을 명시적 전체 해제로 취급하지 않음')
 assert(complete.passed && complete.legacyTransfer?.state === 'received' && importedDone[complete.id]?.length === 1, '시트 원본과 이전 입력 보존')
+const registeredColors = [color({ id: 'c1', name: '네이비' }), color({ id: 'c2', name: '아이보리' })]
+assert(!isColorSampleComplete(again[1]!, registeredColors, ['c1', 'c2']), '모든 색을 이어받아도 새 회차 수령 전에는 SAMPLE 미완료')
+assert(!isColorSampleComplete(received[0]!, registeredColors, ['c1']), '미검수 색이 있으면 수령 후에도 SAMPLE 미완료')
+assert(isColorSampleComplete(received[0]!, registeredColors, ['c1', 'c2']), '수령 후 모든 등록 색을 검수하면 SAMPLE 완료')
+assert(!isColorSampleComplete(complete, registeredColors, ['c1']), '시트 완료를 받은 뒤 추가된 색을 완료로 추정하지 않음')
+assert(!isColorSampleComplete(complete, registeredColors, cleared[complete.id]), '명시적 해제는 시트의 완료 플래그로 덮어쓰지 않음')
+assert(isColorSampleComplete(complete, []), '컬러가 없으면 승인된 시트 완료 상태 표시')
+assert(!isColorSampleComplete(arrived, []) && !isColorSampleComplete(received[0]!, []), '색 없는 입고·실수령만으로 완료를 추정하지 않음')
 const dispatched = { ...working, returnedAt: '2026-11-25T01:00:00Z' }
 assert(canReceiveColorSample(dispatched, '중국'), '실제 발송 뒤 기획안 수령 버튼을 사용')
 const [receivedLegacy] = receiveColorSample([dispatched], dispatched.id, '중국', '2026-11-26T01:00:00Z')

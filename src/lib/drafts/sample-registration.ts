@@ -1,7 +1,7 @@
 import type { DraftSampleWorkOrder, ProductDraftInput } from '../types'
 import { latestFilledSampleWorkOrder, legacyWorkOrderFields } from './sample-work-order'
 import { isSampleDestination, registerNextReceivedSample, sampleReadyForNextStage } from './sample-receipt'
-import { isLegacyColorSampleRound, newColorSampleRound, publishNextColorSampleRound, resolveColorSampleRounds } from './draft-flow'
+import { isLegacyColorSampleRound, newColorSampleRound, normalizeColorSampleDone, publishNextColorSampleRound, resolveColorSampleRounds } from './draft-flow'
 
 export type SampleRegistrationStage = 'next' | 'final' | 'color'
 
@@ -56,11 +56,15 @@ export function registerDraftSampleStage(
   if (before.length && published.rounds.length === before.length) throw new Error('진행 중인 컬러샘플의 실물 수령 상태를 먼저 확인해 주세요.')
   const lastId = published.rounds.at(-1)!.id
   const rounds = published.rounds.map(round => ({ ...round, originCountry: round.id === lastId ? country : ('originCountry' in round && typeof round.originCountry === 'string' ? round.originCountry : input.originCountry) }))
+  const colorSampleDone = normalizeColorSampleDone(input.specs.colorSampleDone)
+  const previous = before.at(-1)
+  const completedColors = new Set(previous ? colorSampleDone[previous.id] : [])
+  colorSampleDone[lastId] = published.colors.filter(color => color.name.trim() && completedColors.has(color.id)).map(color => color.id)
   return {
     ...input, originCountry: country,
     sampleWorkOrders: input.sampleWorkOrders.map(order => ({ ...order, originCountry: order.originCountry || input.originCountry })),
     colors: published.colors,
-    specs: { ...input.specs, colorSampleRequestedAt: at, colorSampleRounds: rounds },
+    specs: { ...input.specs, colorSampleRequestedAt: at, colorSampleRounds: rounds, colorSampleDone },
   }
 }
 

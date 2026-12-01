@@ -41,7 +41,7 @@ import { RegisteredColorSampleCards } from './RegisteredColorSampleCards'
 import { DraftProposerPicker } from './DraftProposerPicker'
 import { useDraftSabangnetPartners, withSavedDraftPartner } from './use-draft-sabangnet-partners'
 import { SampleDestinationSelect } from './SampleDestinationSelect'
-import { colorSampleReadyForNextRound, colorWorkOrderFileName, isLegacyColorSampleRound, resolveColorSampleRounds } from '@/lib/drafts/draft-flow'
+import { colorSampleReadyForNextRound, colorWorkOrderFileName, isColorSampleComplete, isLegacyColorSampleRound, resolveColorSampleRounds } from '@/lib/drafts/draft-flow'
 import { colorSampleLabel, registerDraftSampleStage, sampleOrderLabel, updateDraftColorSample, type SampleRegistrationStage } from '@/lib/drafts/sample-registration'
 import {
   COST_CURRENCY_LABEL,
@@ -1012,7 +1012,7 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
               {legacyColorSamples.map(round => <section key={round.id} id={`sample-history-${round.id}`} aria-label={colorSampleLabel(round.round)}
                 className="mt-2 space-y-1 scroll-mt-20 border-t border-border pt-5 text-sm">
                 <p className="font-medium">{colorSampleLabel(round.round)} · 기존 방식으로 전달</p>
-                <p className="text-muted-foreground">{legacyColorSampleStatus(round)}{round.legacyTransfer?.assigneeName && ` · ${round.legacyTransfer.assigneeName}`}
+                <p className="text-muted-foreground">{legacyColorSampleStatus(round, isColorSampleComplete(round, form.colors, form.specs.colorSampleDone?.[round.id]))}{round.legacyTransfer?.assigneeName && ` · ${round.legacyTransfer.assigneeName}`}
                   {round.legacyTransfer?.sourceDate && ` · 시트 기록일 ${round.legacyTransfer.sourceDate}`}</p>
               </section>)}
               <RegisteredColorSampleCards draftId={draftId ?? null} rounds={savedColorSamples.filter(round => round.url)} originCountry={form.originCountry} readOnly={!editable} saving={saveMutation.isPending} editingSampleId={editingSampleId}

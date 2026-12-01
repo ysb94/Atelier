@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { emptyDraftInput, newColorRow } from './empty-draft'
 import { attachSampleWorkOrderFile, normalizeSampleWorkOrders, sanitizeSampleWorkOrders, setLatestSampleWorkOrderShipped } from './sample-work-order'
 import { receiveSample } from './sample-receipt'
-import { normalizeColorSampleRounds, receiveColorSample } from './draft-flow'
+import { normalizeColorSampleDone, normalizeColorSampleRounds, receiveColorSample, setColorSampleDone } from './draft-flow'
 import { colorSampleLabel, finalSampleLabel, registerDraftSampleStage, sampleOrderLabel, sampleRegistrationLabel, updateDraftColorSample } from './sample-registration'
 
 const attached = attachSampleWorkOrderFile([], {url:'data:file,first',name:'first.xlsx'}, '2026-10-20T01:00:00Z')
@@ -92,6 +92,25 @@ assert.equal(mergedColorRounds[1]?.legacyTransfer, undefined)
 const continueRealColor = { ...fileAfterLegacy, specs: { ...fileAfterLegacy.specs, colorSampleRounds: receiveColorSample(mergedColorRounds, mergedColorRounds[1]!.id, '한국', at) } }
 assert.deepEqual(registerDraftSampleStage(continueRealColor, 'color', file, '한국', at).specs.colorSampleRounds?.map(round => round.round), [0, 1, 2])
 assert.throws(() => updateDraftColorSample(colorOnly, 'color-sheet', { file }), /미발송/, '이관 기록에 실제 파일을 덮어쓰지 않음')
+
+const navy = receivedInput.colors[0]!.id
+const ivory = receivedInput.colors[1]!.id
+const firstColorId = returned.specs.colorSampleRounds![0]!.id
+const partiallyChecked = { ...returned, specs: { ...returned.specs, colorSampleDone: { [firstColorId]: [navy, 'removed-color'] } } }
+const nextColorRequest = registerDraftSampleStage(partiallyChecked, 'color', file, '한국', at)
+const nextColorId = nextColorRequest.specs.colorSampleRounds!.at(-1)!.id
+assert.deepEqual(nextColorRequest.specs.colorSampleDone?.[firstColorId], [navy, 'removed-color'], '이전 회차 표시 기록 유지')
+assert.deepEqual(nextColorRequest.specs.colorSampleDone?.[nextColorId], [navy], '기존 완료색만 다음 회차에 전달')
+assert.ok(!nextColorRequest.specs.colorSampleDone?.[nextColorId]?.includes(ivory))
+const receivedNextColor = { ...nextColorRequest, specs: { ...nextColorRequest.specs,
+  colorSampleRounds: receiveColorSample(nextColorRequest.specs.colorSampleRounds!, nextColorId, '한국', at),
+  colorSampleDone: setColorSampleDone(nextColorRequest.specs.colorSampleDone, nextColorId, navy, false) } }
+const afterReviewRequest = registerDraftSampleStage(receivedNextColor, 'color', file, '한국', at)
+const afterReviewId = afterReviewRequest.specs.colorSampleRounds!.at(-1)!.id
+const afterReloadDone = normalizeColorSampleDone(JSON.parse(JSON.stringify(afterReviewRequest.specs.colorSampleDone)))
+assert.deepEqual(afterReloadDone[nextColorId], [], '재검수로 모두 해제한 회차는 명시적 빈 목록 유지')
+assert.deepEqual(afterReloadDone[afterReviewId], [], '이전의 오래된 완료색을 재요청할 때 복원하지 않음')
+assert.deepEqual(afterReloadDone[firstColorId], [navy, 'removed-color'], '최신 회차 해제가 과거 표시를 지우지 않음')
 for (const round of [2, 3]) {
   const transferred = normalizeSampleWorkOrders([{ id: `old-${round}`, round, legacyTransfer: { state: 'received', assigneeName: '담당자' } }])
   const transferInput = { ...input, sampleWorkOrders: transferred }
