@@ -10,6 +10,7 @@ import {
   purchaseRemaining,
   purchaseShortDate,
   type ChinaPurchaseProduct,
+  type ChinaPurchaseRound,
 } from './china-purchase-model'
 import './china-purchase-delivery.css'
 
@@ -58,6 +59,28 @@ function deliveryRate(ordered: number, received: number) {
   return ordered > 0 ? received / ordered * 100 : 0
 }
 
+function PurchaseRoundValues({ round, today, single }: {
+  round: ChinaPurchaseRound
+  today: string
+  single?: boolean
+}) {
+  const received = purchaseReceived(round)
+  const remaining = purchaseRemaining(round)
+  const elapsed = purchaseIsOverdue(round, today) ? '60일 초과'
+    : round.closed || remaining === 0 ? '완료' : '진행 중'
+
+  return (
+    <dl className={cn('china-purchase-dialog-round-values', single && 'china-purchase-dialog-single-round')}>
+      <div><dt>발주수량</dt>{' '}<dd>{formatPurchaseQuantity(round.orderedQuantity)} ea</dd></div>
+      <div><dt>납품수량</dt>{' '}<dd>{formatPurchaseQuantity(received)} ea</dd></div>
+      <div><dt>발주일</dt>{' '}<dd>{purchaseShortDate(round.orderedOn)}</dd></div>
+      <div><dt>납품률</dt>{' '}<dd>{deliveryRate(round.orderedQuantity, received).toFixed(1)}%</dd></div>
+      <div><dt>경과</dt>{' '}<dd>{elapsed}</dd></div>
+      <div><dt>남은</dt>{' '}<dd>{formatPurchaseQuantity(remaining)} ea</dd></div>
+    </dl>
+  )
+}
+
 export function ChinaPurchaseHistoryDialog({ product, roundId, today, onClose }: {
   product: ChinaPurchaseProduct
   roundId?: string
@@ -65,8 +88,9 @@ export function ChinaPurchaseHistoryDialog({ product, roundId, today, onClose }:
   onClose: () => void
 }) {
   const titleId = useId()
+  const showAll = roundId === undefined
   const selected = product.rounds.find(round => round.id === roundId)
-  const rounds = roundId === undefined
+  const rounds = showAll
     ? [...product.rounds].sort((left, right) => left.number - right.number)
     : selected ? [selected] : []
   const rate = deliveryRate(
@@ -81,29 +105,20 @@ export function ChinaPurchaseHistoryDialog({ product, roundId, today, onClose }:
         <h2 id={titleId}>{product.sku}<span className="sr-only"> 발주 이력</span></h2>
         <span className="china-purchase-dialog-product-name">{product.name}</span>
       </header>
-      <div className="china-purchase-dialog-rate">
-        <div>{roundId === undefined ? '전체 납품률' : '해당 차수 납품률'}<strong>{rate.toFixed(1)}%</strong></div>
-        <progress value={Math.min(100, rate)} max={100} aria-label="납품률" />
-      </div>
-      <div className="china-purchase-dialog-rounds">
-        {rounds.map(round => {
-          const received = purchaseReceived(round)
-          return (
+      {showAll ? <>
+        <div className="china-purchase-dialog-rate">
+          <div>전체 납품률<strong>{rate.toFixed(1)}%</strong></div>
+          <progress value={Math.min(100, rate)} max={100} aria-label="납품률" />
+        </div>
+        <div className="china-purchase-dialog-rounds">
+          {rounds.map(round => (
             <section key={round.id} className="china-purchase-dialog-round">
               <h3>{round.number}차 발주</h3>
-              <div className="china-purchase-dialog-round-values">
-                <span>발주수량 <b>{formatPurchaseQuantity(round.orderedQuantity)} ea</b></span>
-                <span>납품수량 <b>{formatPurchaseQuantity(received)} ea</b></span>
-                <span>발주일 <b>{purchaseShortDate(round.orderedOn)}</b></span>
-                <span>납품률 <b>{deliveryRate(round.orderedQuantity, received).toFixed(1)}%</b></span>
-                <span>경과 <b>{purchaseIsOverdue(round, today) ? '60일 초과'
-                  : round.closed || purchaseRemaining(round) === 0 ? '완료' : '진행 중'}</b></span>
-                <span>남은 <b>{formatPurchaseQuantity(purchaseRemaining(round))} ea</b></span>
-              </div>
+              <PurchaseRoundValues round={round} today={today} />
             </section>
-          )
-        })}
-      </div>
+          ))}
+        </div>
+      </> : selected && <PurchaseRoundValues round={selected} today={today} single />}
       <div className="china-purchase-dialog-receipt-title">
         <h3><Truck size={16} aria-hidden="true" /> 납품 현황</h3>
         <small>발주일 기준 60일 초과 시 중요 관리 대상</small>
