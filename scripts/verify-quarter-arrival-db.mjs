@@ -13,7 +13,7 @@ try {
     create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     create table public.companies(id uuid primary key);
     create table public.profiles(id uuid primary key,company_id uuid,department_id uuid,status text,display_name text,position text);
-    create table public.departments(id uuid primary key,name text);
+    create table public.departments(id uuid primary key,name text,company_id uuid,is_active boolean);
     create table public.attendance_start_settings(id uuid primary key default gen_random_uuid(),company_id uuid,employee_id uuid,department_id uuid,month date,start_time time,updated_at timestamptz default now());
     create table public.attendance_start_options(company_id uuid,start_time time);
     create table public.company_work_hours(company_id uuid,lunch_start time,lunch_end time);
@@ -183,6 +183,120 @@ try {
   await db.exec('reset role')
   assert.equal(await scalar('select late_minutes from public.late_arrival_statements'),3)
   assert.deepEqual(await scalar('select to_jsonb(s) from public.attendance_clock_ins s'),originalClock)
+
+  const operations = '10000000-0000-4000-8000-000000000004'
+  const inactiveOperator = '10000000-0000-4000-8000-000000000005'
+  const logistics = '10000000-0000-4000-8000-000000000006'
+  const operationsDepartment = '2e49ef43-75b9-4c89-b42d-9fd50ad9087b'
+  await db.exec(`
+    insert into public.departments values ('${operationsDepartment}','운영지원팀','${company}',true);
+    insert into public.profiles values
+      ('${operations}','${company}','${operationsDepartment}','active','operations','staff'),
+      ('${inactiveOperator}','${company}','${operationsDepartment}','disabled','inactive','staff'),
+      ('${logistics}','${company}',null,'active','logistics','staff');
+    update public.profiles set department_id='${operationsDepartment}' where id='${outsider}';
+    alter table public.profiles add column email text;
+    insert into app.attendance_incident_adjustments values
+      ('${company}','${logistics}','2026-11-19','absent',0,'이동 전 보정','${peer}',clock_timestamp());
+    insert into app.attendance_incident_confirmations(company_id,work_date,employee_id,kind,confirmed_by) values
+      ('${company}','2026-11-19','${logistics}','absent','${peer}');
+    create or replace function app.workforce_mode(uuid) returns text language sql stable as
+      $$select case when $1='${logistics}'::uuid then 'logistics' else 'head-office' end$$;
+    create function app.is_dev_login() returns boolean language sql stable as $$select false$$;
+  `)
+  const operationsSource = await readFile('supabase/migrations/20261105041100_operations_access_approval.sql', 'utf8')
+  await db.exec(operationsSource.match(/create or replace function app\.is_operations_department_member\(\)[\s\S]*?\$function\$;/)[0])
+  const legacyOrgSource = await readFile('supabase/migrations/20261022100529_developer_account_delegate.sql', 'utf8')
+  await db.exec(legacyOrgSource.match(/create or replace function app\.can_edit_org_assignment\(\)[\s\S]*?\$\$;/)[0])
+  await actingAs(operations)
+  assert.equal(await scalar("select app.permission_allowed('org.manage','company',$1)", [company]),false)
+  assert.equal(await scalar("select app.permission_allowed('attendance.manage','company',$1)", [company]),false)
+  await assert.rejects(write(staff,'2026-11-10','late',4,adjustments[0].revision), { code: '42501' })
+  await assert.rejects(confirm(staff,'2026-11-10','late'), { code: '42501' })
+  assert.deepEqual(await read(), [])
+  assert.deepEqual(await confirmed(), [])
+  await db.exec('reset role')
+
+  const functionContract = async () => (await db.query(`
+    select p.oid,p.oid::regprocedure::text signature,p.proowner,p.proacl::text,p.proconfig,p.prosecdef,p.provolatile,
+      case when n.nspname='public' then pg_get_functiondef(p.oid) end public_definition
+    from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname in ('app','public') and p.proname in (
+      'list_attendance_incident_adjustments','save_attendance_incident_adjustment',
+      'list_attendance_incident_confirmations','confirm_attendance_incident','list_effective_attendance_clocks')
+    order by p.oid`)).rows
+  const contract = await functionContract()
+  const snapshot = async () => (await db.query(`
+    select (select jsonb_agg(to_jsonb(t) order by employee_id,work_date,kind) from app.attendance_incident_adjustments t) adjustments,
+      (select jsonb_agg(to_jsonb(t) order by employee_id,work_date,kind) from app.attendance_incident_confirmations t) confirmations
+  `)).rows[0]
+  const history = await snapshot()
+  await db.exec(await readFile('supabase/migrations/20261202033029_attendance_incident_operations_access.sql', 'utf8'))
+  assert.deepEqual(await functionContract(), contract, 'same public wrappers, OIDs, owners, grants and settings')
+  assert.deepEqual(await snapshot(), history, 'migration keeps all incident history')
+  assert.equal(await scalar("select has_function_privilege('authenticated','app.can_manage_attendance_incidents(uuid)','EXECUTE')"),false)
+
+  await actingAs(operations)
+  assert.equal((await read(staff))[0].reason,'테스트 사유')
+  const late = (await read(staff))[0]
+  await write(staff,'2026-11-10','late',4,late.revision)
+  const updated = (await read(staff))[0]
+  assert.equal(updated.minutes,4)
+  assert.notEqual(updated.revision,late.revision)
+  await assert.rejects(write(staff,'2026-11-10','late',5,late.revision), { code: '40001' })
+  await write(staff,'2026-11-10','late',0,updated.revision)
+  assert.equal((await read(staff))[0].minutes,0)
+  await write(staff,'2026-11-12','absent',0)
+  await confirm(staff,'2026-11-12','absent')
+  await confirm(staff,'2026-11-12','absent')
+  assert.deepEqual((await confirmed()).slice(0,2),firstConfirmation)
+  assert.equal((await confirmed()).length,3)
+  await assert.rejects(write(outsider,'2026-11-12','absent',0), { code: '42501' })
+  await assert.rejects(confirm(outsider,'2026-11-12','absent'), { code: '42501' })
+  await assert.rejects(write(logistics,'2026-11-12','absent',0), { code: '42501' })
+  await assert.rejects(confirm(logistics,'2026-11-12','absent'), { code: '42501' })
+  assert.deepEqual(await read(outsider),[])
+  assert.deepEqual(await read(logistics),[])
+  assert.ok(!(await confirmed()).some(row => row.employee_id===logistics),'operations-only does not gain excluded historical records')
+  await assert.rejects(db.query('select * from app.attendance_incident_adjustments'), { code: '42501' })
+  await assert.rejects(db.query('select * from app.attendance_incident_confirmations'), { code: '42501' })
+
+  await db.exec(`reset role;
+    insert into public.company_leave_requests(company_id,employee_id,kind,status,from_date,to_date,start_time,end_time)
+    values('${company}','${staff}','correction','approved','2026-11-13','2026-11-13','10:37','18:00');`)
+  await actingAs(operations)
+  await db.exec('reset role')
+  assert.equal(await scalar("select clock_in from public.list_effective_attendance_clocks('2026-11-13','2026-11-13',$1)", [staff]),'10:37:00')
+  assert.equal(await scalar("select app.attendance_arrival_start_for_date($1,'2026-11-13')", [staff]),'10:00:00')
+  await actingAs(operations)
+  await write(staff,'2026-11-13','late',9)
+  assert.equal((await read(staff)).find(row => row.work_date.toISOString().slice(0,10)==='2026-11-13')?.minutes,9)
+  await actingAs(peer)
+  assert.equal((await read(staff))[0].reason,'테스트 사유')
+  assert.equal((await read(logistics))[0].reason,'이동 전 보정','previous company grant retains historic access')
+  assert.ok((await confirmed()).some(row => row.employee_id===logistics))
+  await write(staff,'2026-11-14','absent',0)
+  await confirm(staff,'2026-11-14','absent')
+  for (const actor of [staff,inactiveOperator,outsider,'']) {
+    await actingAs(actor, actor ? 'authenticated' : 'anon')
+    await assert.rejects(write(staff,'2026-11-15','absent',0), { code: '42501' })
+    await assert.rejects(confirm(staff,'2026-11-15','absent'), { code: '42501' })
+  }
+  await actingAs(staff)
+  assert.equal((await read(staff))[0].reason,null)
+  assert.equal((await read(staff))[0].revision,null)
+  await actingAs(outsider)
+  await assert.rejects(read(staff), { code: '42501' })
+  await db.exec(`reset role; update public.departments set is_active=false where id='${operationsDepartment}'`)
+  await actingAs(operations)
+  assert.deepEqual(await read(),[])
+  assert.deepEqual(await confirmed(),[])
+  await assert.rejects(write(staff,'2026-11-16','absent',0), { code: '42501' })
+  await assert.rejects(confirm(staff,'2026-11-16','absent'), { code: '42501' })
+  await db.exec('reset role')
+  assert.deepEqual(await scalar('select to_jsonb(s) from public.attendance_clock_ins s'),originalClock)
+  assert.equal(await scalar('select late_minutes from public.late_arrival_statements'),3)
+  console.info('Attendance incident operations DB: role checks, actual correction-only clock, re-edit, confirmation, original data and existing function contracts passed')
   console.info('Attendance confirmation DB: late and absent, idempotency, existing rights and original record preservation passed')
   console.info('Attendance incident DB: late minutes, exclusion, restore, scoped access, stale revisions and preservation passed')
   console.info('Attendance arrival DB: half/quarter leave, scheduled offsite, afternoon office arrival, correction, permissions and original values passed')

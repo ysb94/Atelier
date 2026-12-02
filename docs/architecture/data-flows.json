@@ -320,7 +320,7 @@
     "label": "회사, 브랜드, 권한 지정과 부서",
     "origin": "회사는 companies, 브랜드는 brands가 기준이다. 실제 직원 소속은 profiles.department_id이고, 조직도 그룹과 파트는 departments의 organization_group, organization_part로 표시한다. 기획·MD·중국팀의 업무상 소속은 app.department_work_parents에 등록된 파트와 기존 업무 부서의 UUID 연결로 확인한다. 관리자 지정, 부서 권한과 브랜드 권한은 각각의 기존 설정을 사용한다.",
     "write": "회사 부서의 부서 단위 관리는 기존 departments 저장 API와 권한을 사용한다. 업무 파트 추가·이름 변경은 회사 범위와 조직 관리 권한을 확인하는 save_department_work_part가 처리한다. 파트를 새로 만들면 검증된 기준 파트의 상위 업무 부서 연결도 같은 트랜잭션에서 기록한다. 사용 상태 변경에는 기존 부서 관리자 권한이 필요하다. 멤버 카드와 배치 편집은 기존 직원·조직 관리 권한으로 profiles.department_id만 수정한다. 배치 저장은 save_member_department_assignments가 이동 전체를 같은 트랜잭션으로 처리하며, 직원 소속 변경·퇴사·부서 중지 등 한 건이라도 충돌하면 일괄 롤백한다.",
-    "propagation": "회사 부서 저장 후 부서와 직원 조회 캐시를 무효화한다. 회사 부서, 조직도의 파트 열과 인쇄, 직원 배치, 멤버 화면, 사이드바는 같은 부서 응답의 표시 정보를 사용한다. 계정 전환과 My home의 본인 정보·부서 일정·공지에서도 그룹과 파트 표시명을 사용하며, 표시 정보를 확인할 수 없는 내부 이름은 화면에서 가린다. 멤버 카드에서 소속을 저장하면 멤버 그룹과 조직도, 직원 명부, 본사 관리 대상 조회를 갱신한다. 서버는 기존 업무 부서 연결로 일반 업무 권한과 배정 대상 여부를 확인한다. 화면은 로그인 세션에서 같은 회사의 활성 파트 연결을 조회해 메뉴·작업요청·중국팀 담당자 후보에 반영한다. 파트 근무 정책은 직접 지정한 값을 우선하며, 별도 설정이 없으면 기존 업무 부서 기준을 따른다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
+    "propagation": "회사 부서 저장 후 부서와 직원 조회 캐시를 무효화한다. 회사 부서, 조직도의 파트 열과 인쇄, 직원 배치, 멤버 화면, 사이드바는 같은 부서 응답의 표시 정보를 사용한다. 직원 선택, 개인 프로필, 부서 일정·공지, 부서 업무의 표시명도 공용 조직 표시 규칙을 사용한다. 활성 부서 응답 캐시는 실제 직원과 회사로 구분하며, 계정 전환 중에는 새 세션에 맞는 표시 정보를 확인한 뒤 사용한다. 화면에서는 일치하는 업무 파트를 찾으면 부서와 현재 파트 이름을 표시하고, 찾지 못한 내부 UUID는 부서명 확인 필요로 표시한다. 멤버 카드에서 소속을 저장하면 멤버 그룹과 조직도, 직원 명부, 본사 관리 대상 조회를 갱신한다. 서버는 기존 업무 부서 연결로 일반 업무 권한과 배정 대상 여부를 확인한다. 화면은 로그인 세션에서 같은 회사의 활성 파트 연결을 조회해 메뉴·작업요청·중국팀 담당자 후보에 반영한다. 파트 근무 정책은 직접 지정한 값을 우선하며, 별도 설정이 없으면 기존 업무 부서 기준을 따른다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
     "copies": "업무 부서 연결은 파트별로 한 번 저장한다. 권한 배정과 변경·인계 이력은 각자의 기준을 사용한다. 조직 표시는 organization_group과 organization_part를 사용한다. 배치 편집 중 이동 내역은 화면 메모리에 두고 배치 저장을 눌렀을 때 전송한다.",
     "reason": "파트 표시명을 변경하거나 같은 팀에서 직원 배치를 옮겨도 기존 업무 부서의 권한과 업무 기록을 이어서 사용한다. 타사·중지된 파트와 실제 관리자 지정 여부는 기존 업무 권한 판단에 반영한다.",
     "resources": [
@@ -339,15 +339,17 @@
     "evidence": [
       "docs/architecture/SUPABASE.md",
       "src/features/operations-support/OperationsPeoplePanel.tsx",
+      "src/features/operations-support/ops-directory.ts",
       "src/features/settings/MembersPage.tsx",
       "src/features/settings/MemberAssignmentBoard.tsx",
       "src/features/settings/CompanyDepartmentWorkspace.tsx",
       "src/features/org/OrgChartPage.tsx",
       "src/features/org/OrgDirectory.tsx",
       "src/components/layout/CompanyLayout.tsx",
-      "src/components/layout/company-workspace-nav.ts",
       "src/components/layout/DeveloperPreview.tsx",
+      "src/components/layout/company-workspace-nav.ts",
       "src/lib/company/department-organization.ts",
+      "src/lib/company/use-department-display-name.ts",
       "src/lib/company/release-access.ts",
       "src/lib/supabase/auth.tsx",
       "src/lib/supabase/profiles.ts",
@@ -361,13 +363,19 @@
     "id": "attendance",
     "label": "출퇴근 원본, 승인 정정, 지각·결근 집계 기준",
     "origin": "attendance_clock_ins가 기록된 출퇴근 원본이다. 유효 기록은 승인 정정과 외근 규칙을 적용한다. 명부 집계 시작은 근태 등록 기준으로 계산한다.",
-    "write": "상단 출퇴근, 승인받은 출퇴근 정정, 운영지원 근태 보정과 가입 승인에 각각 저장 경로가 있다.",
-    "propagation": "My home·My Schedule·운영지원 근태 집계는 권한과 집계 시작일에 따라 유효 기록을 본다. 월별 근태 전용 읽기는 월별 근태가 보이는 활성 업무 탭에서 실행한다.",
-    "copies": "attendance_enrollments에는 최초 승인 시각·당시 기준을 보존한다. 보정과 정정은 출퇴근 원본과 별도로 기록한다.",
+    "write": "상단 출퇴근, 승인받은 출퇴근 정정, 근태 보정·확인, 가입 승인에 각각 저장 경로가 있다. 지각·결근 보정과 확인은 회사 조직 관리 권한 지정자 또는 E&J의 활성 운영지원팀 재직 직원이 같은 회사의 본사 근태 대상에 저장한다.",
+    "propagation": "My home·My Schedule·운영지원 근태 집계는 권한과 집계 시작일에 따라 유효 기록을 본다. 월별 근태 전용 읽기는 월별 근태가 보이는 활성 업무 탭에서 실행한다. 지각·결근 목록은 저장 후 보정 사유와 수정 버전 또는 확인 상태를 다시 읽는다.",
+    "copies": "attendance_enrollments에는 최초 승인 시각·당시 기준을 보존한다. 보정과 정정은 출퇴근 원본과 별도로 기록하고 확인 기록을 따로 보관한다.",
     "reason": "입사일·원본을 유지하며 승인 지연이나 이후 기준 변경이 과거 판정을 임의로 바꾸지 않게 한다.",
     "resources": [
       "table:public.attendance_clock_ins",
       "table:app.attendance_enrollments",
+      "table:app.attendance_incident_adjustments",
+      "table:app.attendance_incident_confirmations",
+      "rpc:public.list_attendance_incident_adjustments",
+      "rpc:public.save_attendance_incident_adjustment",
+      "rpc:public.list_attendance_incident_confirmations",
+      "rpc:public.confirm_attendance_incident",
       "table:public.company_leave_requests"
     ],
     "evidence": [
@@ -375,6 +383,8 @@
       "docs/architecture/SUPABASE.md",
       "src/features/operations-support/AttendancePanel.tsx",
       "src/features/operations-support/use-attendance-start-options.ts",
+      "src/features/operations-support/AttendanceLatePanel.tsx",
+      "supabase/migrations/20261202033029_attendance_incident_operations_access.sql",
       "src/lib/supabase/attendance-clocks.ts"
     ]
   },
@@ -472,10 +482,10 @@
     "id": "work-requests",
     "label": "부서 업무 요청, 자체 업무, 배정, 댓글, 처리 시간",
     "origin": "work_requests가 요청·자체 업무와 진행 상태의 기준이다. Visual 분류의 기본 중간 관리자는 같은 회사 work_request_settings의 활성 분류에 지정된 직원이다. 댓글·첨부·타이머는 같은 업무 ID에 연결된다.",
-    "write": "부서와 내 업무의 저장·배정·확인·취소 RPC를 사용한다. Visual 분류가 있는 신규 자체 업무는 publish_visual_category_work에서 분류의 초기 상태와 중간 관리자 배정을 저장한다. set_visual_category_work_state가 권한과 분류 버전을 검증한 뒤 작업 시작·보류를 기록한다. Visual 삭제는 취소 절차를 사용한다. 댓글과 답글은 기존 분류 댓글 RPC로 게시하고 같은 업무·분류 내 열람 가능한 부모 댓글의 공개 범위를 따른다. 결과가 불확실하면 목록 또는 상세를 다시 조회한다.",
-    "propagation": "부서 목록과 담당자 내 업무·상세는 공동 상태를 조회한다. Visual 상세는 분류 상태를, 목록은 모든 분류 완료 여부를 표시한다. Visual 삭제 업무는 삭제 이력에서 연다. My home 내 업무 하단은 list_my_home_related_work로 개인 카드와 4개 부서의 현재 검토·결과 확인 대기 및 본인이 요청·배정한 업무를 업무 ID별로 모은다. 지시한 업무는 완료·취소·반려도 포함하며 본인만 수행하는 개인 할 일과 초안·삭제는 제외한다. 활성 화면의 30초 조회와 기존 업무·알림 캐시 변경으로 갱신하고, 최근 활동 시각과 출처별 ID 커서로 20건씩 조회한다. 2026-11-30 공유 DB 적용과 기존 권한 범위 검증을 완료했다(20261130040428).",
-    "copies": "댓글·첨부·작업 시간과 상태·분류 진행 이력을 업무와 연결해 저장한다. 게시할 때 분류 담당을 저장하고 기존 업무의 빈 중간 관리자만 승인 범위에서 보정한다. 첨부 이미지의 인식 결과는 미리보기 창에만 표시한다.",
-    "reason": "한 요청에 여러 사람과 분류가 참여하며 진행과 과거 처리 내용의 조회 권한을 유지하기 위해서다.",
+    "write": "부서와 내 업무의 저장·배정·확인·취소 RPC를 사용한다. Visual 분류가 있는 신규 자체 업무는 publish_visual_category_work에서 분류의 초기 상태와 중간 관리자 배정을 저장한다. change_visual_category_work는 해당 분류의 중간 관리자와 같은 회사의 설정된 재직 Visual 총괄이 배정·작업 단계에서 재직 Visual 작업자를 지정하도록 허용한다. 중간 관리자가 비어 있어도 작업자를 배정할 수 있으며 중간 배정·총괄 접수·검수 권한은 각각 기존 경로를 따른다. 총괄 검수에 합격하면 결과·첨부를 요청자에게 공개한다. 검수를 처리한 총괄이 본인 요청을 검수했다면 분류를 바로 완료하고, 그 외에는 요청자만 분류를 확인해 마무리하거나 수정을 요청할 수 있다. 모든 분류가 완료되면 전체 완료 시각을 기록하고 진행 중인 타이머를 마감한다. 이전에 요청자 확인 대기로 저장된 분류의 확인과 수정요청은 기존 경로로 처리한다. set_visual_category_work_state가 권한과 분류 버전을 검증한 뒤 작업 시작·보류를 기록한다. Visual 삭제는 취소 절차를 사용한다. 댓글과 답글은 기존 분류 댓글 RPC로 게시하고 같은 업무·분류 내 열람 가능한 부모 댓글의 공개 범위를 따른다. 결과가 불확실하면 목록 또는 상세를 다시 조회한다.",
+    "propagation": "부서 목록과 담당자 내 업무·상세는 공동 상태를 조회한다. list_department_work는 기존 부서 열람 권한으로 app.visual_workflow_for_request의 분류 진행과 categoryAssignments, 저장 양식과 분류 제목을 모아 Visual의 visualCategorySummaries를 반환한다. 분류 키·표시명, 분류 상태와 두 담당자 ID, 작업 상태·수정요청 여부·검수 회차 존재 여부를 조회한다. 단계가 없는 기존 분류는 전체 업무 상태로 표시하고, 분류가 없으면 빈 배열이다. 기존 visualCategoryStates는 호환용으로 유지한다. 다른 사람이 총괄 검수를 처리했으면 요청자 확인 대기 알림으로 해당 분류 상세를 연다. 본인 요청을 검수해 완료했으면 확인 대기 알림을 생성하지 않는다. get_visual_workflow_review는 기존 기록과 독립적으로 서버의 총괄 배정 허용 여부를 반환하며 배정 권한만 있는 총괄에게 비공개 검수 기록을 보내지 않는다. 작업자 변경은 기존 업무 상세·목록과 알림 경로를 갱신한다. Visual 삭제 업무는 삭제 이력에서 연다. My home 내 업무 하단은 list_my_home_related_work로 개인 카드와 4개 부서의 현재 검토·결과 확인 대기 및 본인이 요청·배정한 업무를 업무 ID별로 모은다. 지시한 업무는 완료·취소·반려도 포함하며 본인만 수행하는 개인 할 일과 초안·삭제는 제외한다. 활성 화면의 30초 조회와 기존 업무·알림 캐시 변경으로 갱신하고, 최근 활동 시각과 출처별 ID 커서로 20건씩 조회한다. 2026-11-30 공유 DB 적용과 기존 권한 범위 검증을 완료했다(20261130040428).",
+    "copies": "댓글·첨부·작업 시간과 상태·분류 진행 이력을 업무와 연결해 저장한다. publish_visual_category_work는 신규 Visual 자체 업무와 타부서 요청의 초기 workflow에 receiptRequired:false를 저장한다. receivedAt은 실제 접수 이력이 적용되는 기존 흐름에서 사용한다. 게시할 때 분류 담당을 저장하고 기존 업무의 빈 중간 관리자만 승인 범위에서 보정한다. 첨부 이미지의 인식 결과는 미리보기 창에만 표시한다.",
+    "reason": "한 요청에 여러 사람과 분류가 참여하며 진행과 과거 처리 내용의 조회 권한을 유지하기 위해서다. 신규 등록은 분류 배정부터 시작한다. 접수 대기 목록과 visual_workflow_targets는 새 표시값을 사용하고, 기존 접수 이력·접수 대기 및 최종 검수 권한은 기존 흐름으로 처리한다.",
     "resources": [
       "table:public.work_requests",
       "table:public.work_request_settings",
@@ -487,6 +497,9 @@
       "rpc:app.visual_workflow_targets",
       "rpc:public.publish_visual_category_work",
       "rpc:public.set_visual_category_work_state",
+      "rpc:public.change_visual_category_work",
+      "rpc:public.get_visual_workflow_review",
+      "rpc:public.list_department_work",
       "rpc:public.list_my_home_related_work"
     ],
     "evidence": [
@@ -498,11 +511,17 @@
       "src/features/settings/MyWorkBoard.tsx",
       "src/features/work-requests/WorkRequestCancellation.tsx",
       "src/features/work-requests/WorkRequestCategoryAssignments.tsx",
+      "src/features/work-requests/DepartmentWorkBoard.tsx",
+      "src/features/work-requests/use-work-requests.ts",
       "src/features/work-requests/VisualWorkRequestDrawer.tsx",
       "src/features/work-requests/VisualCategoryComments.tsx",
       "src/features/work-requests/VisualCategoryWorkflowPanel.tsx",
       "supabase/migrations/20261201134847_visual_comment_nested_replies.sql",
       "supabase/migrations/20261201134928_visual_category_work_lifecycle.sql",
+      "supabase/migrations/20261202123000_visual_supervisor_assign_workers.sql",
+      "supabase/migrations/20261202130000_visual_work_status_and_final_completion.sql",
+      "supabase/migrations/20261202133000_visual_skip_initial_receipt.sql",
+      "supabase/migrations/20261202140000_visual_department_work_category_summaries.sql",
       "supabase/migrations/20261126115127_my_home_related_work.sql"
     ]
   },
@@ -547,16 +566,18 @@
     "label": "회사·부서 공지",
     "origin": "company_notices의 공지 ID와 적용 범위가 게시 내용의 기준이다.",
     "write": "기존 회사 공지 저장·삭제 API가 권한을 검증해 기록을 반영한다.",
-    "propagation": "공지 관리와 사용자 화면은 기존 권한 범위의 공지를 읽는다. 관리 화면에서 첫 조회에 실패하면 사용자가 해당 목록을 다시 조회할 수 있다.",
+    "propagation": "공지 관리와 사용자 화면은 기존 권한 범위의 공지를 읽는다. 부서 공지의 대상 이름은 공용 활성 부서 캐시에서 조직 표시명을 읽는다. 관리 화면에서 첫 조회에 실패하면 사용자가 해당 목록을 다시 조회할 수 있다.",
     "copies": "편집 중인 입력값은 화면 상태에 있고 게시된 공지는 서버 기록을 읽는다.",
     "reason": "회사·부서 범위의 게시 내용을 한 곳에서 관리하고 실패한 저장을 자동으로 재전송하지 않는다.",
     "resources": [
       "table:public.company_notices",
+      "table:public.departments",
       "rpc:public.save_company_notice",
       "rpc:public.delete_company_notice"
     ],
     "evidence": [
       "src/features/operations-support/CompanyNoticesPanel.tsx",
+      "src/features/settings/HomeNoticeBoard.tsx",
       "src/lib/supabase/company-notices.ts"
     ]
   },
@@ -603,16 +624,21 @@
     "label": "사내 채팅, 메시지, 첨부, 반응",
     "origin": "같은 회사 채팅방의 서버 메시지와 사용자·방 접근 기준을 사용한다.",
     "write": "채팅 전송·수정, 반응 저장과 파일 등록은 채팅 전용 경로를 사용한다. 전송·삭제 결과를 확인할 수 없으면 해당 대화를 다시 조회하도록 안내한다.",
-    "propagation": "방·읽지 않은 메시지·관련 업무 화면은 해당 방 또는 업무 대화의 원본을 불러온다.",
+    "propagation": "방·읽지 않은 메시지·관련 업무 화면은 해당 방 또는 업무 대화의 원본을 불러온다. 직원 후보와 방 멤버는 기존 권한으로 조회하고, 채팅·발주서 설정·피드백 설정의 부서명은 공용 활성 부서 조회의 조직 표시값을 사용한다.",
     "copies": "메시지/첨부의 서버 행과 실제 Storage 객체를 참조로 연결한다.",
     "reason": "메시지와 대용량 파일의 수명·업로드 처리 및 접근을 관리한다.",
     "resources": [
       "table:public.chat_messages",
-      "table:public.chat_message_reactions"
+      "table:public.chat_message_reactions",
+      "table:public.departments",
+      "rpc:public.list_chat_directory",
+      "rpc:public.list_chat_room_members"
     ],
     "evidence": [
       "docs/architecture/SUPABASE.md",
       "src/features/chat/use-chat-sending.ts",
+      "src/features/chat/use-chat.ts",
+      "src/features/settings/MyWorkFeedbackDialog.tsx",
       "src/lib/supabase/chat.ts"
     ]
   },
@@ -659,7 +685,7 @@
     "label": "샘플 회차, 중국 작업지시서, 받기 확인",
     "origin": "기획안 ID, 샘플 종류·회차 ID, 지시서 파일 버전을 기준으로 삼는다. 승인된 현황 시트의 일반 샘플 차수, 일반·컬러 상태, 기록일과 담당자는 비공개 app.legacy_sample_transfers에 남긴다. 관리자 샘플 현황은 기획안과 회차의 담당자 일치 여부, 재직 중국팀 담당자 목록, 회차별 파일 받기·기존 지시서 확인·발송·수령 기록을 사용한다. 재직 중인 파트 직원은 등록된 상위 업무 부서 연결을 기준으로 중국팀 담당자 후보에 포함한다. 담당자는 기획안 전체에 지정하고 발송한 회차의 담당자는 해당 회차에 남긴다. 실제 첨부는 비공개 sample-work-orders 버킷에 있다.",
     "write": "기획안 수정 권한자가 회차별 최신 묶음을 등록하고 실제 수령과 컬러별 완료를 저장한다. 승인된 이관은 일반·컬러의 시트 상태를 저장하고, 확인된 중국팀 담당자 정보를 기획안에 연결한다. 차수 미지정 기록은 기획안의 진행처와 담당자만 저장한다. 기존 전달 건에서 중국팀 담당자가 기존 지시서를 확인하면 실제 확인 시각을 기록한다. 중국팀 관리자는 미배정 회차를 배정하고 재직 중이면 본인에게도 배정할 수 있다. 담당자 변경을 발송 전 회차와 향후 지시서에 반영한다. 최신 파일 받기·발송, 관리자 확인, 알림 읽음은 각 동작 때 기록한다. 지시서의 수정 시각이 요청 당시와 다르면 HTTP 409를 반환한다. 화면은 최신 목록을 조회하고 사용자가 다시 판단할 때까지 같은 작업을 재전송하지 않는다. 이전 샘플 워크플로 설치본이 지시서 함수를 다시 정의하면 20261202103923을 재실행해 일반·이관 두 함수의 충돌 처리를 확인할 수 있다.",
-    "propagation": "기획안 SAMPLE과 중국 업무가 동일한 일반·컬러 회차를 읽는다. 기획안 INFORMATION은 최신 컬러 회차의 완료 목록을 사용한다. 다음 지시서를 등록하면 기존에 완료한 등록 색은 수령 전에도 완료로 보이고, 남은 색은 샘플중에 머문다. 실제 수령이나 승인된 이관 수령 뒤에 컬러별 완료를 변경할 수 있다. SAMPLE은 수령 뒤 현재 등록 색을 모두 확인한 회차를 완료로 표시한다. 컬러 없는 이관 상품은 SAMPLE과 INFORMATION의 기존 빈 컬러 자리에서 시트에서 승인한 완료 상태를 표시한다. 차수가 미기재된 컬러 이력은 컬러 샘플로 표시한다. 이미 수령한 이관 회차는 이력에 표시하고 진행 중인 회차는 중국팀 발송과 본사 수령 결과를 양쪽에 표시한다. 관리자 샘플 현황은 미배정·발송 전 배정·이력을 표시한다. 관리자에게 배정된 회차에서만 그 관리자가 작업자 확인과 발송을 처리한다. 알림은 접근 권한에 따라 중국팀 탭과 종합 알림에 표시한다.",
+    "propagation": "기획안 SAMPLE과 중국 업무가 동일한 일반·컬러 회차를 읽는다. 기획안 INFORMATION은 최신 컬러 회차의 완료 목록을 사용한다. 다음 지시서를 등록하면 기존에 완료한 등록 색은 수령 전에도 완료로 보이고, 남은 색은 샘플중에 머문다. 실제 수령이나 승인된 이관 수령 뒤에 컬러별 완료를 변경할 수 있다. SAMPLE은 수령 뒤 현재 등록 색을 모두 확인한 회차를 완료로 표시한다. 컬러 없는 이관 상품은 SAMPLE과 INFORMATION의 기존 빈 컬러 자리에서 시트에서 승인한 완료 상태를 표시한다. 차수가 미기재된 컬러 이력은 컬러 샘플로 표시한다. 이미 수령한 이관 회차는 이력에 표시하고 진행 중인 회차는 중국팀 발송과 본사 수령 결과를 양쪽에 표시한다. 관리자 샘플 현황은 미배정·발송 전 배정·이력을 표시한다. 담당자 탭의 샘플 숫자는 관리자용 회사 기획안 요약과 기존 회차로 기획안 ID별 한 번 계산한다. 오른쪽은 기획안의 현재 중국 담당자에게 배정되고 최신 컬러샘플이 미완료인 기획안이다. 왼쪽은 그중 같은 담당자에게 전달됐고 발송 전인 중국 회차가 있는 기획안이다. 파일 받기 대기, 제작 중, 전달된 이관 회차를 포함한다. 한 기획안에 배정된 회차와 미배정 회차가 함께 있으면 배정된 회차의 상태로 판단한다. 구형 날짜 없는 업로드는 받기 또는 직접 배정 기록이 있어야 왼쪽에 포함한다. 출시 확정·중단 기획안은 제외하며 별도 조회나 저장을 추가하지 않는다. 관리자에게 배정된 회차에서만 그 관리자가 작업자 확인과 발송을 처리한다. 알림은 접근 권한에 따라 중국팀 탭과 종합 알림에 표시한다.",
     "copies": "서버가 일반 이력을 sample_work_orders에, 컬러 이력을 specs.colorSampleRounds에 반영한다. 시트의 컬러 완료 상태는 이관 당시 컬러 ID와 연결한다. 다음 컬러 지시서 등록 때 직전 회차의 완료 목록과 현재 등록 색의 교집합을 새 회차의 specs.colorSampleDone[roundId]에 저장한다. 기존 회차의 목록은 보존하고, 마지막 완료까지 해제한 회차에는 명시적 빈 배열을 저장해 재조회와 다음 등록에서도 유지한다. 회차의 담당자와 묶음 참조, 파일 이력, 파일 버전별 수령·관리자 확인, 수신자별 알림과 그 읽음·처리 시각을 보존한다.",
     "reason": "이전 기획안 화면에서 다시 저장해도 이관 이력, 실제 발송·수령 결과와 미발행 첨부를 보존한다. 시트의 마지막 작업지시서 전달일(legacyTransfer.sourceDate)은 실제 등록 시각(shippedAt)이 없는 진행 중 이관 회차의 날짜 표시와 경과일 계산에 쓴다. 수령·완료한 이관 회차에는 기존 완료 상태를 표시하고 경과일을 표시하지 않는다. 실제 작업 시각은 해당 처리가 일어날 때 기록한다. 새 파일과 재배정은 기존 방식에 따라 확인을 요청한다.",
     "resources": [
@@ -684,6 +710,7 @@
       "src/features/china/ChinaWorkOrderBoard.tsx",
       "src/features/china/ChinaWorkOrderTabs.tsx",
       "src/features/china/SampleWorkOrderPage.tsx",
+      "src/features/china/china-assignee-sample-counts.ts",
       "src/features/china/china-sample-overview.ts",
       "src/features/china/use-china-sample-notices.ts",
       "src/features/drafts/DraftColorSampleProgress.tsx",
@@ -748,6 +775,38 @@
     "evidence": [
       "docs/architecture/USAGE_PARTNER_HEADERS.md",
       "src/features/products/MdProductsPage.tsx"
+    ]
+  },
+  {
+    "id": "data-sheet-linked-codes",
+    "label": "데이터 전체 시트의 SKU별 연결 코드",
+    "origin": "상품 행의 기준은 styles의 브랜드 ID와 SKU ID다. 자사 88코드와 거래처 코드의 원본은 product_codes 및 product_code_components이고, 거래처는 브랜드와 usage_target_id로 구분한다. 사방넷의 원본은 sabangnet_products 및 sabangnet_product_styles다. 각 등록 항목은 barcode_fields, sabangnet_fields, partner_barcode_fields에 있는 정의와 코드의 필드 ID별 값을 사용한다.",
+    "write": "코드 값과 SKU 연결은 기존 88바코드, 사방넷코드, 거래처코드 관리나 해당 일괄 업로드에서 저장한다. 데이터 전체 시트는 기존 Supabase 조회 권한으로 원본을 읽으며 헤더를 초기화하거나 값을 저장하지 않는다.",
+    "propagation": "전체 시트에는 구성품이 정확히 하나이고 수량이 1인 바코드와 SKU가 하나인 사방넷 코드만 표시한다. 연결 조회는 정렬 순서와 ID 기준으로 페이지를 끝까지 읽는다. 한 SKU의 여러 코드는 관리 출처별로 같은 순서의 줄에 놓는다. 기존 React Query 키와 갱신을 사용하며, 거래처의 개별 무효화는 브랜드 수준 읽기에도 적용된다. 다른 부서 시트와 엑셀 가져오기·내보내기는 기존 형식을 사용한다.",
+    "copies": "표에 보이는 값과 다중 코드의 줄 순서는 조회한 원본에서 메모리로 계산한다. 별도 영구 저장이나 사방넷 외부 호출은 없다.",
+    "reason": "사용자가 같은 SKU의 연결 코드를 원본 등록 항목별로 비교하면서 묶음이나 여러 SKU의 코드가 단품으로 보이지 않게 한다.",
+    "resources": [
+      "table:public.styles",
+      "table:public.product_codes",
+      "table:public.product_code_components",
+      "table:public.barcode_fields",
+      "table:public.sabangnet_products",
+      "table:public.sabangnet_product_styles",
+      "table:public.sabangnet_fields",
+      "table:public.code_usage_targets",
+      "table:public.partner_barcode_fields"
+    ],
+    "evidence": [
+      "src/features/data/DataSheetPage.tsx",
+      "src/features/data/SheetTable.tsx",
+      "src/features/data/sheet-linked-codes.ts",
+      "src/features/data/use-sheet-linked-codes.ts",
+      "src/features/codes/BarcodePage.tsx",
+      "src/features/codes/SabangnetCodePage.tsx",
+      "src/features/codes/PartnerCodeListPanel.tsx",
+      "src/lib/supabase/product-codes.ts",
+      "src/lib/supabase/sabangnet-products.ts",
+      "src/lib/supabase/partner-barcode-fields.ts"
     ]
   },
   {
@@ -914,6 +973,28 @@
       "src/features/drafts/use-draft-folder-row-order.ts",
       "src/lib/supabase/draft-folder-row-order.ts",
       "supabase/migrations/20261126075355_draft_folder_row_order.sql"
+    ]
+  },
+  {
+    "id": "china-purchase-preview-comments",
+    "label": "중국 발주서 미리보기의 미열람 폴더, 확인요청 댓글과 담당자 설정",
+    "origin": "댓글의 대상은 예시 발주 회차 ID로 확인하고, 작성자 이름은 현재 화면의 기존 직원 프로필 표시 이름을 사용한다. 설정 후보는 동일 회사 재직 직원의 기존 채팅 명단에서 조회한다. 로그인 세션과 설정 계정에 일치하는 활성 프로필은 발주서 설정에서 본인 후보로 합친다. 부서 표시명은 공용 활성 부서 캐시를 사용한다.",
+    "write": "댓글 등록 시 작성자 이름과 브라우저의 등록 시각을 해당 회차의 미리보기 상태에 추가한다. 확인요청 수신자와 입고완료 처리 담당자는 직원 ID 목록으로 각각 지정한다. 댓글과 설정은 서버에 저장하지 않는다.",
+    "propagation": "발주서·출고작업·확인요청 탭과 담당자 설정은 개발 빌드에서 제공한다. 개발 미리보기에서는 예시 미열람 폴더 수를 발주서 탭에 표시한다. 미열람 폴더가 남아 있으면 전체·신규발주 선택을 잠근다. 활성 작업 탭에서 해당 폴더 상세 목록을 표시한 뒤 예시 읽음 상태를 갱신한다. 확인요청 탭은 미열람 요청 건수를 표시하고, 활성 탭에서 회차별 상세가 열린 뒤 현재 댓글 버전을 읽음으로 반영한다. 읽은 요청은 목록에 계속 표시하며 해당 차수의 입고완료 후 목록과 건수에서 제외한다. 같은 회차의 확인요청 창에서 댓글에 이름과 한국 시간 작성일시를 표시한다. 중국팀 원부서·파트 및 작업자 화면에서는 설정 버튼을 숨긴다. 미리보기의 입고완료는 지정된 관리 화면 계정에서만 실행된다.",
+    "copies": "미리보기 댓글에 등록 당시 표시 이름과 ISO 시각을 보관한다. 발주서 화면의 메모리에서 예시 미열람 폴더 ID, 로그인 계정과 회차별로 읽은 댓글 버전, 수신자와 처리 담당자 목록을 유지한다. 페이지를 새로고침하면 예시 미열람 상태가 초기화된다.",
+    "reason": "열람 계정이 바뀌어도 댓글 작성 정보를 유지하고, 실제 발주·알림 연동 전에 두 담당 목록의 지정 흐름과 입고완료 표시를 확인할 수 있게 한다.",
+    "resources": [
+      "table:public.profiles",
+      "table:public.departments",
+      "rpc:public.list_chat_directory"
+    ],
+    "evidence": [
+      "src/features/china/ChinaWorkHeader.tsx",
+      "src/features/chat/use-chat.ts",
+      "src/lib/supabase/auth.tsx",
+      "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx",
+      "src/features/china/purchase-orders/china-purchase-preview.ts",
+      "src/features/china/purchase-orders/china-purchase-model.ts"
     ]
   },
   {

@@ -172,6 +172,19 @@ export function isOperationsDepartmentMember(
   return releaseAccess(profile).operations
 }
 
+/** 지각·결근 보정과 확인 전용. 이전 화면에서 파생한 조직 권한은 여기서 쓰지 않는다. */
+export function canManageAttendanceIncidents(
+  profile: (CapabilityProfile & ReleaseProfile & { permissionMode?: 'legacy' | 'assigned' }) | null,
+  department?: { id: string; companyId: string; isActive: boolean },
+) {
+  if (profile?.status !== 'active' || !profile.companyId) return false
+  const grants = profile.permissionMode === 'legacy'
+    ? profile.permissionGrants?.filter(grant => Boolean(grant.id)) : profile.permissionGrants
+  return hasPermission({ ...profile, permissionGrants: grants }, 'org.manage', 'company', profile.companyId)
+    || Boolean(isOperationsDepartmentMember(profile) && department?.isActive
+      && department.id === profile.departmentId && department.companyId === profile.companyId)
+}
+
 /** 대기 신청의 관리·승인. 지정된 인사 권한 또는 운영지원팀 소속이다. */
 export function canReviewMember(
   profile: (CapabilityProfile & ReleaseProfile) | null,

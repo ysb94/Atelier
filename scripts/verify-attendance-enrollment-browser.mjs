@@ -10,29 +10,32 @@ const fixture = path.join(dir, 'fixture.tsx')
 await writeFile(fixture, `
 import{useSyncExternalStore}from'react';
 const listeners=new Set();window.actor='hr';window.policyFailure=false;window.enrollmentReads=0;window.currentDay='2026-11-05';
+const company='e0000000-0000-4000-8000-000000000001', operationsDepartment='2e49ef43-75b9-4c89-b42d-9fd50ad9087b';
+const canManageIncidents=()=>['hr','operations'].includes(window.actor);
 window.setAccount=actor=>{window.actor=actor;listeners.forEach(fn=>fn())};
 const subscribe=fn=>{listeners.add(fn);return()=>listeners.delete(fn)};
-export function useAuth(){const actor=useSyncExternalStore(subscribe,()=>window.actor);return{profile:{id:actor,companyId:actor==='peer'?'other':'company',status:'active',permissionGrants:actor==='hr'?[{permission:'org.manage',scopeKind:'company',scopeId:'company'}]:[],createdAt:'2026-10-01T00:00:00Z',approvedAt:actor==='new'?'2026-11-05T07:11:26Z':null},session:{user:{id:actor}}}}
+export function useAuth(){const actor=useSyncExternalStore(subscribe,()=>window.actor);return{profile:{id:actor,companyId:actor==='peer'?'other':company,departmentId:actor==='operations'?operationsDepartment:'office',status:'active',permissionMode:actor==='hr'?'legacy':'assigned',permissionGrants:[],createdAt:'2026-10-01T00:00:00Z',approvedAt:actor==='new'?'2026-11-05T07:11:26Z':null},session:{user:{id:actor}}}}
 const people=[{id:'new',displayName:'신규 직원',departmentId:'office',hireDate:'2026-11-03'},{id:'old',displayName:'기존 직원',departmentId:'office',hireDate:'2020-01-01'}];
 window.originalMembers=JSON.stringify(people);window.people=people;
 window.clockRows=[...['03','04','05'].map(day=>({employeeId:'new',date:'2026-11-'+day,clockIn:'09:12'})),...['02','03','04'].map(day=>({employeeId:'old',date:'2026-11-'+day,clockIn:'09:00'}))];
-export const listDepartments=async()=>[{id:'office',name:'테스트 부서'}];
+export const listDepartments=async()=>[{id:'office',name:'테스트 부서'},{id:operationsDepartment,companyId:company,isActive:true,name:'운영지원팀'}];
 export const listOrgChartMembers=async()=>window.actor==='peer'?[{id:'peer-member',displayName:'다른 회사 직원',departmentId:'office',hireDate:'2020-01-01'}]:window.people;
 const adjustments=new Map();let revision=0;
 const confirmations=new Map();
 export const getSupabase=()=>({rpc:async (name,args)=>{
- if(name==='list_attendance_incident_confirmations')return{data:window.actor==='hr'?[...confirmations.values()]:[],error:null};
+ if(name==='list_my_permission_grants')return{data:window.actor==='hr'?[{id:'direct-org',permission:'org.manage',scopeKind:'company',scopeId:company}]:[],error:null};
+ if(name==='list_attendance_incident_confirmations')return{data:canManageIncidents()?[...confirmations.values()]:[],error:null};
  if(name==='confirm_attendance_incident'){
-  if(window.actor!=='hr')return{error:{message:'권한 없음'}};
+  if(!canManageIncidents())return{error:{message:'권한 없음'}};
   if(window.confirmationFailure)return{error:{message:'확인 저장 실패'}};
   const key=args.p_employee+':'+args.p_date+':'+args.p_kind;
   confirmations.set(key,{employee_id:args.p_employee,work_date:args.p_date,kind:args.p_kind,confirmed_at:'2026-11-06T09:30:00Z'});
   return{error:null};
  }
- if(name==='list_attendance_incident_adjustments')return{data:window.actor==='hr'?[...adjustments.values()]:[],error:null};
+ if(name==='list_attendance_incident_adjustments')return{data:canManageIncidents()?[...adjustments.values()]:[],error:null};
  if(name==='save_attendance_incident_adjustment'){
   const key=args.p_employee+':'+args.p_date+':'+args.p_kind;
-  if(window.actor!=='hr'||args.p_revision!==(adjustments.get(key)?.revision??null))return{error:{message:'변경 충돌'}};
+  if(!canManageIncidents()||args.p_revision!==(adjustments.get(key)?.revision??null))return{error:{message:'변경 충돌'}};
   adjustments.set(key,{employee_id:args.p_employee,work_date:args.p_date,kind:args.p_kind,minutes:args.p_minutes,reason:args.p_reason,revision:String(++revision)});
   return{error:null};
  }
@@ -131,6 +134,11 @@ try {
   }
   await saveAdjustment(newRow,'duration',3)
   await newRow.getByText('3분',{exact:true}).waitFor()
+  await page.evaluate(() => window.setAccount('operations'))
+  await newRow.getByRole('button',{name:'수정',exact:true}).waitFor()
+  await newRow.getByRole('button',{name:'수정',exact:true}).click()
+  await page.getByRole('dialog').getByText('이전 수정 사유 · 확인된 예외 사유',{exact:true}).waitFor()
+  await page.getByRole('dialog').getByRole('button',{name:'닫기',exact:true}).click()
   await saveAdjustment(newRow,'exclude')
   await newRow.waitFor({state:'hidden'})
   const included=page.getByLabel('집계 제외 기록 보기')
@@ -147,6 +155,7 @@ try {
   const showConfirmed = page.getByLabel('확인된 기록 포함',{exact:true})
   await page.evaluate(() => { window.confirmationFailure=true })
   await confirmButton(newRow).click()
+  await page.getByRole('alertdialog').getByRole('button',{name:'확인',exact:true}).click()
   await page.getByRole('alert').getByText('확인 저장 실패',{exact:true}).waitFor()
   assert.equal(await newRow.isVisible(),true)
   await page.evaluate(() => { window.confirmationFailure=false })
@@ -183,5 +192,5 @@ try {
   await page.waitForFunction(() => window.clockProbe?.needsClockIn === true && window.clockProbe.loading === false)
   assert.equal(await page.evaluate(() => window.clockProbe.exempt), false, 'the recent approval account can clock in normally from its start date')
   assert.deepEqual(errors, []);assert.deepEqual(external, [])
-  console.info('Attendance browser: enrollment, late minutes, late/absence exclusion and restore, read-failure retry, account isolation and unchanged inputs passed')
+  console.info('Attendance browser: enrollment, direct org/department-only editing, reason and revision, late/absence exclusion, confirmation, retry and account isolation passed')
 } finally { await browser.close() }

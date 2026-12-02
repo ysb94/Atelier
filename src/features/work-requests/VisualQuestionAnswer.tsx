@@ -46,14 +46,14 @@ export function VisualQuestionAnswer({ field, categoryId, value, media, BodyEdit
       <h3 className="wrap-anywhere text-sm font-semibold">
         {field.label}{field.required && <span aria-hidden="true" className="ml-1 text-danger">*</span>}
       </h3>
-      {descriptionId && <p id={descriptionId} className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-muted-foreground">{field.placeholder}</p>}
+      {descriptionId && <p id={descriptionId} className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-danger">{field.placeholder}</p>}
       <BodyEditor
         blocks={blocks}
         placeholder="여기에 답변을 작성하세요."
         appendFilesRef={appendFilesRef}
         onChange={next => onChange(writeVisualQuestionAnswer(field.id, next, typed ? value : undefined))}
         visualAnswer={{
-          label: field.label, descriptionId, required: field.required, singleLine: field.type === 'text',
+          label: field.label, descriptionId, required: field.required, singleLine: field.type !== 'textarea',
           control: typed ? <Input type={field.type} value={value} required={field.required}
             step={field.type === 'number' ? 'any' : undefined} aria-label={field.label} aria-describedby={descriptionId}
             className="h-8 w-fit max-w-full border-0 bg-transparent px-0 shadow-none focus-visible:ring-1"

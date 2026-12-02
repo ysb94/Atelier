@@ -1,12 +1,15 @@
 import { useMemo } from 'react'
+import { createDepartmentDisplayNameResolver } from '@/lib/company/department-organization'
 import { cn } from '@/lib/utils'
 
 type EmployeeDirectoryPerson = { id: string; name: string; department?: string | null; position?: string | null }
 
+const resolveDepartment = createDepartmentDisplayNameResolver()
+
 function groupByDepartment(people: readonly EmployeeDirectoryPerson[]) {
   const groups = new Map<string, EmployeeDirectoryPerson[]>()
   for (const person of people) {
-    const department = person.department?.trim() || '부서 없음'
+    const department = resolveDepartment(person.department) ?? '부서 없음'
     const members = groups.get(department) ?? []
     members.push(person)
     groups.set(department, members)

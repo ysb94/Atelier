@@ -16,9 +16,10 @@ import { useNavigationPreviewProfile } from '@/lib/company/developer-preview-con
 import { canPreviewProfile } from '@/lib/company/profile-preview'
 import { cn, emptyList } from '@/lib/utils'
 import { RELEASE_HOME, SHARED_DRAFTS_PATH } from '@/lib/company/release-access'
-import { listDepartments, type Department } from '@/lib/supabase/profiles'
+import type { Department } from '@/lib/supabase/profiles'
+import { departmentDirectoryQuery } from '@/lib/company/use-department-display-name'
 import { readImpersonationState } from '@/lib/supabase/impersonation'
-import { departmentGroups } from '@/lib/company/department-organization'
+import { departmentGroups, unresolvedDepartmentName } from '@/lib/company/department-organization'
 import { ReleaseAccessProvider, useReleaseAccess } from './release-access-context'
 import { ReleasePageGate } from './ReleasePageGate'
 import { ImpersonationViewRestore } from './ImpersonationViewRestore'
@@ -83,22 +84,24 @@ export function CompanyLayout() {
 function CompanyReleasedLayout() {
   const { scope } = useReleaseAccess()
   const { email, profile, session, signOut } = useAuth()
-  const navigationProfile = useNavigationPreviewProfile(profile)
+  const sessionUserId = session?.user.id
+  const sessionProfile = profile?.id === sessionUserId ? profile : null
+  const navigationProfile = useNavigationPreviewProfile(sessionProfile)
   const impersonation = readImpersonationState()
-  const switchingAccount = Boolean(impersonation && session?.user.id === impersonation.targetId && session.user.id !== impersonation.operatorId)
+  const switchingAccount = Boolean(impersonation && sessionUserId === impersonation.targetId && sessionUserId !== impersonation.operatorId)
+  const directory = departmentDirectoryQuery(true, sessionProfile, sessionUserId)
   const departmentsQuery = useQuery({
-    queryKey: ['departments', 'active', profile?.id, profile?.companyId],
-    queryFn: () => listDepartments(true),
-    enabled: scope.unrestricted || canPreviewProfile(profile, session?.user.email ?? null) || switchingAccount
-      || (navigationProfile?.status === 'active' && Boolean(navigationProfile.departmentId)),
+    ...directory,
+    enabled: directory.enabled && (scope.unrestricted || canPreviewProfile(sessionProfile, session?.user.email ?? null) || switchingAccount
+      || (navigationProfile?.status === 'active' && Boolean(navigationProfile.departmentId))),
   })
   useEffect(() => {
     if (departmentsQuery.error) console.warn('[sidebar] 부서 목록 조회 실패', departmentsQuery.error)
   }, [departmentsQuery.error])
-  const departments = departmentsQuery.data ?? emptyList<Department>()
+  const departments = directory.enabled ? departmentsQuery.data ?? emptyList<Department>() : emptyList<Department>()
   return (
     <div className="flex h-full min-h-0">
-      <CompanySidebar departments={departments} navigationProfile={navigationProfile} email={email} profile={profile} signOut={signOut} />
+      <CompanySidebar departments={departments} navigationProfile={navigationProfile} email={email} profile={sessionProfile} signOut={signOut} />
       <CompanyWorkspaceMain departments={departments} />
       {scope.unrestricted && <CompanyAiAssistant />}
     </div>
@@ -118,7 +121,9 @@ function CompanySidebar({ departments, navigationProfile, email, profile, signOu
   const navGroups = useMemo(() => {
     const departmentId = navigationProfile?.departmentId
     const organization = departmentGroups(departments).find(group => group.root?.id === departmentId || group.parts.some(part => part.record.id === departmentId))
-    const groups = companyNavGroupsForProfile(navigationProfile, materialNudgeViewer, organization?.name ?? navigationProfile?.departmentOrganizationName ?? undefined)
+    const organizationName = organization?.name !== unresolvedDepartmentName ? organization?.name : undefined
+    const groups = companyNavGroupsForProfile(navigationProfile, materialNudgeViewer,
+      organizationName ?? navigationProfile?.departmentOrganizationName ?? undefined)
     if (!scope.unrestricted) return groups
     return insertMissingDepartmentGroups(groups, departments)
   }, [navigationProfile, scope.unrestricted, departments, materialNudgeViewer])

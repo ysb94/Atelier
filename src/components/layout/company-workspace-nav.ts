@@ -275,11 +275,12 @@ export function companyGroupIsActive(group: CompanyNavGroup, pathname: string, a
 
 /** 사이드바 표시 이름. 부서 이름의 팀·Team은 빼 둔다. */
 export function departmentSidebarLabel(name: string) {
-  return safeDepartmentName(name).replace(/team/gi, '').replace(/팀/g, '').replace(/\s+/g, ' ').trim()
+  const safe = safeDepartmentName(name)
+  return safe === unresolvedDepartmentName ? '' : safe.replace(/team/gi, '').replace(/팀/g, '').replace(/\s+/g, ' ').trim()
 }
 
 /** 사이드바에 따로 두지 않는 부서. */
-const HIDDEN_DEPARTMENT_LABELS = new Set(['운영진', unresolvedDepartmentName])
+const HIDDEN_DEPARTMENT_LABELS = new Set(['운영진'])
 
 /** 이미 같은 이름 메뉴가 있는 부서는 빼고, 화면만 있는 빈 메뉴를 만든다. */
 export function missingDepartmentNavGroups(

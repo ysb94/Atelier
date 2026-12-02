@@ -7,6 +7,7 @@ import type {
 import { describeEan13Problem } from '@/lib/codes/ean'
 import { getSupabase } from '@/lib/supabase/client'
 import { errorMessage, isUniqueViolation } from '@/lib/supabase/map-error'
+import { fetchAllPages } from '@/lib/supabase/paged-select'
 
 const CODE_COLUMNS =
   'id, brand_id, kind, usage_target_id, code, name, weight_g, width_cm, depth_cm, height_cm, note, values, created_at, updated_at'
@@ -180,20 +181,28 @@ async function loadComponents(codeIds: string[]) {
 
   for (let start = 0; start < codeIds.length; start += COMPONENT_QUERY_SIZE) {
     const chunk = codeIds.slice(start, start + COMPONENT_QUERY_SIZE)
-    const { data, error } = await getSupabase()
-      .from('product_code_components')
-      .select('product_code_id, style_id, style_no, qty, sort_order')
-      .in('product_code_id', chunk)
-      .order('sort_order', { ascending: true })
+    const rows = await fetchAllPages<ComponentRow>({
+      concurrency: 1,
+      fetchPage: async (from, to, withCount) => {
+        const { data, error, count } = await getSupabase()
+          .from('product_code_components')
+          .select('product_code_id, style_id, style_no, qty, sort_order', withCount ? { count: 'exact' } : undefined)
+          .in('product_code_id', chunk)
+          .order('sort_order', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
 
-    if (error) {
-      throw new ProductCodeStoreError(
-        errorMessage(error, '코드 구성품을 불러오지 못했습니다.'),
-        'invalid',
-      )
-    }
+        if (error) {
+          throw new ProductCodeStoreError(
+            errorMessage(error, '코드 구성품을 불러오지 못했습니다.'),
+            'invalid',
+          )
+        }
+        return { rows: (data as ComponentRow[]) ?? [], count }
+      },
+    })
 
-    for (const row of (data as ComponentRow[]) ?? []) {
+    for (const row of rows) {
       const list = map.get(row.product_code_id) ?? []
       list.push({
         styleId: row.style_id,

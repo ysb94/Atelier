@@ -465,11 +465,12 @@ export async function deletePersonnelTitle(id: string): Promise<void> {
 
 export async function listDepartments(
   activeOnly = true,
+  companyId = DEFAULT_COMPANY_ID,
 ): Promise<Department[]> {
   let query = getSupabase()
     .from('departments')
     .select()
-    .eq('company_id', DEFAULT_COMPANY_ID)
+    .eq('company_id', companyId)
     .order('sort_order', { ascending: true })
 
   if (activeOnly) query = query.eq('is_active', true)
