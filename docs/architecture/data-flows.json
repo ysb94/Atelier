@@ -740,6 +740,38 @@
     ]
   },
   {
+    "id": "data-sheet-linked-codes",
+    "label": "데이터 전체 시트의 SKU별 연결 코드",
+    "origin": "상품 행의 기준은 styles의 브랜드 ID와 SKU ID다. 자사 88코드와 거래처 코드의 원본은 product_codes 및 product_code_components이고, 거래처는 브랜드와 usage_target_id로 구분한다. 사방넷의 원본은 sabangnet_products 및 sabangnet_product_styles다. 각 등록 항목은 barcode_fields, sabangnet_fields, partner_barcode_fields에 있는 정의와 코드의 필드 ID별 값을 사용한다.",
+    "write": "코드 값과 SKU 연결은 기존 88바코드, 사방넷코드, 거래처코드 관리나 해당 일괄 업로드에서 저장한다. 데이터 전체 시트는 기존 Supabase 조회 권한으로 원본을 읽으며 헤더를 초기화하거나 값을 저장하지 않는다.",
+    "propagation": "전체 시트에는 구성품이 정확히 하나이고 수량이 1인 바코드와 SKU가 하나인 사방넷 코드만 표시한다. 연결 조회는 정렬 순서와 ID 기준으로 페이지를 끝까지 읽는다. 한 SKU의 여러 코드는 관리 출처별로 같은 순서의 줄에 놓는다. 기존 React Query 키와 갱신을 사용하며, 거래처의 개별 무효화는 브랜드 수준 읽기에도 적용된다. 다른 부서 시트와 엑셀 가져오기·내보내기는 기존 형식을 사용한다.",
+    "copies": "표에 보이는 값과 다중 코드의 줄 순서는 조회한 원본에서 메모리로 계산한다. 별도 영구 저장이나 사방넷 외부 호출은 없다.",
+    "reason": "사용자가 같은 SKU의 연결 코드를 원본 등록 항목별로 비교하면서 묶음이나 여러 SKU의 코드가 단품으로 보이지 않게 한다.",
+    "resources": [
+      "table:public.styles",
+      "table:public.product_codes",
+      "table:public.product_code_components",
+      "table:public.barcode_fields",
+      "table:public.sabangnet_products",
+      "table:public.sabangnet_product_styles",
+      "table:public.sabangnet_fields",
+      "table:public.code_usage_targets",
+      "table:public.partner_barcode_fields"
+    ],
+    "evidence": [
+      "src/features/data/DataSheetPage.tsx",
+      "src/features/data/SheetTable.tsx",
+      "src/features/data/sheet-linked-codes.ts",
+      "src/features/data/use-sheet-linked-codes.ts",
+      "src/features/codes/BarcodePage.tsx",
+      "src/features/codes/SabangnetCodePage.tsx",
+      "src/features/codes/PartnerCodeListPanel.tsx",
+      "src/lib/supabase/product-codes.ts",
+      "src/lib/supabase/sabangnet-products.ts",
+      "src/lib/supabase/partner-barcode-fields.ts"
+    ]
+  },
+  {
     "id": "invoice-work",
     "label": "송장 파일, 품목명 매핑, 검수, 출고반영",
     "origin": "선택한 송장 파일이 작업 입력이다. 브랜드별 품목명·내품명 매핑과 SKU가 해석 근거다.",

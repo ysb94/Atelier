@@ -62,6 +62,7 @@ import { companyQueryKey } from '@/lib/workspace/query-keys'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
 import { SheetTable, type SheetRow } from './SheetTable'
+import { useSheetLinkedCodes } from './use-sheet-linked-codes'
 import {
   compareSheetRows,
   isSheetCellBlank,
@@ -235,6 +236,8 @@ export function DataSheetPage() {
   const navigate = useNavigate()
   const { owner: ownerParam } = useParams()
   const owner = parseOwner(ownerParam)
+  const wholeSheet = owner === 'all'
+  const tabActive = useWorkspaceTabActivity()
   const [searchParams, setSearchParams] = useSearchParams()
   const singleBrand = selection.canEdit ? selectedBrands[0] : undefined
   const brandIds = selectedBrands.map((item) => item.id)
@@ -320,7 +323,7 @@ export function DataSheetPage() {
     combine: combineListQueries<ProductCode>,
   })
   const sabangnetQueries = useQueries({
-    queries: selectedBrands.map((item) => ({
+    queries: (wholeSheet ? [] : selectedBrands).map((item) => ({
       queryKey: ['sabangnetProducts', item.id, 'styleCodes'] as const,
       queryFn: async () => {
         try {
@@ -392,8 +395,9 @@ export function DataSheetPage() {
   )
   const hasSeasons = seasons.length > 0
   const codes = useMemo(() => flattenListQueries(codeQueries), [codeQueries])
+  const linkedCodes = useSheetLinkedCodes(selectedBrands, codes, wholeSheet, tabActive)
 
-  const columns = useMemo(() => {
+  const legacyColumns = useMemo(() => {
     if (!owner) return []
     if (singleBrand) {
       return withBrandColumn(withOwnBarcodeColumn(columnsForSheet(fields, owner)))
@@ -402,6 +406,13 @@ export function DataSheetPage() {
       withOwnBarcodeColumn([STYLE_NO_COLUMN, NAME_COLUMN]),
     )
   }, [fields, owner, singleBrand])
+  const productColumns = useMemo(() => {
+    if (!wholeSheet) return legacyColumns
+    const base = singleBrand ? columnsForSheet(fields, 'all') : [STYLE_NO_COLUMN, NAME_COLUMN]
+    return [...base.slice(0, 2), BRAND_COLUMN, ...base.slice(2).filter((column) =>
+      !isSabangnetCodeField(column) && column.systemKey !== 'brand' && column.systemKey !== 'ownBarcode')]
+  }, [fields, legacyColumns, singleBrand, wholeSheet])
+  const columns = useMemo(() => [...productColumns, ...linkedCodes.display.columns], [productColumns, linkedCodes.display])
 
   const seasonById = useMemo(
     () => new Map(seasons.map((season) => [season.id, season])),
@@ -431,17 +442,12 @@ export function DataSheetPage() {
   const orderedRows = useMemo(() => {
     const source = needsCatalog ? sortedQuery.data : pageQuery.data?.rows
     if (!source) return emptyList<SheetRow>()
-    const rowFields = singleBrand
-      ? columns
-      : withBrandColumn(
-          withOwnBarcodeColumn([STYLE_NO_COLUMN, NAME_COLUMN]),
-        )
     return timeDataSheet(
       blankKey ? '빈칸 필터' : sort ? '헤더 정렬' : '시트 행',
       () => {
         const mapped = source.map((style) => {
           const season = seasonById.get(style.seasonId)
-          return styleToRow(style, rowFields, {
+          const row = styleToRow(style, productColumns, {
             seasonLabel: season ? formatSeasonLabel(season) : undefined,
             ownBarcode: ownBarcodeByStyleId.get(style.id) ?? '',
             sabangnetCode: sabangnetCodeByStyle.get(style.id) ?? '',
@@ -451,6 +457,8 @@ export function DataSheetPage() {
               style.id,
             ),
           })
+          if (wholeSheet) row.linked = linkedCodes.display.append(style.brandId, style.id, row.values)
+          return row
         })
         const filtered = blankKey
           ? mapped.filter((row) => isSheetCellBlank(row, blankKey))
@@ -465,15 +473,16 @@ export function DataSheetPage() {
     blankKey,
     brandById,
     categoryIndexes,
-    columns,
+    linkedCodes.display,
     needsCatalog,
     ownBarcodeByStyleId,
     pageQuery.data,
     sabangnetCodeByStyle,
     seasonById,
-    singleBrand,
+    productColumns,
     sort,
     sortedQuery.data,
+    wholeSheet,
   ])
 
   const total = needsCatalog
@@ -489,7 +498,6 @@ export function DataSheetPage() {
   }, [needsCatalog, orderedRows, page, pageSize])
 
   // 숨겨진 KeepAlive 탭이 주소를 고치면 보고 있던 탭이 바뀐다. 보이는 탭만 주소를 고친다.
-  const tabActive = useWorkspaceTabActivity()
   const handleSort = useCallback(
     (key: string) => {
       const nextDirection =
@@ -506,6 +514,7 @@ export function DataSheetPage() {
       !tabActive ||
       brandsLoading ||
       fieldQueries.loading ||
+      linkedCodes.loading ||
       columns.length === 0
     ) {
       return
@@ -531,6 +540,7 @@ export function DataSheetPage() {
     brandsLoading,
     columns,
     fieldQueries.loading,
+    linkedCodes.loading,
     patchParams,
     sortParam,
     tabActive,
@@ -556,7 +566,7 @@ export function DataSheetPage() {
       setExporting(true)
       setBanner(null)
       const styles = await getStylesFilteredForBrands(brandIds, filter)
-      const exportFields = singleBrand ? fields : [...columns]
+      const exportFields = singleBrand ? fields : legacyColumns
       const links = (
         await Promise.all(brandIds.map((id) => getSabangnetStyleCodes(id)))
       ).flat()
@@ -572,13 +582,14 @@ export function DataSheetPage() {
       const visibleStyles = blankKey
         ? styles.filter((style) => {
             const season = seasonById.get(style.seasonId)
-            const row = styleToRow(style, columns, {
+            const row = styleToRow(style, productColumns, {
               seasonLabel: season ? formatSeasonLabel(season) : undefined,
               ownBarcode: ownBarcodeByStyleId.get(style.id) ?? '',
               sabangnetCode: codeByStyle.get(style.id) ?? '',
               brandName: brandById.get(style.brandId)?.name,
               categoryLabel: categoryLabels.get(style.id),
             })
+            if (wholeSheet) linkedCodes.display.append(style.brandId, style.id, row.values)
             return isSheetCellBlank(row, blankKey)
           })
         : styles
@@ -612,11 +623,12 @@ export function DataSheetPage() {
     seasonQueries.loading ||
     codeQueries.loading ||
     sabangnetQueries.loading ||
+    linkedCodes.loading ||
     (needsCatalog ? sortedQuery.isLoading : pageQuery.isLoading)
   const activeRowsQuery = needsCatalog ? sortedQuery : pageQuery
   const failed = activeRowsQuery.isLoadingError && !activeRowsQuery.isFetching
   const incomplete = [fieldQueries, seasonQueries, codeQueries, sabangnetQueries]
-    .some(query => query.errorIndexes.some(index => query.data[index] === undefined))
+    .some(query => query.errorIndexes.some(index => query.data[index] === undefined)) || linkedCodes.incomplete
   const hasFilter =
     Boolean(filter.search) ||
     Boolean(filter.seasonId) ||
@@ -792,6 +804,9 @@ export function DataSheetPage() {
           사방넷 코드를 불러오지 못했습니다.
         </p>
       ) : null}
+      {linkedCodes.incomplete ? (
+        <p className="mb-3 text-sm text-danger">연결 코드 항목을 일부 불러오지 못했습니다.</p>
+      ) : null}
       {activeRowsQuery.isError ? (
         <p className="mb-3 text-sm text-danger">
           상품 목록을 불러오지 못했습니다.
@@ -829,7 +844,7 @@ export function DataSheetPage() {
           rows={rows}
           sort={sort}
           onSort={handleSort}
-          showOwnerGroups={Boolean(singleBrand) && owner === 'all'}
+          showOwnerGroups={wholeSheet}
           onRowOpen={(row) => {
             const [rowBrandId] = row.id.split(':')
             const rowBrand = rowBrandId ? brandById.get(rowBrandId) : undefined

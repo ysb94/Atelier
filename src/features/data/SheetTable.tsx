@@ -1,11 +1,11 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { ProductThumb } from '@/components/products/ProductThumb'
 import { OWNER_LABEL } from '@/lib/import/fields'
 import { pickImageSources } from '@/lib/products/product-image'
 import { fieldValueKey } from '@/lib/products/style-fields'
-import type { BrandField, FieldOwner } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import type { SheetColumn } from './sheet-linked-codes'
 import type { SheetSort } from './sheet-sort'
 
 export type SheetRow = {
@@ -13,6 +13,8 @@ export type SheetRow = {
   styleNo: string
   /** fieldValueKey -> 화면에 보일 문자열 */
   values: Record<string, string>
+  /** 관리 출처별 같은 코드의 값은 모든 열에서 같은 줄에 표시한다. */
+  linked?: Record<string, string[]>
 }
 
 /** 첫 열 너비. 두 번째 열의 고정 위치와 반드시 같아야 한다. */
@@ -23,52 +25,43 @@ const STICKY_COL_COUNT = 2
 const MAX_CELL_WIDTH = 260
 
 type OwnerGroup = {
-  owner: FieldOwner | 'pin'
+  id: string
   label: string
   span: number
   startCol: number
-}
-
-function columnOwner(column: BrandField): FieldOwner | 'pin' {
-  if (
-    column.systemKey === 'styleNo' ||
-    column.systemKey === 'name' ||
-    column.systemKey === 'ownBarcode'
-  ) {
-    return 'pin'
-  }
-  return column.owner
 }
 
 /**
  * 소유자 그룹. 가로 고정 열과 스크롤 열을 한 칸으로 묶지 않는다.
  * 묶으면 고정 열 헤더는 남고 그룹 라벨만 밀려 헤더가 어긋난다.
  */
-function buildOwnerGroups(columns: BrandField[]): OwnerGroup[] {
+function buildOwnerGroups(columns: SheetColumn[]): OwnerGroup[] {
   const groups: OwnerGroup[] = []
   for (let i = 0; i < columns.length; i++) {
-    const owner = columnOwner(columns[i])
-    const label = owner === 'pin' ? '식별' : OWNER_LABEL[owner]
+    const column = columns[i]
+    const group = column.group ?? (i < STICKY_COL_COUNT
+      ? { id: 'pin', label: '상품 기본 정보' }
+      : { id: column.owner, label: OWNER_LABEL[column.owner] })
     const last = groups[groups.length - 1]
     const crossesFreeze =
       last !== undefined &&
       last.startCol < STICKY_COL_COUNT &&
       i >= STICKY_COL_COUNT
-    if (last && last.owner === owner && !crossesFreeze) last.span += 1
-    else groups.push({ owner, label, span: 1, startCol: i })
+    if (last && last.id === group.id && !crossesFreeze) last.span += 1
+    else groups.push({ ...group, span: 1, startCol: i })
   }
   return groups
 }
 
-function stickyLeft(colIndex: number): number | undefined {
+function stickyLeft(colIndex: number, grouped: boolean): number | string | undefined {
   if (colIndex === 0) return 0
-  if (colIndex === 1) return COL0_WIDTH
+  if (colIndex === 1) return grouped ? 'var(--sheet-first-column-width, 140px)' : COL0_WIDTH
   return undefined
 }
 
-function groupStickyLeft(group: OwnerGroup): number | undefined {
+function groupStickyLeft(group: OwnerGroup): number | string | undefined {
   if (group.startCol + group.span > STICKY_COL_COUNT) return undefined
-  return stickyLeft(group.startCol)
+  return stickyLeft(group.startCol, true)
 }
 
 /**
@@ -85,7 +78,7 @@ export function SheetTable({
   sort = null,
   onSort,
 }: {
-  columns: BrandField[]
+  columns: SheetColumn[]
   rows: SheetRow[]
   showOwnerGroups?: boolean
   /** 행을 누르면 단건 수정 화면으로 연다. */
@@ -99,23 +92,39 @@ export function SheetTable({
     () => (showOwnerGroups ? buildOwnerGroups(columns) : []),
     [showOwnerGroups, columns],
   )
-  const topOffset = ownerGroups.length > 0 ? 28 : 0
+  const grouped = ownerGroups.length > 0
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const firstHeadingRef = useRef<HTMLTableCellElement>(null)
+  useEffect(() => {
+    const scroller = scrollerRef.current
+    const heading = firstHeadingRef.current
+    if (!grouped || !scroller || !heading) return
+    const update = () => scroller.style.setProperty('--sheet-first-column-width', heading.getBoundingClientRect().width + 'px')
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(heading)
+    return () => observer.disconnect()
+  }, [grouped])
 
   return (
-    <div className="overflow-auto rounded-lg border border-border bg-card shadow-sm">
+    <div ref={scrollerRef} className={cn(
+      'overflow-auto rounded-lg border border-border bg-card shadow-sm',
+      grouped && 'max-h-[min(68vh,48rem)] [--sheet-pin-number:100px] [--sheet-pin-name:136px] sm:[--sheet-pin-number:140px] sm:[--sheet-pin-name:220px]',
+    )}>
       <table className="min-w-full border-separate border-spacing-0 text-left text-[13px] tabular-nums">
-        <thead>
-          {ownerGroups.length > 0 ? (
+        <thead className={grouped ? 'sticky top-0 z-20' : undefined}>
+          {grouped ? (
             <tr>
               {ownerGroups.map((group, index) => {
                 const left = groupStickyLeft(group)
                 return (
                   <th
-                    key={`${group.owner}-${index}`}
+                    key={group.id + '-' + index}
+                    scope="colgroup"
                     colSpan={group.span}
                     className={cn(
-                      'sticky top-0 z-20 border-b border-primary-foreground/25 bg-primary px-2 py-1.5 text-center text-[10px] font-medium uppercase tracking-wider text-primary-foreground',
-                      left !== undefined && 'z-30',
+                      'whitespace-nowrap border-b border-primary-foreground/25 bg-primary px-2 py-1.5 text-center text-[10px] font-medium tracking-wider text-primary-foreground',
+                      left !== undefined && 'sticky z-30',
                     )}
                     style={left !== undefined ? { left } : undefined}
                   >
@@ -125,7 +134,7 @@ export function SheetTable({
               })}
               {onRowOpen ? (
                 <th
-                  className="sticky top-0 z-20 border-b border-primary-foreground/25 bg-primary px-2 py-1.5 text-center text-[10px] font-medium uppercase tracking-wider text-primary-foreground"
+                  className="border-b border-primary-foreground/25 bg-primary px-2 py-1.5 text-center text-[10px] font-medium tracking-wider text-primary-foreground"
                   colSpan={1}
                 >
                   수정
@@ -135,7 +144,10 @@ export function SheetTable({
           ) : null}
           <tr>
             {columns.map((column, colIndex) => {
-              const left = stickyLeft(colIndex)
+              const left = stickyLeft(colIndex, grouped)
+              const pinWidth = grouped && left !== undefined
+                ? (colIndex === 0 ? 'var(--sheet-pin-number)' : 'var(--sheet-pin-name)')
+                : undefined
               const key = fieldValueKey(column)
               const active = sort?.key === key
               const nextDirection =
@@ -143,6 +155,8 @@ export function SheetTable({
               return (
                 <th
                   key={key}
+                  ref={colIndex === 0 ? firstHeadingRef : undefined}
+                  scope="col"
                   aria-sort={
                     active
                       ? sort.direction === 'asc'
@@ -151,22 +165,23 @@ export function SheetTable({
                       : 'none'
                   }
                   className={cn(
-                    'sticky z-20 border-b border-border bg-primary p-0 font-medium text-primary-foreground',
-                    left !== undefined && 'z-30',
+                    'border-b border-border bg-primary p-0 font-medium text-primary-foreground',
+                    !grouped && 'sticky top-0 z-20',
+                    left !== undefined && 'sticky z-30',
                   )}
                   style={{
                     left,
-                    top: topOffset,
-                    minWidth: colIndex === 0 ? COL0_WIDTH : 96,
+                    minWidth: pinWidth ?? (colIndex === 0 ? COL0_WIDTH : 96),
                   }}
                 >
                   <button
                     type="button"
                     className="flex w-full items-center gap-1 px-2 py-1.5 text-left hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    style={pinWidth ? { maxWidth: pinWidth } : undefined}
                     title={`${column.label} ${nextDirection}`}
                     onClick={() => onSort?.(key)}
                   >
-                    <span className="whitespace-nowrap">{column.label}</span>
+                    <span className={pinWidth ? 'truncate' : 'whitespace-nowrap'}>{column.label}</span>
                     {active ? (
                       sort.direction === 'asc' ? (
                         <ChevronUp className="size-3.5 shrink-0" aria-hidden />
@@ -179,7 +194,7 @@ export function SheetTable({
               )
             })}
             {onRowOpen ? (
-              <th className="sticky top-0 z-20 w-16 border-b border-border bg-primary px-2 py-1.5 text-center font-medium text-primary-foreground">
+              <th className={cn('w-16 border-b border-border bg-primary px-2 py-1.5 text-center font-medium text-primary-foreground', !grouped && 'sticky top-0 z-20')}>
                 수정
               </th>
             ) : null}
@@ -207,14 +222,19 @@ export function SheetTable({
               >
                 {columns.map((column, colIndex) => {
                   const key = fieldValueKey(column)
-                  const left = stickyLeft(colIndex)
+                  const left = stickyLeft(colIndex, grouped)
+                  const maxWidth = grouped && left !== undefined
+                    ? (colIndex === 0 ? 'var(--sheet-pin-number)' : 'var(--sheet-pin-name)')
+                    : MAX_CELL_WIDTH
                   const display = row.values[key] ?? ''
+                  const codeLines = row.linked?.[key]
 
                   return (
                     <td
                       key={key}
                       className={cn(
                         'border-b border-border px-0 py-0',
+                        grouped && column.group && 'align-top',
                         left !== undefined &&
                           'sticky z-10 bg-card group-hover/row:bg-[color-mix(in_srgb,var(--color-muted)_20%,var(--color-card))]',
                       )}
@@ -234,10 +254,15 @@ export function SheetTable({
                             {display}
                           </span>
                         </div>
-                      ) : (
+                      ) : codeLines ? codeLines.map((line, index) => (
+                        <div key={index} className={cn('h-8 truncate px-2 leading-8', index > 0 && 'border-t border-border/50')}
+                          style={{ maxWidth: MAX_CELL_WIDTH }} title={line || undefined}>
+                          {line || <span className="text-muted-foreground/50">—</span>}
+                        </div>
+                      )) : (
                         <div
                           className="flex h-8 items-center truncate px-2"
-                          style={{ maxWidth: MAX_CELL_WIDTH }}
+                          style={{ maxWidth }}
                           title={display || undefined}
                         >
                           {display || (
