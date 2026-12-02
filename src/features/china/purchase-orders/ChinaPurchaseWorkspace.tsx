@@ -236,7 +236,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
         onOpenPhoto={product => select('photo', product)}
         onRequest={canManage ? (product, round) => select('request', product, round) : undefined}
         onComplete={canPreviewActions && canComplete ? (product, round) => select('complete', product, round) : undefined} />}
-      {tab === 'outbound' && <ChinaPurchaseOutboundView products={data.products} loading={preview && !previewState && !previewError} notice={previewNotice}>
+      {tab === 'outbound' && <ChinaPurchaseOutboundView data={data} preview={preview} loading={preview && !previewState && !previewError} notice={previewNotice}>
         <ChinaPurchaseDeliveryForm data={data} draft={delivery}
           referenceNumber={canPreviewActions ? 'DN-' + delivery.shippedOn.slice(2).replaceAll('-', '') + '-' + String(deliveryNumber).padStart(2, '0') : undefined}
           onChange={changeDelivery} onRegister={canPreviewActions ? registerDelivery : undefined} message={deliveryMessage} />
