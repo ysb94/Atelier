@@ -8,7 +8,7 @@ import { Input, Select } from '@/components/ui/input'
 import { RELEASE_MD_ID } from '@/lib/company/release-access'
 import { listOrgChartMembers } from '@/lib/supabase/profiles'
 import type { DraftOrderNumbers, DraftTeamValues } from '@/lib/supabase/draft-team-work'
-import type { ProductDraft } from '@/lib/types'
+import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
 import { cn } from '@/lib/utils'
 import {
   DEFAULT_DRAFT_MD_OPTIONS, DRAFT_MD_OPTION_LABELS, DraftMdOptionsContext, initialDraftMdOptionId,
@@ -135,7 +135,7 @@ function MdPriceInput({ label, value, disabled, onChange }: {
 }
 
 export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, priceDestinationName, chinaTeamOrder, orderRequirements, children }: {
-  draft: ProductDraft; readOnly: boolean; hidden: boolean; actorId?: string; teamWork: DraftTeamWork; priceDestinationName?: string
+  draft: ProductDraftSummary; readOnly: boolean; hidden: boolean; actorId?: string; teamWork: DraftTeamWork; priceDestinationName?: string
   chinaTeamOrder: boolean; orderRequirements: string; children?: ReactNode
 }) {
   const catalog = useContext(DraftMdOptionsContext)

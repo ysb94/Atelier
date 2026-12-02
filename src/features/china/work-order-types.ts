@@ -1,4 +1,5 @@
-import type { DraftLegacySampleTransfer, ProductDraft } from '@/lib/types'
+import type { DraftLegacySampleTransfer } from '@/lib/types'
+import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
 import type { AssignedChinaOrder, ChinaSampleRoundKey } from '@/lib/supabase/china-assigned-work-orders'
 
 export type ChinaSampleRoundState = 'unassigned' | 'waiting' | 'working' | 'inTransit' | 'received' | 'history'
@@ -10,7 +11,7 @@ export function chinaSampleRoundKey({ draftId, orderId, kind }: ChinaSampleRound
 }
 
 export type WorkOrderRow = {
-  draft: ProductDraft
+  draft: ProductDraftSummary
   rowId: string
   kind: 'sample' | 'color'
   sampleStage?: 'numbered' | 'final'
@@ -37,4 +38,4 @@ export type WorkOrderRow = {
   overviewState?: ChinaSampleRoundState
 }
 
-export type WorkOrderGroup = { draft: ProductDraft; rows: WorkOrderRow[]; inProgressAssigneeId?: string }
+export type WorkOrderGroup = { draft: ProductDraftSummary; rows: WorkOrderRow[]; inProgressAssigneeId?: string }

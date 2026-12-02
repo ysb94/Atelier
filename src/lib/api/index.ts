@@ -2271,16 +2271,16 @@ export async function applyBulkUsageAssignments(
 
 export async function getProductDrafts(
   brandId: string,
-): Promise<ProductDraft[]> {
+): Promise<productDraftStore.ProductDraftSummary[]> {
   await delay()
   return productDraftStore.listProductDrafts(brandId)
 }
 
 export async function getCompanyProductDrafts(
   companyId: string,
-): Promise<ProductDraft[]> {
+): Promise<productDraftStore.ProductDraftSummary[]> {
   await delay()
-  return productDraftStore.listProductDraftsByCompany(companyId)
+  return productDraftStore.listCompanyProductDraftSummaries(companyId)
 }
 
 export async function getProductDraftById(

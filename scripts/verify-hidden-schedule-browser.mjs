@@ -73,7 +73,15 @@ export const changeHolidayWork=async(action,payload)=>{
 export const getMyAttendanceExemption=async()=>{hit('exemption');return false};
 export const listMyAttendanceClocks=async(owner,month)=>{hit(month?'month-clocks':'global-clocks');if(month&&window.__failMonth)throw Error('검증용 월별 조회 실패');return [{date:'2026-11-04',clockIn:'09:00',clockOutAt:null}]};
 export const clockOutToday=async()=>{window.__writes.push('clock-out')},undoClockOutToday=async()=>{window.__writes.push('undo-clock-out')},recordAccessIp=async()=>{};
-export const getSupabase=()=>({rpc:async()=>{throw Error('Unexpected RPC')}});
+export const getSupabase=()=>({rpc:(name,args)=>{
+  if(name!=='list_my_schedule_meetings')throw Error('Unexpected RPC');
+  return {abortSignal:async()=>{
+    hit('meetings');
+    const ownMonth=window.__employeeId==='employee-a'&&window.__companyId==='company'&&args.p_month==='2026-11-01';
+    return {data:ownMonth?[{id:'fixture-round',seriesId:'fixture-meeting',round:1,title:'선택 일정 검증 회의',kind:'meeting',
+      hostName:'일반 직원 A',isHost:true,date:'2026-11-04',start:'13:00',end:'13:30'}]:EMPTY,error:null};
+  }};
+}});
 export const offsiteAction=async()=>{hit('overnight-offsite');return null};
 export const readMyOffsiteClockTimes=async()=>null;
 export const getMyWorkdayBasis=async()=>({configured:true,start:'09:00'});
@@ -136,6 +144,12 @@ try{
   await page.goto(origin+'/settings/profile?part=meetings')
   await page.getByTestId('global-clock').getByText('퇴근 가능').waitFor()
   const counts=()=>page.evaluate(()=>({...window.__counts}))
+  const waitForScopedDirectory=async (employee,company)=>{
+    // Other visible consumers may fetch departments alongside the self-scoped directory.
+    await page.waitForFunction(({employee,company})=>[
+      ['orgChartMembers',employee,company],['departments','active',employee,company],
+    ].every(key=>window.__cache.getQueryState(key)?.fetchStatus==='fetching'), {employee,company})
+  }
   const initial=await counts()
   assert.deepEqual(Object.keys(initial).sort(),['approvers','exemption','global-clocks','leave'])
   assert.equal(await page.getByRole('tab',{name:'내 정보',exact:true}).count(),0,'normal employee, not privileged preview')
@@ -165,12 +179,27 @@ try{
   assert.equal(await page.getByLabel('신청 검색',{exact:true}).inputValue(),'작성 중 검색')
   await page.getByLabel('신청 검색',{exact:true}).fill('')
   await page.getByTitle(/서버 일정 1$/).waitFor()
+  const calendar=page.getByRole('region',{name:'My Schedule',exact:true})
+  await calendar.getByRole('button',{name:/11월 4일 \(수\)/}).click()
+  const selectedDay=page.getByRole('dialog',{name:'일정',exact:true})
+  const selectedMeeting=selectedDay.getByRole('link',{name:/선택 일정 검증 회의/})
+  await selectedMeeting.waitFor()
+  const selectedMeetingHref=await selectedMeeting.getAttribute('href')
+  assert.equal(selectedMeetingHref,'/settings/profile?part=meetings&meeting=fixture-meeting&round=fixture-round')
+  await page.evaluate(()=>window.__navigate('/settings/profile?part=meetings'))
+  await selectedDay.waitFor({state:'hidden'})
+  const hiddenMeetingReads=(await counts()).meetings
+  await page.clock.runFor(16_000)
+  assert.equal((await counts()).meetings,hiddenMeetingReads)
+  await page.getByRole('tab',{name:'My Schedule',exact:true}).click()
+  await selectedMeeting.waitFor()
+  assert.equal(await selectedMeeting.getAttribute('href'),selectedMeetingHref)
+  await selectedDay.getByRole('button',{name:'일정 내용 닫기'}).click()
   // Own leave cancellation still uses the real mutation hook and invalidates views.
   await page.getByTitle('월차/연차 · 종일',{exact:true}).click()
   await page.getByRole('dialog').getByRole('button',{name:'취소',exact:true}).click()
   await page.getByRole('dialog').waitFor({state:'hidden'})
   assert.deepEqual(await page.evaluate(()=>window.__writes),[{id:'leave-a',status:'cancelled'}])
-  const calendar=page.getByRole('region',{name:'My Schedule',exact:true})
   await calendar.getByRole('button',{name:/^외근.*보상 미완료$/}).click()
   const holidayDetail=page.getByLabel('주말·공휴일 근무 상세')
   await holidayDetail.getByText(/실제 시간 미제출/).waitFor()
@@ -210,10 +239,10 @@ try{
   // Keep the entire cache: login changes within the same app must not show a
   // previous employee's fresh directory while the new response is pending.
   await page.evaluate(()=>{window.__holdDirectory=true;window.__switchEmployee('employee-b')})
-  await page.waitForFunction(()=>window.__heldDirectory.length===2)
+  await waitForScopedDirectory('employee-b','company')
   assert.deepEqual(JSON.parse(await page.getByTestId('directory').innerText()),{members:[],departments:[]})
   assert.equal((await counts()).members,beforeAccountSwitch.members+1)
-  assert.equal((await counts()).departments,beforeAccountSwitch.departments+1)
+  assert.ok((await counts()).departments>beforeAccountSwitch.departments)
   await page.evaluate(()=>{window.__holdDirectory=false;window.__heldDirectory.splice(0).forEach(resolve=>resolve())})
   await page.waitForFunction(()=>window.__cache.isFetching()===0)
   await page.getByTestId('directory').filter({hasText:'employee-b:company'}).waitFor()
@@ -230,7 +259,7 @@ try{
   await page.evaluate(()=>window.__setSessionOnly('employee-b'))
   await page.getByTestId('directory').filter({hasText:'employee-b:company'}).waitFor()
   await page.evaluate(()=>{window.__holdDirectory=true;window.__switchCompany('company-b')})
-  await page.waitForFunction(()=>window.__heldDirectory.length===2)
+  await waitForScopedDirectory('employee-b','company-b')
   assert.deepEqual(JSON.parse(await page.getByTestId('directory').innerText()),{members:[],departments:[]})
   await page.evaluate(()=>{window.__holdDirectory=false;window.__heldDirectory.splice(0).forEach(resolve=>resolve())})
   await page.getByTestId('directory').filter({hasText:'employee-b:company-b'}).waitFor()
@@ -253,8 +282,11 @@ try{
   await baseline.waitForFunction(()=>window.__counts?.['month-clocks']&&window.__cache.isFetching()===0)
   const baselineReads=await baseline.evaluate(()=>({...window.__counts}));await baseline.close()
   // The new department schedule is also suppressed by the inner activity scope.
-  assert.equal(Object.keys(baselineReads).length-Object.keys(initial).length,10)
-  const report={normalEmployee:true,initialHiddenReads:initial,unscopedBaselineReads:baselineReads,initialCallsSaved:10,firstVisibleReads:visible,checks:['hidden first-load/poll suppressed','department schedule hidden read suppressed','global attendance retained','form preserved','invalidation refetch on return','own cancellation','account reset','account/company directory cache isolation without cache.clear','session/profile mismatch blocked','workspace inactivity','failed read recovery'],externalRequests:external.length}
+  const initialReadKindsSaved=Object.keys(baselineReads).length-Object.keys(initial).length
+  const totalCalls=reads=>Object.values(reads).reduce((sum,count)=>sum+count,0)
+  const initialCallsSaved=totalCalls(baselineReads)-totalCalls(initial)
+  assert.equal(initialReadKindsSaved,10)
+  const report={normalEmployee:true,initialHiddenReads:initial,unscopedBaselineReads:baselineReads,initialReadKindsSaved,initialCallsSaved,firstVisibleReads:visible,checks:['hidden first-load/poll suppressed','department schedule hidden read suppressed','global attendance retained','form preserved','selected date and meeting link restored','invalidation refetch on return','own cancellation','account reset','account/company directory cache isolation without cache.clear','session/profile mismatch blocked','workspace inactivity','failed read recovery'],externalRequests:external.length}
   await fs.writeFile(path.join(dir,'result.json'),JSON.stringify(report,null,2))
   console.log('hidden-schedule-browser: PASS '+JSON.stringify(report))
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

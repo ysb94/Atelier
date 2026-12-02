@@ -62,7 +62,7 @@ export function diagnosticError(error: unknown, httpStatus?: number, depth = 0):
   else if (code === '42501' || httpStatus === 403 || /권한|permission denied/i.test(message)) category = 'permission'
   else if (['PGRST202', 'PGRST204', 'PGRST205', '42883', '42P01', '42703'].includes(code ?? '') || /서버.*적용 대기|DB 설정.*대기/.test(message)) category = 'schema_missing'
   else if (code === '40P01') category = 'deadlock'
-  else if (code === '40001') category = 'concurrent_change'
+  else if (code === '40001' || code === 'PT409') category = 'concurrent_change'
   else if (code === '55P03') category = 'lock_busy'
   else if (code?.startsWith('53')) category = 'server_capacity'
   else if (httpStatus === 429) category = 'rate_limit'

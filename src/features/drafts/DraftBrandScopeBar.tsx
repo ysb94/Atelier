@@ -1,16 +1,18 @@
 import { useMemo, type ReactNode } from 'react'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { BrandAvatar } from '@/components/brand/BrandAvatar'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
-import { getCompanyProductDrafts, getSeasonsByBrand } from '@/lib/api'
+import { getSeasonsByBrand } from '@/lib/api'
 import { DEFAULT_COMPANY_ID } from '@/lib/company/capabilities'
 import {
   UNASSIGNED_DRAFT_BRAND,
   type DraftBrandScope,
 } from '@/lib/drafts/company-draft'
 import { useAuth } from '@/lib/supabase/auth'
-import { type Brand, type ProductDraft, type Season } from '@/lib/types'
+import { type Brand, type Season } from '@/lib/types'
+import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
+import { useCompanyDraftSummaries } from './use-draft-list'
 import { combineListQueries, flattenListQueries } from '@/lib/query/list-queries'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
 import {
@@ -29,7 +31,7 @@ function hasReleaseGroup(schedule: ResolvedReleaseSchedule | undefined) {
 }
 
 export function countScheduleRows(
-  rows: readonly ProductDraft[],
+  rows: readonly ProductDraftSummary[],
   scheduleByDraft: ReadonlyMap<string, ResolvedReleaseSchedule>,
 ): DraftBrandScopeCounts {
   let pending = 0
@@ -47,10 +49,7 @@ export function useDraftBrandScopeBar() {
   const [searchParams, setSearchParams] = useSearchParams()
   const companyId = profile?.companyId ?? DEFAULT_COMPANY_ID
   const brandScope = (searchParams.get('scope') ?? 'all') as DraftBrandScope
-  const draftsQuery = useQuery({
-    queryKey: ['product-drafts', 'company', companyId],
-    queryFn: () => getCompanyProductDrafts(companyId),
-  })
+  const draftsQuery = useCompanyDraftSummaries(companyId)
   const seasonQueries = useQueries({
     queries: brands.map((item) => ({
       queryKey: ['seasons', item.id] as const,
@@ -58,7 +57,7 @@ export function useDraftBrandScopeBar() {
     })),
     combine: combineListQueries<Season>,
   })
-  const drafts = draftsQuery.data ?? emptyList<ProductDraft>()
+  const drafts = draftsQuery.data ?? emptyList<ProductDraftSummary>()
   const seasons = useMemo(() => flattenListQueries(seasonQueries), [seasonQueries])
   const seasonMap = useMemo(
     () => new Map(seasons.map((season) => [season.id, season])),

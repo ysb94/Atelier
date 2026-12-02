@@ -32,12 +32,18 @@ function result(name,args){
     return Promise.resolve({data:null,error:{code,message}});
   }
   if(name==='read_meeting_notice_version') writes.push({actor:currentEmployee(),args});
-  const fallback=name==='list_my_meeting_notice_context'?{invitations:[],series:[],starts:[]}:[];
+  const fallback=name==='list_my_meeting_notice_context'?{invitations:[],series:[],starts:[]}
+    :name==='list_my_leave_notice_inbox'?[{ordinal:1,base_notice:null,extra_notices:[]}]:[];
   return Promise.resolve({data:responses.get(responseKey(name))??fallback,error:null});
 }
 export function emit(prefix){for(const [name,channel] of channels)if(name.startsWith(prefix))for(const listener of channel.handlers)if(listener.type==='postgres_changes')listener.fn({})}
 export function getSupabase(){return {
-rpc:(name,args)=>result(name,args),
+rpc:(name,args,options)=>name==='list_my_leave_notice_inbox'?{
+  order(column){
+    if(!options?.get||column!=='ordinal'||args?.p_employee_id!==currentEmployee())throw Error('invalid personal leave inbox request');
+    return result(name,args);
+  }
+}:result(name,args),
 from:(table)=>{const q={select:(columns)=>{projections[table]=columns;return q},eq:()=>q,order:()=>q,limit:()=>q,like:()=>q,abortSignal:()=>q,then:(ok,bad)=>result(table).then(ok,bad)};return q},
 channel:(name)=>{const channel={handlers:[],on(type,_filter,fn){this.handlers.push({type,fn});return this},subscribe(fn){this.status=fn;return this}};channels.set(name,channel);return channel},
 removeChannel:async channel=>{for(const [name,value]of channels)if(value===channel)channels.delete(name)}
@@ -95,13 +101,17 @@ try {
     meetingContext: idle.list_my_meeting_notice_context ?? 0,
     workNotices: idle.list_my_managed_work_notifications ?? 0,
     feedbackInbox: idle.personal_work_feedback_notices ?? 0,
+    leaveInbox: idle.list_my_leave_notice_inbox ?? 0,
+    separateBaseLeave: idle.leave_usage_notices ?? 0,
+    separateExtraLeave: idle.list_my_extra_leave_notices ?? 0,
   }
   // Same mounted shell and timers before this change produced 5 full lists,
   // 5 separate invitations, and 5 managed work notice reads.
-  assert.deepEqual(workload, {fullMeetings:0, separateInvitations:0, meetingContext:5, workNotices:5, feedbackInbox:5},
+  assert.deepEqual(workload, {fullMeetings:0, separateInvitations:0, meetingContext:5, workNotices:5, feedbackInbox:5,
+    leaveInbox:5, separateBaseLeave:0, separateExtraLeave:0},
     'ordinary employee — initial read plus four 30s cycles')
   assert.equal(initial.list_my_home_work_notifications ?? 0, 0, 'the current server uses the managed work endpoint')
-  for (const name of ['list_my_managed_work_notifications', 'list_my_managed_late_notices', 'list_my_extra_leave_notices', 'leave_usage_notices', 'list_my_meeting_notice_context']) assert.equal(initial[name], 1, `${name}: shared initial read`)
+  for (const name of ['list_my_managed_work_notifications', 'list_my_managed_late_notices', 'list_my_leave_notice_inbox', 'list_my_meeting_notice_context']) assert.equal(initial[name], 1, `${name}: shared initial read`)
   await page.evaluate(() => window.probe.setBadges(12))
   await page.clock.runFor(500)
   assert.deepEqual(await count(), idle, '12 ordinary-staff badges reuse fetched results')
@@ -110,7 +120,7 @@ try {
   await page.clock.runFor(500)
   const burst = await count()
   assert.equal(burst.list_my_managed_work_notifications, idle.list_my_managed_work_notifications + 1, '20 work events coalesce to one fresh read')
-  assert.equal(burst.list_my_extra_leave_notices, idle.list_my_extra_leave_notices + 1, '10 leave events coalesce to one fresh read')
+  assert.equal(burst.list_my_leave_notice_inbox, idle.list_my_leave_notice_inbox + 1, '10 leave events coalesce to one fresh read')
   await page.clock.runFor(30_500)
   const healthy = await count()
   assert.ok(healthy.list_my_managed_work_notifications > burst.list_my_managed_work_notifications, 'healthy 30s polling remains')
@@ -125,6 +135,9 @@ try {
   const retried = await count()
   assert.equal(retried.list_my_managed_work_notifications, failed.list_my_managed_work_notifications + 1, 'one retry on 60s failed-read interval')
   assert.equal(retried.list_my_managed_late_notices, failed.list_my_managed_late_notices + 1)
+  assert.equal(retried.list_my_leave_notice_inbox, failed.list_my_leave_notice_inbox + 1)
+  assert.equal(retried.leave_usage_notices ?? 0, 0, 'a timeout does not fall back to separate leave requests')
+  assert.equal(retried.list_my_extra_leave_notices ?? 0, 0)
   await page.evaluate(async () => { window.probe.setFailure(false); await window.probe.refresh() })
   await page.locator('output').filter({ hasText: 'ready' }).waitFor()
   const recovered = await count()
@@ -157,6 +170,7 @@ try {
   await page.clock.runFor(500)
   await page.locator('output').filter({ hasText: 'ready' }).waitFor()
   assert.equal((await count()).list_my_managed_work_notifications, beforeSwitch.list_my_managed_work_notifications + 1, 'new employee gets own query')
+  assert.equal((await count()).list_my_leave_notice_inbox, beforeSwitch.list_my_leave_notice_inbox + 1, 'one personal leave read for the new account')
   assert.ok(await page.evaluate(() => window.probe.keys().some(key => key[0] === 'my-home-work-notices' && key[1] === 'other-ordinary-staff')))
   assert.equal(await page.locator('[data-notices]').getByText(invitation.title).count(),0,'previous account notifications removed')
   // Old installations may require the full-list fallback. Permission denials

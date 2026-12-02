@@ -23,7 +23,9 @@ import { filledSampleWorkOrders, sheetRegisteredDay } from '@/lib/drafts/sample-
 import { readFileAsDataUrl } from '@/lib/images'
 import type { DraftInformationTemporaryStore } from '@/lib/supabase/draft-information-temporary'
 import type { DraftColorEdit } from '@/lib/supabase/product-drafts'
-import { DRAFT_STATUS_LABEL, type Brand, type DraftColorImageChoice, type DraftColorRow, type DraftSpecs, type ProductDraft, type Season } from '@/lib/types'
+import { DRAFT_STATUS_LABEL, type Brand, type DraftColorImageChoice, type DraftColorRow, type DraftSpecs, type Season } from '@/lib/types'
+import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
+import { useDraftListPhoto } from './use-draft-list'
 import { cn, formatNumber } from '@/lib/utils'
 import { UNASSIGNED_DRAFT_FOLDER_LABEL } from './draft-folder-filter'
 import { formatReleaseGroupLabel } from './release-schedule-preview'
@@ -750,13 +752,24 @@ function specTone(value: string, confirmed: boolean, hasEdits: boolean): 'neutra
   return confirmed ? 'done' : 'editing'
 }
 
-export function DraftPhoto({ src, name, onOpen }: { src: string | null; name: string; onOpen?: () => void }) {
+export function DraftListPhoto({ draft, name, onOpen }: { draft: Pick<ProductDraftSummary, 'companyId' | 'id' | 'updatedAt'>; name: string; onOpen?: () => void }) {
+  const anchor = useRef<HTMLButtonElement>(null)
+  const photo = useDraftListPhoto(draft, anchor)
+  return <DraftPhoto src={photo.data ?? null} name={name} onOpen={onOpen} anchor={anchor}
+    placeholder={photo.isError ? '대표사진 다시 조회' : photo.data === undefined ? '대표사진 불러오는 중' : undefined}
+    retry={photo.isError ? () => { void photo.refetch() } : undefined} />
+}
+
+export function DraftPhoto({ src, name, onOpen, anchor, placeholder, retry }: {
+  src: string | null; name: string; onOpen?: () => void
+  anchor?: React.RefObject<HTMLButtonElement | null>; placeholder?: string; retry?: () => void
+}) {
   const [open, setOpen] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { if (open) dialog.current?.showModal() }, [open])
   return <>
-    <button type="button" className={`draft-sheet-photo${onOpen ? ' is-editor' : ''}`} disabled={!onOpen && !src} aria-label={onOpen ? `${name} 기획안 편집` : `${name} 사진 크게 보기`} onClick={() => { if (onOpen) onOpen(); else if (src) setOpen(true) }}>
-      {src ? <img src={src} alt={name} loading="lazy" /> : <span><ImageOff size={25} /><small>등록된 사진 없음</small></span>}
+    <button ref={anchor} type="button" className={`draft-sheet-photo${onOpen ? ' is-editor' : ''}`} disabled={!onOpen && !src && !retry} aria-label={onOpen ? `${name} 기획안 편집` : `${name} ${retry ? '대표사진 다시 조회' : '사진 크게 보기'}`} onClick={() => { if (onOpen) onOpen(); else if (src) setOpen(true); else retry?.() }}>
+      {src ? <img src={src} alt={name} loading="lazy" /> : <span><ImageOff size={25} /><small>{placeholder ?? '등록된 사진 없음'}</small></span>}
     </button>
     {open && src && createPortal(<dialog ref={dialog} className="draft-photo-dialog" aria-label={`${name} 사진 크게 보기`} onCancel={() => setOpen(false)} onClose={() => setOpen(false)} onClick={event => { if (event.target === event.currentTarget) setOpen(false) }}>
       <header><strong>{name}</strong><button type="button" aria-label="사진 크게 보기 닫기" onClick={() => setOpen(false)}><X size={20} /></button></header>
@@ -768,7 +781,7 @@ export function DraftPhoto({ src, name, onOpen }: { src: string | null; name: st
 export type DraftConfirmFlag = 'nameConfirmed' | 'colorsConfirmed'
 
 function DraftReleaseFolderSelect({ draft, folders, readOnly, onChange }: {
-  draft: ProductDraft
+  draft: ProductDraftSummary
   folders: Pick<Season, 'id' | 'name' | 'releaseTiming'>[]
   readOnly: boolean
   onChange: (seasonId: string | null) => Promise<void>
@@ -811,7 +824,7 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
   readOnly?: boolean
   mode?: DraftBoardMode
   layout?: DraftSheetLayout
-  draft: ProductDraft; brand: Brand | undefined
+  draft: ProductDraftSummary; brand: Brand | undefined
   rowPosition?: ReactNode
   releaseFolders: Pick<Season, 'id' | 'name' | 'releaseTiming' | 'opening' | 'brandId'>[]
   onChangeReleaseFolder: (seasonId: string | null) => Promise<void>
@@ -973,7 +986,7 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
         : <div className="draft-sheet-brand-folder">
           <DraftReleaseFolderSelect draft={draft} folders={releaseFolders} readOnly={readOnly} onChange={onChangeReleaseFolder} />
         </div>}
-      <DraftPhoto src={draft.imageUrl} name={name === '이름 미정' ? draft.draftNo : name} onOpen={onOpen} />
+      <DraftListPhoto draft={draft} name={name === '이름 미정' ? draft.draftNo : name} onOpen={onOpen} />
       <div className="draft-sheet-names">
         <div className="draft-sheet-brand-info">
           <div>

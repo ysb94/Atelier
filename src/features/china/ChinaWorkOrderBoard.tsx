@@ -7,13 +7,13 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Select } from '@/components/ui/input'
 import { StatusPill, type StatusTone } from '@/components/ui/status-pill'
-import { DraftPhoto } from '@/features/drafts/DraftSheetRow'
+import { DraftListPhoto } from '@/features/drafts/DraftSheetRow'
 import { SampleWorkOrderPackDetails } from '@/features/drafts/SampleWorkOrderPackDetails'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
 import { sampleElapsedDays, sampleTripSpanDays, sampleWorkOrderStartDate } from '@/lib/drafts/sample-work-order'
 import { listChinaWorkAssignees } from '@/lib/supabase/china-work-assignees'
-import { applyChinaWorkOrder } from '@/lib/supabase/china-work-orders'
+import { applyChinaWorkOrder, isChinaWorkRevisionConflict } from '@/lib/supabase/china-work-orders'
 import { downloadLegacySampleWorkOrder, receiveSamplePack, samplePackId } from '@/lib/supabase/sample-work-order-packs'
 import { useSamplePackDownload } from '@/features/drafts/useSamplePackDownload'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
@@ -45,6 +45,13 @@ function assigneeError(error: unknown) {
   return '담당자를 저장하지 못했습니다.'
 }
 
+function refreshChinaWorkRevision(cache: QueryClient) {
+  return Promise.all([
+    cache.invalidateQueries({ queryKey: ['product-drafts'] }),
+    cache.invalidateQueries({ queryKey: ['china-work-screen'] }),
+  ])
+}
+
 function firstAssignee(rows: readonly WorkOrderRow[]) {
   const assignment = rows[0]?.draft.specs.chinaWorkAssignment
   if (assignment?.assigneeId) return { id: assignment.assigneeId, name: assignment.assigneeName.trim() }
@@ -74,6 +81,7 @@ export async function saveChinaSampleHandoff(cache: QueryClient, draft: WorkOrde
     trace.done({ writeOutcome: 'committed' })
   } catch (cause) {
     trace.fail(cause)
+    if (isChinaWorkRevisionConflict(cause)) await refreshChinaWorkRevision(cache)
     throw cause
   }
 }
@@ -117,6 +125,7 @@ function AssigneePicker({ rows, draftId, sampleWorkflow, lockedTo, onChoice }: {
       console.warn('[china-work] 담당자 지정 실패', { code: 'assign' })
       setPending(null)
       setError(assigneeError(cause))
+      if (isChinaWorkRevisionConflict(cause)) await refreshChinaWorkRevision(queryClient)
     } finally {
       setSaving(false)
     }
@@ -166,7 +175,8 @@ export function LegacySampleAssignee({ row, disabled = false }: { row: WorkOrder
     } catch (cause) {
       trace.fail(cause)
       setError('담당자 저장 결과를 확인하지 못했습니다. 최신 목록을 다시 조회해 주세요.')
-      void cache.invalidateQueries({ queryKey: ['product-drafts'] })
+      if (isChinaWorkRevisionConflict(cause)) await refreshChinaWorkRevision(cache)
+      else void cache.invalidateQueries({ queryKey: ['product-drafts'] })
     } finally {
       inFlight.current = false
       setSaving(false)
@@ -268,6 +278,7 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
       trace.fail(cause)
       console.warn('[china-work] 작업 지시서 처리 실패', { action })
       setReceiveError(cause instanceof Error ? cause.message : '작업 지시서를 처리하지 못했습니다.')
+      if (isChinaWorkRevisionConflict(cause)) await refreshChinaWorkRevision(queryClient)
     } finally {
       savingRound.current = false
       setRoundAction(null)
@@ -342,7 +353,7 @@ export function ChinaWorkOrderBoard({ groups, brandById, emptyMessage, listLoadi
                 {index === 0 && <>
                   <td rowSpan={rows.length} className="border-r border-border px-4 py-3 align-middle">
                     <div className="flex items-center gap-3 [&>.draft-sheet-photo]:h-28 [&>.draft-sheet-photo]:w-20 [&>.draft-sheet-photo]:shrink-0">
-                      <DraftPhoto src={draft.imageUrl} name={draft.nameEn.trim() || draft.nameKo.trim() || draft.draftNo} />
+                      <DraftListPhoto draft={draft} name={draft.nameEn.trim() || draft.nameKo.trim() || draft.draftNo} />
                       <div className="min-w-0 space-y-2">
                         <strong className="block break-words text-base">{brand}</strong>
                         <p className="text-xs text-muted-foreground">Designer <strong className="ml-1 text-foreground">{draft.owner.trim() || '미정'}</strong></p>
