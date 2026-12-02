@@ -622,29 +622,57 @@ export type LatestReceivedStockSummary = {
   found: boolean
 }
 
+export type LatestReceivedStockPosition = Pick<
+  WarehouseStockPosition,
+  'styleNo' | 'locationCode' | 'receivedOn' | 'remainingBoxes'
+>
+
+export function createLatestReceivedStockLookup(
+  positions: readonly LatestReceivedStockPosition[],
+  styleNos: readonly string[],
+) {
+  const requested = new Set(styleNos.map(normalizeStyleNo).filter(Boolean))
+  const matches = new Map<string, LatestReceivedStockPosition[]>()
+  if (requested.size > 0) {
+    for (const row of positions) {
+      if (!row.receivedOn) continue
+      const key = normalizeStyleNo(row.styleNo)
+      if (!requested.has(key)) continue
+      const group = matches.get(key)
+      if (group) group.push(row)
+      else matches.set(key, [row])
+    }
+  }
+  const summaries = new Map<string, LatestReceivedStockSummary>()
+  return (styleNo: string): LatestReceivedStockSummary => {
+    const normalized = normalizeStyleNo(styleNo)
+    const cached = summaries.get(normalized)
+    if (cached) return cached
+    const summary = summarizeLatestReceivedStock(matches.get(normalized) ?? [], normalized || styleNo.trim())
+    if (normalized) summaries.set(normalized, summary)
+    return summary
+  }
+}
+
 export function resolveLatestReceivedStockByStyle(
-  positions: Array<
-    Pick<
-      WarehouseStockPosition,
-      'styleNo' | 'locationCode' | 'receivedOn' | 'remainingBoxes' | 'isFinalLocation'
-    >
-  >,
+  positions: readonly (LatestReceivedStockPosition & { isFinalLocation?: boolean })[],
   styleNo: string,
 ): LatestReceivedStockSummary {
-  const normalized = normalizeStyleNo(styleNo)
+  return createLatestReceivedStockLookup(positions, [styleNo])(styleNo)
+}
+
+function summarizeLatestReceivedStock(
+  matched: readonly LatestReceivedStockPosition[],
+  styleNo: string,
+): LatestReceivedStockSummary {
   const empty: LatestReceivedStockSummary = {
-    styleNo: normalized || styleNo.trim(),
+    styleNo,
     locationCodes: [],
     locationLabel: null,
     receivedOn: null,
     totalBoxes: 0,
     found: false,
   }
-  if (!normalized) return empty
-
-  const matched = positions.filter(
-    (row) => normalizeStyleNo(row.styleNo) === normalized && row.receivedOn,
-  )
   if (matched.length === 0) return empty
 
   // 자리 코드 기준으로 묶는다. // 표시는 무시한다.
@@ -653,11 +681,12 @@ export function resolveLatestReceivedStockByStyle(
     { latestReceivedOn: string; totalBoxes: number }
   >()
   for (const row of matched) {
+    if (!row.receivedOn) continue
     const code = parseWarehouseLocation(row.locationCode).locationCode
     if (!code) continue
     const current = byLocation.get(code)
     const boxes = row.remainingBoxes ?? 0
-    const receivedOn = row.receivedOn!
+    const receivedOn = row.receivedOn
     if (!current) {
       byLocation.set(code, {
         latestReceivedOn: receivedOn,
@@ -690,7 +719,7 @@ export function resolveLatestReceivedStockByStyle(
   }, 0)
 
   return {
-    styleNo: normalized,
+    styleNo,
     locationCodes,
     locationLabel: locationCodes.length > 0 ? locationCodes.join(', ') : null,
     receivedOn: latest,

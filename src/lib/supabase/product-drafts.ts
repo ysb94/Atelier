@@ -641,12 +641,22 @@ export async function updateProductDraft(
   input: ProductDraftInput,
   temporaryInformationRevision?: string,
 ): Promise<ProductDraft> {
-  const existing = await getProductDraftById(id)
+  const { data: existing, error } = await getSupabase()
+    .from('product_drafts')
+    .select('company_id')
+    .eq('id', id)
+    .maybeSingle()
+  if (error) {
+    throw new ProductDraftStoreError(
+      errorMessage(error, '기획안을 불러오지 못했습니다.'),
+      'invalid',
+    )
+  }
   if (!existing) {
     throw new ProductDraftStoreError('기획안을 찾을 수 없습니다.', 'not_found')
   }
   await saveViaRpc(
-    existing.companyId,
+    existing.company_id,
     normalizeDraftBrandId(input.brandId),
     id,
     input,

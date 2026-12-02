@@ -76,7 +76,7 @@ import {
 import type { WarehouseStockPosition } from '@/lib/types'
 import { listWarehousePopularProductLabels } from '@/lib/supabase/warehouse-popular-product-labels'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
-import { resolveLatestReceivedStockByStyle } from '@/lib/warehouse/stock'
+import { createLatestReceivedStockLookup } from '@/lib/warehouse/stock'
 import { warehouseProductNameKey } from '@/lib/warehouse/fixed-location-styles'
 
 export type CargoLineListPurpose = 'unload' | 'warehouse'
@@ -438,11 +438,12 @@ export function CargoUnloadListDialog({
       return buildWarehouseTidyPreviewRows(lines, positions, shippedAt, !previewStockUnavailable)
         .map(row => ({ ...row, cells: formatCargoLineListCells(row.values) }))
     }
-    const splitGroups = lines
-      .filter(cargoLineHasContent)
+    const includedLines = lines.filter(cargoLineHasContent)
+    const latestStock = createLatestReceivedStockLookup(positions, includedLines.map(line => line.styleNo))
+    const splitGroups = includedLines
       .map((line, index) => {
         const styleNo = line.styleNo.trim()
-        const stock = resolveLatestReceivedStockByStyle(positions, styleNo)
+        const stock = latestStock(styleNo)
         const incomingBoxes = parseUnloadBoxCount(line.boxes)
         const latestBoxes = stock.found ? stock.totalBoxes : 0
         const latestSlot = stock.found ? stock.locationLabel ?? '' : ''

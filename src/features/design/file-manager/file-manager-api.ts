@@ -15,7 +15,22 @@ import {
   isVideoFileName,
 } from './file-manager-utils'
 
-const serverListCache = new Map<string, ServerFileItem[]>()
+export type ServerFileListScope = { workerBase: string; brandSlug: string; accessKey: string }
+
+type ServerFileListEntry = {
+  workerBase: string
+  type: string
+  refresh: boolean
+  controller: AbortController
+  pending?: Promise<ServerFileItem[]>
+  items?: ServerFileItem[]
+}
+
+const serverListCache = new Map<string, ServerFileListEntry>()
+
+function listKey(type: string, scope: ServerFileListScope) {
+  return JSON.stringify([scope.workerBase, scope.brandSlug, scope.accessKey, type])
+}
 
 export async function apiRequest<T = unknown>(
   path: string,
@@ -92,8 +107,8 @@ export function apiMvdir(
   })
 }
 
-export async function fetchTopLevelFolders(): Promise<string[]> {
-  const response = await fetch(`${getListWorkerBase()}/folders`)
+export async function fetchTopLevelFolders(workerBase = getListWorkerBase()): Promise<string[]> {
+  const response = await fetch(`${workerBase}/folders`)
   if (response.status === 404 || response.status === 405) {
     throw new Error('FOLDERS_API_NOT_READY')
   }
@@ -105,45 +120,54 @@ export async function fetchTopLevelFolders(): Promise<string[]> {
 
 export async function fetchServerFiles(
   type: string,
-  brandSlug?: string | null,
+  scope: ServerFileListScope,
+  refresh = false,
 ): Promise<ServerFileItem[]> {
   const nameError = topLevelFolderNameError(type)
   if (nameError) throw new Error(nameError)
-  assertKeyAllowedForBrand(type, brandSlug)
-  const listWorkerBase = getListWorkerBase()
-  const response = await fetch(
-    `${listWorkerBase}/list?type=${encodeURIComponent(type)}`,
-  )
-  if (response.status === 404 || response.status === 405) {
-    throw new Error('LIST_API_NOT_READY')
+  assertKeyAllowedForBrand(type, scope.brandSlug)
+  const key = listKey(type, scope)
+  const previous = serverListCache.get(key)
+  if (previous?.pending && (!refresh || previous.refresh)) return previous.pending
+  if (!refresh && previous?.items) return previous.items
+  previous?.controller.abort()
+
+  const controller = new AbortController()
+  const entry: ServerFileListEntry = { workerBase: scope.workerBase, type, refresh, controller }
+  serverListCache.set(key, entry)
+  entry.pending = (async () => {
+    try {
+      const response = await fetch(`${scope.workerBase}/list?type=${encodeURIComponent(type)}`, { signal: controller.signal, cache: 'no-cache' })
+      if (response.status === 404 || response.status === 405) throw new Error('LIST_API_NOT_READY')
+      if (!response.ok) throw new Error(`HTTP_${response.status}`)
+      const data = (await response.json()) as { items?: unknown }
+      if (!Array.isArray(data?.items)) throw new Error('INVALID_RESPONSE')
+      controller.signal.throwIfAborted()
+      const items = filterItemsForBrand(data.items as ServerFileItem[], type, scope.brandSlug)
+      entry.items = items
+      return items
+    } finally {
+      entry.pending = undefined
+      if (!entry.items && serverListCache.get(key) === entry) serverListCache.delete(key)
+    }
+  })()
+  return entry.pending
+}
+
+function getCachedServerList(type: string, scope: ServerFileListScope) {
+  return serverListCache.get(listKey(type, scope))?.items
+}
+
+export function invalidateServerListCache(workerBase: string, type?: string): void {
+  for (const [key, entry] of serverListCache) {
+    if (entry.workerBase !== workerBase || (type && entry.type !== type)) continue
+    serverListCache.delete(key)
+    entry.controller.abort()
   }
-  if (!response.ok) throw new Error(`HTTP_${response.status}`)
-  const data = (await response.json()) as { items?: unknown }
-  if (!Array.isArray(data?.items)) throw new Error('INVALID_RESPONSE')
-  const items = filterItemsForBrand(data.items as ServerFileItem[], type, brandSlug)
-  serverListCache.set(`${listWorkerBase}::${type}`, items)
-  return items
 }
 
-export function setServerListCache(type: string, items: ServerFileItem[]): void {
-  serverListCache.set(`${getListWorkerBase()}::${type}`, items)
-}
-
-export function getCachedServerList(type: string): ServerFileItem[] | undefined {
-  return serverListCache.get(`${getListWorkerBase()}::${type}`)
-}
-
-export function invalidateServerListCache(type?: string): void {
-  if (type) {
-    serverListCache.delete(`${getListWorkerBase()}::${type}`)
-  } else {
-    serverListCache.clear()
-  }
-}
-
-export function lookupEmbedExistsInCache(embedKey: string): boolean | null {
-  const cacheKey = `${getListWorkerBase()}::embed`
-  const items = serverListCache.get(cacheKey)
+function lookupEmbedExistsInCache(embedKey: string, scope: ServerFileListScope): boolean | null {
+  const items = getCachedServerList('embed', scope)
   if (!items) return null
   const embedName = embedKey.startsWith('embed/')
     ? embedKey.slice('embed/'.length)
@@ -154,8 +178,8 @@ export function lookupEmbedExistsInCache(embedKey: string): boolean | null {
   })
 }
 
-export async function checkEmbedExists(embedKey: string): Promise<boolean> {
-  if (lookupEmbedExistsInCache(embedKey) === true) return true
+async function checkEmbedExists(embedKey: string, scope: ServerFileListScope): Promise<boolean> {
+  if (lookupEmbedExistsInCache(embedKey, scope) === true) return true
   try {
     return (await fetch(buildWorkerAssetUrl(embedKey), { method: 'HEAD' })).ok
   } catch {
@@ -163,23 +187,25 @@ export async function checkEmbedExists(embedKey: string): Promise<boolean> {
   }
 }
 
-export function lookupExistsInListCache(
+function lookupExistsInListCache(
   targetPath: string,
   fileName: string,
+  scope: ServerFileListScope,
 ): boolean | null {
   const type = targetPath.split('/')[0]
   if (!type) return null
-  const items = serverListCache.get(`${getListWorkerBase()}::${type}`)
+  const items = getCachedServerList(type, scope)
   if (!items) return null
   const storageKey = `${targetPath}/${fileName}`
   return items.some((item) => getItemStorageKey(item, type) === storageKey)
 }
 
-export async function checkUploadExists(
+async function checkUploadExists(
   targetPath: string,
   fileName: string,
+  scope: ServerFileListScope,
 ): Promise<boolean> {
-  if (lookupExistsInListCache(targetPath, fileName) === true) return true
+  if (lookupExistsInListCache(targetPath, fileName, scope) === true) return true
   try {
     return (await fetch(buildUploadUrl(targetPath, fileName), { method: 'HEAD' })).ok
   } catch {
@@ -206,19 +232,21 @@ export async function mapWithConcurrency<T, R>(
   return results
 }
 
-export async function classifyUploadConflict(
+async function classifyUploadConflict(
   job: { targetPath: string; file: File },
+  scope: ServerFileListScope,
 ): Promise<'file' | 'embed' | 'none'> {
-  if (await checkUploadExists(job.targetPath, job.file.name)) return 'file'
+  if (await checkUploadExists(job.targetPath, job.file.name, scope)) return 'file'
   if (!isVideoFileName(job.file.name)) return 'none'
   const embedKey = buildEmbedKeyForUpload(job.targetPath, job.file.name)
-  return embedKey && (await checkEmbedExists(embedKey)) ? 'embed' : 'none'
+  return embedKey && (await checkEmbedExists(embedKey, scope)) ? 'embed' : 'none'
 }
 
 export async function findUploadConflicts<T extends { targetPath: string; file: File }>(
   jobs: T[],
+  scope: ServerFileListScope,
 ): Promise<UploadConflictResult<T>> {
-  const conflicts = await mapWithConcurrency(jobs, 20, classifyUploadConflict)
+  const conflicts = await mapWithConcurrency(jobs, 20, (job) => classifyUploadConflict(job, scope))
   return {
     fileDuplicates: jobs.filter((_, index) => conflicts[index] === 'file'),
     embedDuplicates: jobs.filter((_, index) => conflicts[index] === 'embed'),
