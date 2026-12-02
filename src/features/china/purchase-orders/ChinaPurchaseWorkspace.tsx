@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
 import { ChinaPurchaseDeliveryForm } from './ChinaPurchaseDeliveryForm'
 import { ChinaPurchaseHistoryDialog, ChinaPurchasePhotoDialog } from './ChinaPurchaseHistoryDialog'
 import { ChinaPurchaseOrdersView } from './ChinaPurchaseOrdersView'
@@ -242,7 +243,10 @@ function ChinaPurchaseActionDialog({ kind, audience, product, round, request, on
   const canComment = !complete && !completed && (audience === 'manager' || Boolean(request))
   useEffect(() => { dialog.current?.showModal() }, [])
   return <dialog ref={dialog} aria-labelledby={titleId} onClose={onClose}
-    className="w-[min(26rem,calc(100%-2rem))] rounded-xl border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/35">
+    className={cn(
+      'rounded-xl border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/35',
+      complete ? 'w-[min(26rem,calc(100%-2rem))]' : 'fixed inset-0 m-auto max-h-[calc(100dvh_-_2rem)] w-[min(42rem,calc(100%_-_2rem))] overflow-y-auto',
+    )}>
     <div className="flex items-center justify-between bg-primary px-4 py-2 text-primary-foreground">
       <h2 id={titleId} className="text-sm font-semibold">{complete ? '입고완료' : '확인요청'}</h2>
       <button type="button" aria-label="닫기" onClick={onClose} className="rounded p-1 focus-visible:ring-2 focus-visible:ring-current"><X className="size-4" /></button>
@@ -258,13 +262,13 @@ function ChinaPurchaseActionDialog({ kind, audience, product, round, request, on
       <div><p className="font-semibold">{product.sku} · {round.number}차 발주</p><p className="text-muted-foreground">{product.name} · 남은 {formatPurchaseQuantity(purchaseRemaining(round))}개</p></div>
       {complete && <p>정말 입고완료 처리하시겠습니까?</p>}
       {completed && <p role="status">입고완료 처리된 차수입니다.</p>}
-      {!complete && !!request?.comments?.length && <ol aria-label="이전 댓글" className="max-h-48 space-y-2 overflow-auto">
+      {!complete && !!request?.comments?.length && <ol aria-label="이전 댓글" className="max-h-[min(18rem,36dvh)] space-y-2 overflow-auto">
         {request.comments.map(({ audience, body }, index) => <li key={index} className="rounded-md bg-muted p-2">
           <p className="text-xs text-muted-foreground">{audience === 'manager' ? '요청자' : '중국팀'}</p>
           <p className="whitespace-pre-wrap break-words">{body}</p>
         </li>)}
       </ol>}
-      {canComment && <label className="grid gap-1">댓글<Textarea value={comment} onChange={event => setComment(event.target.value)} rows={3} /></label>}
+      {canComment && <label className="grid gap-1">댓글<Textarea value={comment} onChange={event => setComment(event.target.value)} rows={5} /></label>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" onClick={onClose}>닫기</Button>
         {(complete || canComment) && <Button type="submit" disabled={!complete && !comment.trim()}>
