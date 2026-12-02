@@ -645,6 +645,23 @@ export async function listWarehouseLatestReceivedStockPositions(
   }))
 }
 
+export async function listWarehouseTidyPreviewStockPositions(
+  brandId: string, setId: string, signal?: AbortSignal,
+): Promise<Pick<WarehouseStockPosition, 'styleNo' | 'remainingBoxes' | 'openedUnits' | 'quantityStatus'>[]> {
+  type Row = Pick<PositionRow, 'normalized_style_no' | 'remaining_boxes' | 'opened_units' | 'quantity_status' | 'units_per_box'>
+  // Keep undated rows: remaining boxes, opened units or an unknown quantity still affect the preview.
+  const rows = await readPositionRows<Row>(brandId, setId, {
+    columns: 'normalized_style_no, remaining_boxes, opened_units, quantity_status, units_per_box, warehouse_locations!inner(code)',
+    signal,
+  })
+  return rows.map(row => ({
+    styleNo: row.normalized_style_no,
+    remainingBoxes: row.remaining_boxes,
+    openedUnits: row.opened_units,
+    quantityStatus: row.quantity_status === 'unknown' || row.units_per_box == null || row.remaining_boxes == null ? 'unknown' : 'known',
+  }))
+}
+
 /** Same RLS, set/order and inner location join; omit fields unused by totals. */
 export async function getWarehouseStockSummary(brandId: string, setId: string) {
   type SummaryRow = Pick<PositionRow, 'normalized_style_no' | 'received_on' | 'received_on_raw' |

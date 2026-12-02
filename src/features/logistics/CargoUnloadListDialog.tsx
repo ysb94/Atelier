@@ -28,7 +28,8 @@ import type { CargoLineListColumnKey } from '@/features/logistics/cargo-line-lis
 import {
   getActiveWarehouseInventorySet,
   getCargoInboundTidyRows,
-  getWarehouseStockPositions,
+  listWarehouseLatestReceivedStockPositions,
+  listWarehouseTidyPreviewStockPositions,
   refreshCargoInboundTidyRequestNotes,
   type CargoInboundTidyRow,
 } from '@/lib/api'
@@ -73,7 +74,6 @@ import {
   LOGISTICS_IMAGE_KEY,
   ruleImageUrls,
 } from '@/lib/products/product-image'
-import type { WarehouseStockPosition } from '@/lib/types'
 import { listWarehousePopularProductLabels } from '@/lib/supabase/warehouse-popular-product-labels'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
 import { createLatestReceivedStockLookup } from '@/lib/warehouse/stock'
@@ -403,15 +403,17 @@ export function CargoUnloadListDialog({
   })
   const savedData = savedQuery.data ?? emptyList<CargoInboundTidyRow>()
   const stockQuery = useQuery({
-    queryKey: [copy.queryKey, brandId, openedAt],
-    queryFn: async (): Promise<WarehouseStockPosition[] | null> => {
+    queryKey: [copy.queryKey, brandId, openedAt, previewOnly ? 'preview' : 'live'],
+    queryFn: async ({ signal }) => {
       const activeSet = await getActiveWarehouseInventorySet(brandId)
-      if (!activeSet) return previewOnly ? null : []
-      return getWarehouseStockPositions(brandId, activeSet.id)
+      if (!activeSet) return null
+      return previewOnly
+        ? { kind: 'preview' as const, positions: await listWarehouseTidyPreviewStockPositions(brandId, activeSet.id, signal) }
+        : { kind: 'live' as const, positions: await listWarehouseLatestReceivedStockPositions(brandId, activeSet.id, signal) }
     },
     enabled: listSource === 'live' && Boolean(brandId),
   })
-  const positions = stockQuery.data ?? emptyList<WarehouseStockPosition>()
+  const stock = stockQuery.data
   const popularQuery = useQuery({
     queryKey: ['warehouse-popular-product-labels', brandId],
     queryFn: ({ signal }) => listWarehousePopularProductLabels(brandId, signal),
@@ -435,10 +437,12 @@ export function CargoUnloadListDialog({
   )
   const liveRows = useMemo(() => {
     if (previewOnly) {
+      const positions = stock?.kind === 'preview' ? stock.positions : []
       return buildWarehouseTidyPreviewRows(lines, positions, shippedAt, !previewStockUnavailable)
         .map(row => ({ ...row, cells: formatCargoLineListCells(row.values) }))
     }
     const includedLines = lines.filter(cargoLineHasContent)
+    const positions = stock?.kind === 'live' ? stock.positions : []
     const latestStock = createLatestReceivedStockLookup(positions, includedLines.map(line => line.styleNo))
     const splitGroups = includedLines
       .map((line, index) => {
@@ -528,7 +532,7 @@ export function CargoUnloadListDialog({
         }
         return compareUnloadStyleNo(left.cells.styleNo, right.cells.styleNo)
       })
-  }, [lines, positions, purpose, shippedAt, previewOnly, previewStockUnavailable])
+  }, [lines, stock, purpose, shippedAt, previewOnly, previewStockUnavailable])
   const savedRows = useMemo(
     () =>
       savedData.map((row) => {
