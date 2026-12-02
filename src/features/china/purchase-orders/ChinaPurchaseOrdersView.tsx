@@ -132,7 +132,6 @@ export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, 
     <Card className="china-po" aria-label="중국팀 발주서" data-audience={audience}>
       <div className="china-po-folders">
         <div className="china-po-overview">
-          <span className="china-po-caption">남아있는 전체수량 / 60+</span>
           <Button type="button" variant="outline" className="china-po-scope" aria-pressed={!activeFolder && mode === 'all'} onClick={() => selectMode('all')}>ALL</Button>
           <span><strong>{numberFormat(all.remaining)}</strong> / <strong className="china-po-blue">{numberFormat(all.overdue)}</strong></span>
           <Button type="button" variant="outline" className="china-po-scope" aria-pressed={!activeFolder && mode === 'new'} onClick={() => selectMode('new')}>신규발주</Button>
