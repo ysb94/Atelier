@@ -14,6 +14,7 @@ import {
   type DragEvent,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
 } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -389,7 +390,7 @@ function joinPlainText(left: string, right: string) {
   return `${left}\n${right}`
 }
 
-function splitBodyParts(blocks: ContentBlock[]): BodyPart[] {
+function splitBodyParts(blocks: ContentBlock[], editableTail?: TextContentBlock): BodyPart[] {
   const parts: BodyPart[] = []
   let pendingText: TextContentBlock | undefined
   let pendingImages: ImageContentBlock[] = []
@@ -428,8 +429,8 @@ function splitBodyParts(blocks: ContentBlock[]): BodyPart[] {
     pendingImages.push(block)
   }
   flushFlow()
-  if (parts.length === 0) {
-    parts.push({ type: 'flow', text: emptyTextBlock(), images: [] })
+  if (parts.length === 0 || (editableTail && parts.at(-1)?.type === 'file')) {
+    parts.push({ type: 'flow', text: editableTail ?? emptyTextBlock(), images: [] })
   }
   return parts
 }
@@ -1386,6 +1387,7 @@ export function RequestBodyEditor({
   richPreview,
   leading,
   visualAnswer,
+  visualMain,
 }: {
   blocks: ContentBlock[]
   error?: string
@@ -1397,8 +1399,10 @@ export function RequestBodyEditor({
   richPreview?: boolean
   leading?: ReactNode
   visualAnswer?: VisualAnswerEditorOptions
+  visualMain?: boolean
 }) {
   const editorRef = useRef<HTMLDivElement>(null)
+  const editableTail = useRef<TextContentBlock>(null)
   const visualFileRef = useRef<HTMLInputElement>(null)
   const blocksRef = useRef(blocks)
   const onChangeRef = useRef(onChange)
@@ -1443,7 +1447,9 @@ export function RequestBodyEditor({
     if (files.length) onChangeRef.current(appendFilesToBlocks(blocksRef.current, files, endOffsetY))
   }
 
-  const parts = splitBodyParts(blocks)
+  const expandedVisualText = Boolean(visualMain || (visualTitle && leading) || (visualAnswer && !visualAnswer.singleLine))
+  if (expandedVisualText && !editableTail.current) editableTail.current = emptyTextBlock()
+  const parts = currentParts()
   const onlyEmptyText =
     parts.length === 1 &&
     parts[0]?.type === 'flow' &&
@@ -1455,7 +1461,26 @@ export function RequestBodyEditor({
   }
 
   function currentParts() {
-    return splitBodyParts(blocksRef.current)
+    return splitBodyParts(blocksRef.current, expandedVisualText ? editableTail.current ?? undefined : undefined)
+  }
+
+  function focusBlankSpace(event: MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    const { currentTarget, target } = event
+    if (!(target instanceof HTMLElement)) return
+    const frame = target.closest<HTMLElement>('[data-flow-frame]')
+    if (target !== currentTarget && target !== frame) return
+    const selection = window.getSelection()
+    if (selection?.toString()) return
+    const editable = frame?.querySelector<HTMLElement>('[data-text-id]')
+      ?? Array.from(currentTarget.querySelectorAll<HTMLElement>('[data-text-id]')).at(-1)
+    if (!editable) return
+    editable.focus({ preventScroll: true })
+    const range = document.createRange()
+    range.selectNodeContents(editable)
+    range.collapse(false)
+    selection?.removeAllRanges()
+    selection?.addRange(range)
   }
 
   function updateFlowText(flowIndex: number, text: string, previewHtml?: string) {
@@ -1766,16 +1791,20 @@ export function RequestBodyEditor({
 
       <div
         ref={editorRef}
+        data-visual-writing-surface={expandedVisualText || undefined}
         className={cn(
           'relative min-h-72 rounded-md border border-border bg-card px-4 py-4',
           visualTitle && 'min-h-80 border-0 px-0 sm:min-h-96',
-          visualTitle && leading && 'min-h-16 py-1 sm:min-h-16',
+          visualTitle && leading && 'min-h-24 py-1 sm:min-h-24',
           visualAnswer && 'min-h-7 border-0 bg-transparent p-0',
+          visualAnswer && expandedVisualText && 'min-h-24',
           mediaOnly && 'min-h-0',
+          expandedVisualText && 'cursor-text',
           isDraggingFiles && 'border-primary bg-primary/5',
           moving?.active && 'select-none',
           error && 'border-danger',
         )}
+        onClick={expandedVisualText ? focusBlankSpace : undefined}
         onDragEnter={(event) => {
           event.preventDefault()
           if (!movingRef.current?.active && event.dataTransfer.types.includes('Files')) {
@@ -1790,7 +1819,7 @@ export function RequestBodyEditor({
         onDrop={handleDrop}
       >
         {guide?.length ? <ul className="mb-3 list-inside list-disc text-xs leading-6 text-muted-foreground">{guide.map((item) => <li key={item}>{item} :</li>)}</ul> : null}
-        {visualTitle && !leading && onlyEmptyText ? (
+        {visualTitle && !visualMain && !leading && onlyEmptyText ? (
           <button type="button" className="absolute left-1/2 top-1/2 z-10 flex w-max max-w-full -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-md p-3 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary" onClick={() => visualFileRef.current?.click()} aria-label={`${visualTitle} 파일 추가`}>
             <Paperclip className="size-5" />
             파일을 끌어 놓거나 버튼을 눌러 첨부하세요.
@@ -1893,7 +1922,7 @@ export function RequestBodyEditor({
       </div>
       {fileLabel ? (
         <div className={cn('flex justify-end', visualAnswer && 'absolute right-0 top-0')}>
-          <input ref={visualFileRef} type="file" multiple className="sr-only" aria-label={`${fileLabel} 첨부 파일`} onChange={(event) => { appendFilesRef.current(Array.from(event.target.files ?? [])); event.target.value = '' }} />
+          <input ref={visualFileRef} type="file" multiple tabIndex={-1} className="sr-only" aria-label={`${fileLabel} 첨부 파일`} onChange={(event) => { appendFilesRef.current(Array.from(event.target.files ?? [])); event.target.value = '' }} />
           <Button type="button" variant="ghost" size={visualAnswer ? 'icon' : 'sm'}
             aria-label={visualAnswer ? `${fileLabel} 파일 추가` : undefined} title={visualAnswer ? `${fileLabel} 파일 추가` : undefined}
             onClick={() => visualFileRef.current?.click()}><Paperclip className="size-3.5" />{!visualAnswer && '파일 추가'}</Button>
@@ -1909,18 +1938,19 @@ export function RequestBodyEditor({
   )
 }
 
-function VisualRequestSection({ title, blocks, onChange, guide, error, leading }: {
+function VisualRequestSection({ title, blocks, onChange, guide, error, leading, main }: {
   title: string
   blocks: ContentBlock[]
   onChange: (blocks: ContentBlock[]) => void
   guide?: readonly string[]
   error?: string
   leading?: ReactNode
+  main?: boolean
 }) {
   const appendFilesRef = useRef<(files: File[]) => void>(() => {
     console.warn('[work-request] Visual 요청 편집기가 연결되지 않았습니다.', { title })
   })
-  return <RequestBodyEditor blocks={blocks} onChange={onChange} placeholder="내용을 입력하세요." visualTitle={title} guide={guide} error={error} leading={leading} appendFilesRef={appendFilesRef} />
+  return <RequestBodyEditor blocks={blocks} onChange={onChange} placeholder="내용을 입력하세요." visualTitle={title} visualMain={main} guide={guide} error={error} leading={leading} appendFilesRef={appendFilesRef} />
 }
 
 function RequestTitleAndDue({
@@ -2028,7 +2058,7 @@ function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error,
         </fieldset>
       </div>
       {beforeMain}
-      <VisualRequestSection key={`${requestKey}:main`} title="메인 내용" blocks={sections.get('main') ?? []} onChange={(next) => updateSection('main', next)} error={error} />
+      <VisualRequestSection key={`${requestKey}:main`} main title="메인 내용" blocks={sections.get('main') ?? []} onChange={(next) => updateSection('main', next)} error={error} />
       {visibleCategories.filter(category => sections.has(category.id)).map(category => {
         const section = sections.get(category.id)!
         const content = splitVisualQuestionContent(section, category.fields.map(field => field.id))
