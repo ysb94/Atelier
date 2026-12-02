@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { X } from 'lucide-react'
+import { MessageSquare, SendHorizontal, X } from 'lucide-react'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -244,48 +244,90 @@ function ChinaPurchaseActionDialog({ kind, audience, product, round, request, on
   onConfirm: (body: string) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const thread = useRef<HTMLDivElement>(null)
   const titleId = useId()
   const [comment, setComment] = useState('')
   const complete = kind === 'complete'
   const completed = round.closed || request?.status === 'completed'
   const canComment = !complete && !completed && (audience === 'manager' || Boolean(request))
+  const commentCount = request?.comments?.length ?? 0
+  const remaining = formatPurchaseQuantity(purchaseRemaining(round))
   useEffect(() => { dialog.current?.showModal() }, [])
+  useEffect(() => {
+    if (thread.current) thread.current.scrollTop = thread.current.scrollHeight
+  }, [commentCount])
+
   return <dialog ref={dialog} aria-labelledby={titleId} onClose={onClose}
     className={cn(
       'rounded-xl border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/35',
-      complete ? 'w-[min(26rem,calc(100%-2rem))]' : 'fixed inset-0 m-auto max-h-[calc(100dvh_-_2rem)] w-[min(42rem,calc(100%_-_2rem))] overflow-y-auto',
+      complete ? 'w-[min(26rem,calc(100%-2rem))]' : 'fixed inset-0 m-auto max-h-[calc(100dvh_-_2rem)] w-[min(42rem,calc(100%_-_2rem))] flex-col open:flex',
     )}>
-    <div className="flex items-center justify-between bg-primary px-4 py-2 text-primary-foreground">
-      <h2 id={titleId} className="text-sm font-semibold">{complete ? '입고완료' : '확인요청'}</h2>
-      <button type="button" aria-label="닫기" onClick={onClose} className="rounded p-1 focus-visible:ring-2 focus-visible:ring-current"><X className="size-4" /></button>
+    <div className={cn('flex shrink-0 items-center justify-between bg-primary px-4 text-primary-foreground', complete ? 'py-2' : 'py-3 sm:px-5')}>
+      <h2 id={titleId} className="flex items-center gap-2 text-sm font-semibold">
+        {!complete && <MessageSquare className="size-4" aria-hidden="true" />}
+        {complete ? '입고완료' : '확인요청'}
+      </h2>
+      <button type="button" aria-label="닫기" onClick={onClose} className="rounded p-1 focus-visible:ring-2 focus-visible:ring-current"><X className="size-4" aria-hidden="true" /></button>
     </div>
-    <form className="grid gap-3 p-4 text-sm" onSubmit={event => {
-      event.preventDefault()
-      if (complete) onConfirm('')
-      else if (canComment && comment.trim()) {
-        onConfirm(comment.trim())
-        setComment('')
-      }
-    }}>
-      <div><p className="font-semibold">{product.sku} · {round.number}차 발주</p><p className="text-muted-foreground">{product.name} · 남은 {formatPurchaseQuantity(purchaseRemaining(round))}개</p></div>
-      {complete && <p>정말 입고완료 처리하시겠습니까?</p>}
-      {completed && <p role="status">입고완료 처리된 차수입니다.</p>}
-      {!complete && !!request?.comments?.length && <ol aria-label="이전 댓글" className="max-h-[min(18rem,36dvh)] space-y-2 overflow-auto">
-        {request.comments.map(({ authorName, createdAt, body }, index) => <li key={index} className="rounded-md bg-muted p-2">
-          <div className="mb-1 flex flex-wrap items-baseline gap-x-2 text-xs">
-            <span className="font-semibold">{authorName}</span>
-            <time dateTime={createdAt} className="text-muted-foreground">{chatDateKey(createdAt)} {formatChatClock(createdAt)}</time>
-          </div>
-          <p className="whitespace-pre-wrap break-words">{body}</p>
-        </li>)}
-      </ol>}
-      {canComment && <label className="grid gap-1">댓글<Textarea value={comment} onChange={event => setComment(event.target.value)} rows={5} /></label>}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onClose}>닫기</Button>
-        {(complete || canComment) && <Button type="submit" disabled={!complete && !comment.trim()}>
-          {complete ? '입고완료' : '댓글 등록'}
-        </Button>}
+    {complete ? (
+      <div className="grid gap-3 p-4 text-sm">
+        <div><p className="font-semibold">{product.sku} · {round.number}차 발주</p><p className="text-muted-foreground">{product.name} · 남은 {remaining}개</p></div>
+        <p>정말 입고완료 처리하시겠습니까?</p>
+        {completed && <p role="status">입고완료 처리된 차수입니다.</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>닫기</Button>
+          <Button type="button" onClick={() => onConfirm('')}>입고완료</Button>
+        </div>
       </div>
-    </form>
+    ) : (
+      <div className="flex min-h-0 flex-col overflow-y-auto">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-background px-4 py-3 sm:px-5">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">{product.sku} · {round.number}차 발주</p>
+            <p className="text-xs break-words text-muted-foreground">{product.name}</p>
+          </div>
+          {completed ? <Badge variant="muted">입고완료</Badge> : <Badge variant="outline">남은 {remaining}개</Badge>}
+        </div>
+        <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 text-sm sm:px-5">
+          <h3 className="font-semibold">댓글</h3>
+          <span aria-live="polite" className="tabular-nums text-muted-foreground">{commentCount}</span>
+        </div>
+        <div ref={thread} className="min-h-20 max-h-[min(19rem,36dvh)] overflow-y-auto px-4 sm:px-5">
+          {request?.comments?.length ? (
+            <ol aria-label="이전 댓글" className="divide-y divide-border">
+              {request.comments.map(({ authorName, createdAt, body }, index) => <li key={index} className="flex gap-3 py-3">
+                <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold text-muted-foreground">{authorName.slice(0, 1)}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="text-sm break-words font-semibold">{authorName}</span>
+                    <time dateTime={createdAt} className="text-xs text-muted-foreground">{chatDateKey(createdAt)} {formatChatClock(createdAt)}</time>
+                  </div>
+                  <p className="mt-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap">{body}</p>
+                </div>
+              </li>)}
+            </ol>
+          ) : (
+            <div className="flex min-h-24 items-center justify-center gap-2 py-4 text-sm text-muted-foreground">
+              <MessageSquare aria-hidden="true" className="size-4" /> 아직 댓글이 없습니다.
+            </div>
+          )}
+        </div>
+        {canComment && <form className="shrink-0 border-t border-border bg-background px-4 py-3 sm:px-5" onSubmit={event => {
+          event.preventDefault()
+          const body = comment.trim()
+          if (!body) return
+          onConfirm(body)
+          setComment('')
+        }}>
+          <label className="block">
+            <span className="sr-only">댓글</span>
+            <Textarea value={comment} onChange={event => setComment(event.target.value)} rows={5} placeholder="이 발주 건에 댓글을 남기세요." className="block resize-y bg-card px-3 py-2.5 shadow-none" />
+          </label>
+          <div className="mt-2.5 flex justify-end">
+            <Button type="submit" size="sm" disabled={!comment.trim()}><SendHorizontal className="size-3.5" aria-hidden="true" /> 댓글 등록</Button>
+          </div>
+        </form>}
+      </div>
+    )}
   </dialog>
 }
