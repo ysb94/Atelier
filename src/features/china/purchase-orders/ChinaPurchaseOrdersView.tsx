@@ -163,11 +163,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, 
         </div>
       </div>
 
-      {activeFolder ? (
-        <div className="china-po-folder-back">
-          <Button type="button" variant="outline" size="sm" onClick={() => setFolderId('')}>← 발주서 전체</Button>
-        </div>
-      ) : (
+      {!activeFolder && (
         <div className="china-po-brand-row">
           <div className="china-po-brands" aria-label="브랜드">
             <Button type="button" variant="ghost" className="china-po-brand" data-tone="neutral" aria-label="전체 브랜드" aria-pressed={!activeBrand} onClick={() => setBrandId('')}>ALL</Button>

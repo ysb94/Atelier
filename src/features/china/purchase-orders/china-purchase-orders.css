@@ -147,7 +147,6 @@
 .china-po .china-po-brand:hover { filter: brightness(0.9); }
 .china-po .china-po-folder .china-po-mark { width: 30px; height: 30px; }
 .china-po input[type='search'] { width: min(164px, 100%); height: 27px; padding-inline: 8px; box-shadow: none; font-size: 11px; }
-.china-po-folder-back { padding-block: 7px; }
 
 .china-po-scroll {
   position: relative;
