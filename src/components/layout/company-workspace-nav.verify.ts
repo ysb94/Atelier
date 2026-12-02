@@ -6,6 +6,14 @@ assert.equal(departmentSidebarLabel('OFF LINE TEAM'), 'OFF LINE')
 assert.equal(departmentSidebarLabel('Contents Team'), 'Contents')
 assert.equal(departmentSidebarLabel('B2B 사업팀'), 'B2B 사업')
 assert.equal(departmentSidebarLabel('중국팀'), '중국')
+const internalDepartmentId = 'a0000000-0000-4000-8000-000000000012'
+assert.equal(departmentSidebarLabel(`업무 파트 ${internalDepartmentId}`), '')
+assert.equal(departmentSidebarLabel('부서명 확인 필요'), '')
+assert.equal(departmentSidebarLabel('업무 파트 관리'), '업무 파트 관리')
+assert.deepEqual(missingDepartmentNavGroups([
+  { name: internalDepartmentId },
+  { name: `업무 파트 ${internalDepartmentId}` },
+], []), [])
 
 const departments = [
   '운영진', 'Contents Team', 'Global Online', '기획팀', 'Visual Team', 'MD Team', '물류팀',

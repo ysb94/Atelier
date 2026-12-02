@@ -1,6 +1,13 @@
 export type ChinaPurchaseTab = 'purchase' | 'outbound' | 'purchaseRequests'
 export type ChinaPurchaseAudience = 'manager' | 'worker'
 
+export const CHINA_PURCHASE_PREVIEW_AVAILABLE = import.meta.env?.DEV === true
+export const CHINA_PURCHASE_PREVIEW_TABS: readonly { value: ChinaPurchaseTab; label: string }[] = [
+  { value: 'purchase', label: '발주서' },
+  { value: 'outbound', label: '출고작업' },
+  { value: 'purchaseRequests', label: '확인요청' },
+]
+
 export type ChinaPurchaseBrand = {
   id: string
   code: string

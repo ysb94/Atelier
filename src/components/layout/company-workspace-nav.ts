@@ -2,7 +2,7 @@ import { hasPermission } from '../../lib/company/permissions.ts'
 import { showAccessIpMenu } from '../../lib/company/access-ip.ts'
 import { canOpenSharedDrafts, releaseAccess, releaseHref, RELEASE_DEPARTMENT_SITES, SHARED_DRAFTS_PATH, type ReleaseProfile } from '../../lib/company/release-access.ts'
 import { MATERIAL_REQUESTS_PATH } from '../../lib/workspace/material-request-navigation.ts'
-import { departmentGroups, departmentOrganizationName, type OrganizationDepartment } from '../../lib/company/department-organization.ts'
+import { departmentGroups, departmentOrganizationName, safeDepartmentName, unresolvedDepartmentName, type OrganizationDepartment } from '../../lib/company/department-organization.ts'
 import type { LucideIcon } from 'lucide-react'
 import {
   canAccessBrandManagement,
@@ -275,7 +275,8 @@ export function companyGroupIsActive(group: CompanyNavGroup, pathname: string, a
 
 /** 사이드바 표시 이름. 부서 이름의 팀·Team은 빼 둔다. */
 export function departmentSidebarLabel(name: string) {
-  return name.replace(/team/gi, '').replace(/팀/g, '').replace(/\s+/g, ' ').trim()
+  const safe = safeDepartmentName(name)
+  return safe === unresolvedDepartmentName ? '' : safe.replace(/team/gi, '').replace(/팀/g, '').replace(/\s+/g, ' ').trim()
 }
 
 /** 사이드바에 따로 두지 않는 부서. */

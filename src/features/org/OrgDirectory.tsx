@@ -24,7 +24,7 @@ const displayName = (member: OrgChartMember) => member.displayName?.trim() || '�
 
 function groupDirectoryTeams(sourceTeams: DirectoryTeam[]): DirectoryGroup[] {
   const teams = departmentGroups(sourceTeams).flatMap<DirectoryGroup>(group => {
-    if (!group.parts.length) return group.root ? [group.root] : []
+    if (!group.parts.length) return group.root ? [{ ...group.root, name: group.name }] : []
     const parts: DirectoryTeam[] = group.parts.map(({ record, name }) => ({ ...record, name, sourceName: record.name }))
     if (group.root?.members.length) parts.push({ ...group.root, name: '공통' })
     return [{ id: `group:${group.key}`, name: group.name, parts, members: parts.flatMap(part => part.members) }]

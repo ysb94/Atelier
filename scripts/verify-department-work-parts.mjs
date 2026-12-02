@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
-import { createDepartmentDisplayNameResolver } from '../src/lib/company/department-organization.ts'
+import { createDepartmentDisplayNameResolver, departmentGroups, profileDepartmentLabel } from '../src/lib/company/department-organization.ts'
 
 const company = 'a0000000-0000-4000-8000-000000000001'
 const otherCompany = 'a0000000-0000-4000-8000-000000000002'
@@ -93,7 +93,24 @@ try {
   assert.equal(display(newPart), 'MD Team · AMD')
   assert.equal(display('기획팀_[APPAREL]'), '기획팀 · APPAREL')
   assert.equal(display(`업무 파트 ${foreignDepartment}`), '부서명 확인 필요')
+  assert.equal(display('업무 파트 관리'), '업무 파트 관리')
+  assert.equal(display(`업무 파트 ${foreignDepartment} 이전`), '부서명 확인 필요')
   assert.equal(display(null), null)
+  const guarded = [
+    { id: 'root', name: '상품기획팀', organizationGroup: '기획팀' },
+    { id: 'part', name: `업무 파트 ${newPart}`, organizationGroup: '기획팀', organizationPart: 'APPAREL' },
+    { id: 'unsafe-part', name: `업무 파트 ${foreignDepartment}`, organizationGroup: '기획팀', organizationPart: foreignDepartment },
+    { id: 'unsafe-root', name: foreignDepartment },
+  ]
+  const groups = departmentGroups(guarded)
+  assert.equal(groups[0].root?.id, 'root')
+  assert.equal(groups[0].parts.length, 2)
+  assert.equal(groups[1].name, '부서명 확인 필요')
+  const resolveGuarded = createDepartmentDisplayNameResolver(guarded)
+  assert.equal(resolveGuarded(guarded[1].name), '상품기획팀 · APPAREL')
+  assert.equal(resolveGuarded('unsafe-part'), '상품기획팀 · 부서명 확인 필요')
+  assert.equal(profileDepartmentLabel({ departmentId: 'part', departmentName: guarded[1].name, departmentDisplayName: '기획팀 · APPAREL' }, '현재 소속'), '기획팀 · APPAREL')
+  assert.equal(profileDepartmentLabel({ departmentId: 'part', departmentName: guarded[1].name, departmentDisplayName: guarded[1].name }, '현재 소속'), '부서명 확인 필요')
   console.log('department work parts verify: legacy IDs, company and editor access, duplicate names, concurrent edits, and persistent display fields')
 } finally {
   await db.close()

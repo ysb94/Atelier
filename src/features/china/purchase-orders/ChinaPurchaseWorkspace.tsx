@@ -16,6 +16,7 @@ import { ChinaPurchaseDeliveryForm } from './ChinaPurchaseDeliveryForm'
 import { ChinaPurchaseHistoryDialog, ChinaPurchasePhotoDialog } from './ChinaPurchaseHistoryDialog'
 import { ChinaPurchaseOrdersView } from './ChinaPurchaseOrdersView'
 import {
+  CHINA_PURCHASE_PREVIEW_AVAILABLE,
   formatPurchaseQuantity,
   PURCHASE_OVERDUE_DAYS,
   purchaseElapsedDays,
@@ -65,7 +66,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const { profile, session } = useAuth()
   const workspaceActive = useWorkspaceTabActivity()
   const [params] = useSearchParams()
-  const preview = import.meta.env.DEV && params.get('purchasePreview') === '1'
+  const preview = CHINA_PURCHASE_PREVIEW_AVAILABLE && params.get('purchasePreview') === '1'
   const today = preview ? previewDate : seoulDateFormat.format(new Date())
   const [previewState, setPreviewState] = useState<ChinaPurchaseData>()
   const [previewUnreadFolders, setPreviewUnreadFolders] = useState<readonly string[]>()
@@ -98,7 +99,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
     : selectedProduct
 
   useEffect(() => {
-    if (!import.meta.env.DEV || !preview) return
+    if (!preview) return
     let active = true
     void import('./china-purchase-preview').then(module => {
       if (active) {
@@ -217,7 +218,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const canManage = canPreviewActions && audience === 'manager'
   const activeRequest = data.requests.find(request => request.roundId === selectedRound?.id)
 
-  if (!tab) return null
+  if (!CHINA_PURCHASE_PREVIEW_AVAILABLE || !tab) return null
 
   return (
     <div className="min-w-0">

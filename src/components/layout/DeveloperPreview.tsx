@@ -42,7 +42,7 @@ export function DeveloperPreviewPage({ children }: { children: ReactNode }) {
   return <PagePreviewContext.Provider value={preview}>{children}</PagePreviewContext.Provider>
 }
 
-type DirectoryDepartment = OrganizationDepartment & { id: string }
+type DirectoryDepartment = OrganizationDepartment & { id: string; companyId?: string }
 const emptyDepartments: DirectoryDepartment[] = []
 
 export function DeveloperPreviewBar({ scope = 'page', departments = emptyDepartments }: {
@@ -63,19 +63,25 @@ function ImpersonationChatNotice() {
 function EmployeeImpersonationBar({ departments }: { departments: DirectoryDepartment[] }) {
   const auth = useAuth()
   const sessionUserId = auth.session?.user.id ?? null
-  const allowed = Boolean(canPreviewProfile(auth.profile, auth.session?.user.email ?? null))
+  const profile = auth.profile?.id === sessionUserId ? auth.profile : null
+  const companyId = profile?.companyId
+  const targetScope = sessionUserId && companyId ? `${sessionUserId}:${companyId}` : null
+  const allowed = Boolean(canPreviewProfile(profile, auth.session?.user.email ?? null))
   const [stored, setStored] = useState(readImpersonationState)
-  const [targets, setTargets] = useState<ImpersonationTarget[]>([])
+  const [targetList, setTargetList] = useState<{ scope: string; people: ImpersonationTarget[] } | null>(null)
   const [phase, setPhase] = useState<'check' | 'ready' | 'hidden'>('check')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const impersonating = Boolean(stored && sessionUserId && stored.operatorId !== sessionUserId && stored.targetId === sessionUserId)
   const [open, setOpen] = useState(false)
-  const resolveDepartment = useMemo(() => createDepartmentDisplayNameResolver(departments), [departments])
+  const resolveDepartment = useMemo(() => createDepartmentDisplayNameResolver(
+    companyId ? departments.filter(department => !department.companyId || department.companyId === companyId) : emptyDepartments,
+  ), [companyId, departments])
   const directoryPeople = useMemo(() => {
-    return targets.map(target => ({ ...target, department: resolveDepartment(target.department) }))
-  }, [resolveDepartment, targets])
+    if (!targetList || targetList.scope !== targetScope) return []
+    return targetList.people.map(target => ({ ...target, department: resolveDepartment(target.department) }))
+  }, [resolveDepartment, targetList, targetScope])
 
   useEffect(() => {
     let cancelled = false
@@ -97,12 +103,14 @@ function EmployeeImpersonationBar({ departments }: { departments: DirectoryDepar
     }
     setPhase('check')
     setListError(null)
+    if (!targetScope) return
     void listImpersonationTargets(state?.accessToken).then((next) => {
       if (cancelled) return
-      setTargets(next)
+      setTargetList({ scope: targetScope, people: next })
       setPhase('ready')
     }).catch((caught) => {
       if (cancelled) return
+      setTargetList(null)
       const status = caught instanceof ImpersonationError ? caught.status : 0
       if (status !== 0) console.warn('[impersonation] 직원 목록 조회 실패', { status })
       if (state && sessionUserId === state.targetId) {
@@ -115,7 +123,7 @@ function EmployeeImpersonationBar({ departments }: { departments: DirectoryDepar
     return () => {
       cancelled = true
     }
-  }, [allowed, sessionUserId])
+  }, [allowed, sessionUserId, targetScope])
 
   async function choose(id: string) {
     if (pending) return
@@ -129,7 +137,7 @@ function EmployeeImpersonationBar({ departments }: { departments: DirectoryDepar
     if (id === sessionUserId) return
     setPending(true)
     try {
-      await startImpersonation(id, auth.profile?.displayName?.trim() || '내 계정')
+      await startImpersonation(id, profile?.displayName?.trim() || '내 계정')
     } catch (caught) {
       console.warn('[impersonation] 계정 전환 실패', { targetId: id, message: caught instanceof Error ? caught.message : 'unknown' })
       setError(caught instanceof Error ? caught.message : '계정 전환에 실패했습니다.')
@@ -139,7 +147,7 @@ function EmployeeImpersonationBar({ departments }: { departments: DirectoryDepar
   }
 
   if (phase === 'hidden') return null
-  if (!impersonating && phase !== 'ready') return null
+  if (!impersonating && (!allowed || phase !== 'ready' || targetList?.scope !== targetScope)) return null
 
   return <section aria-label="직원 계정 전환" aria-busy={pending} className="shrink-0 border-b border-border bg-muted/30 px-4 py-2 text-xs">
     <div className="flex flex-wrap items-center gap-2">

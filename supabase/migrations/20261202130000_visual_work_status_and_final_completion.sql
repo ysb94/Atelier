@@ -14,7 +14,7 @@ begin
   end if;
 
   execute replace(change_definition,requester_review_anchor,
-    $branch$next_state := 'confirmed';$branch$);
+    $branch$next_state := case when r.requester_id=actor then 'confirmed' else 'requester_review' end;$branch$);
   execute replace(list_definition,list_status_anchor,list_status_anchor || $field$,
     'visualCategoryStates', case when r.owner='design' then (
       select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(

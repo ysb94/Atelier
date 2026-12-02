@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { listDepartments, listOrgChartMembers, type Department, type OrgChartMember } from '@/lib/supabase/profiles'
+import { listOrgChartMembers, type Department, type OrgChartMember } from '@/lib/supabase/profiles'
+import { departmentLabels } from '@/lib/company/department-organization'
+import { departmentDirectoryQuery } from '@/lib/company/use-department-display-name'
 import { emptyList } from '@/lib/utils'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { sharedReadPolicy, readPollInterval } from '@/lib/query/shared-read-policy'
@@ -19,8 +21,7 @@ export function useOpsDirectory(scope: 'all' | 'head-office' | 'personnel' = 'al
   const allowed = Boolean(userId && companyId && profile?.id === userId && profile.status === 'active')
   const enabled = active && allowed
   const departmentsQuery = useQuery({
-    queryKey: ['departments', 'active', userId, companyId],
-    queryFn: () => listDepartments(true),
+    ...departmentDirectoryQuery(true, profile, userId),
     ...sharedReadPolicy,
     enabled,
   })
@@ -73,7 +74,7 @@ export function useOpsDirectory(scope: 'all' | 'head-office' | 'personnel' = 'al
     return needsEnrollment ? filtered.map(member => ({ ...member, attendanceTrackedFrom: attendanceTrackingStart(member.hireDate, member.attendanceTrackedFrom, enrollmentById.get(member.id)) })) : filtered
   }, [sourceMembers, scope, workforce, needsEnrollment, enrollmentQuery.isPending, enrollmentError, enrollmentById])
   const departmentNames = useMemo(
-    () => new Map(departments.map((dept) => [dept.id, dept.name])),
+    () => departmentLabels(departments),
     [departments],
   )
   const departmentName = useCallback(

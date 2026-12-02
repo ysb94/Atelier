@@ -1,3 +1,4 @@
+import { departmentDisplayName, departmentOrganizationName } from '@/lib/company/department-organization'
 import type { PermissionGrant } from '../company/permissions'
 import { listPermissionGrants } from './permission-grants'
 import { assignedPermissionsEnabled, legacyPermissionGrants } from '../company/permission-rollout'
@@ -64,6 +65,8 @@ export type Profile = {
   createdAt: string
   updatedAt: string
   departmentName?: string | null
+  departmentDisplayName?: string | null
+  departmentOrganizationName?: string | null
   departmentWorkParents?: ReadonlyMap<string, string>
   departmentPersonnelScope: PersonnelScope | null
   capabilities: WorkCapability[]
@@ -118,6 +121,8 @@ type ProfileRow = {
 
 type DepartmentEmbed = {
   name: string
+  organization_group?: string | null
+  organization_part?: string | null
   personnel_scope: PersonnelScope | null
   is_active: boolean
 }
@@ -143,7 +148,7 @@ type BrandDirectoryRow = {
 }
 
 const PROFILE_COLUMNS =
-  'id, email, display_name, name_confirmed_at, avatar_url, company_id, department_id, position, job_grade, hire_date, is_admin, status, requested_at, approved_by, approved_at, request_note, created_at, updated_at, departments(name, personnel_scope, is_active)'
+  'id, email, display_name, name_confirmed_at, avatar_url, company_id, department_id, position, job_grade, hire_date, is_admin, status, requested_at, approved_by, approved_at, request_note, created_at, updated_at, departments(name, personnel_scope, is_active, organization_group, organization_part)'
 
 function departmentEmbedFrom(
   value: ProfileRow['departments'],
@@ -159,6 +164,11 @@ function toProfile(
   capabilities: WorkCapability[] = [],
 ): Profile {
   const department = departmentEmbedFrom(row.departments)
+  const organization = department && {
+    name: department.name,
+    organizationGroup: department.organization_group,
+    organizationPart: department.organization_part,
+  }
   return {
     id: row.id,
     email: row.email,
@@ -179,6 +189,8 @@ function toProfile(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     departmentName: department?.name ?? null,
+    departmentDisplayName: organization ? departmentDisplayName(organization) : null,
+    departmentOrganizationName: organization ? departmentOrganizationName(organization) || null : null,
     departmentPersonnelScope: department?.is_active
       ? department.personnel_scope
       : null,
@@ -453,11 +465,12 @@ export async function deletePersonnelTitle(id: string): Promise<void> {
 
 export async function listDepartments(
   activeOnly = true,
+  companyId = DEFAULT_COMPANY_ID,
 ): Promise<Department[]> {
   let query = getSupabase()
     .from('departments')
     .select()
-    .eq('company_id', DEFAULT_COMPANY_ID)
+    .eq('company_id', companyId)
     .order('sort_order', { ascending: true })
 
   if (activeOnly) query = query.eq('is_active', true)
