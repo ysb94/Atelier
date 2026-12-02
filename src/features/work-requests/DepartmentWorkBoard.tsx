@@ -1,8 +1,8 @@
 import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useFeedbackRead } from './use-feedback-read'
 import { createPortal } from 'react-dom'
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownUp, ChevronDown, ChevronUp, Filter, Plus, Search, TriangleAlert, X } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -39,16 +39,128 @@ const visualStages = [
   ...VISUAL_WORK_STATUS_ORDER.map(value => ({ value, label: VISUAL_WORK_STATUS_META[value].label })),
 ]
 
-type VisualBoardCategory = { id: string; label: string; summary: VisualCategorySummary }
+type VisualBoardCategory = { id: string; label: string; summary: VisualCategorySummary; status?: VisualWorkStatus }
 
-function VisualCategoryValues({ categories, render }: {
-  categories: VisualBoardCategory[]
-  render: (summary: VisualCategorySummary) => ReactNode
+function VisualPeopleSummary({ ids, memberName, empty }: {
+  ids: (string | null | undefined)[]
+  memberName: (id: string) => string
+  empty: string
 }) {
-  return <ul className="space-y-2">{categories.map(({ id, label, summary }) => <li key={id}>
-    {categories.length > 1 && <span title={label} className="block truncate text-xs leading-5 text-muted-foreground">{label}</span>}
-    {render(summary)}
-  </li>)}</ul>
+  const names = [...new Set(ids.filter((id): id is string => Boolean(id)))].map(memberName)
+  if (!names.length) return <span className={empty === '—' ? 'text-muted-foreground' : 'text-danger'}>{empty}</span>
+  return <span className="flex min-w-0 items-center gap-1" title={names.join(', ')}>
+    <span className="min-w-0 truncate">{names[0]}</span>
+    {names.length > 1 && <span className="shrink-0 text-xs text-muted-foreground">외 {names.length - 1}명</span>}
+  </span>
+}
+
+function VisualStatusSummary({ categories }: { categories: VisualBoardCategory[] }) {
+  const totals = new Map<VisualWorkStatus, number>()
+  for (const { status } of categories) if (status) totals.set(status, (totals.get(status) ?? 0) + 1)
+  const statuses = VISUAL_WORK_STATUS_ORDER.filter(status => totals.has(status))
+  const description = statuses.map(status => `${VISUAL_WORK_STATUS_META[status].label} ${totals.get(status)}개`).join(', ')
+  const featured = statuses.slice(0, 2)
+  const largerBadges = featured.some(status => totals.get(status)! >= 10)
+    || featured.reduce((length, status) => length + VISUAL_WORK_STATUS_META[status].label.length, 0) > 8
+  const showSecond = largerBadges ? 'hidden @min-[176px]:inline-flex' : 'hidden @min-[144px]:inline-flex'
+  const hideWhenSecond = largerBadges ? '@min-[176px]:hidden' : '@min-[144px]:hidden'
+  return <span className="@container min-w-0 flex-1 whitespace-nowrap" title={description}>
+    <span className="sr-only">{description}</span>
+    <span aria-hidden="true" className="inline-flex items-center gap-0.5">
+      {featured.map((status, index) => <span key={status} className={cn(
+        'shrink-0 items-center gap-0.5 [&>span:first-child]:h-5 [&>span:first-child]:w-auto [&>span:first-child]:px-0.5 [&>span:first-child]:text-[11px]',
+        index === 0 ? 'inline-flex' : showSecond,
+      )}>
+        <VisualWorkStatusPill status={status} />
+        <span className="text-[11px] text-muted-foreground">×{totals.get(status)}</span>
+      </span>)}
+      {statuses.length > 1 && <span className={cn('shrink-0 text-[11px] font-medium text-muted-foreground', hideWhenSecond)}>+{statuses.length - 1}</span>}
+      {statuses.length > 2 && <span className={cn('shrink-0 text-[11px] font-medium text-muted-foreground', showSecond)}>+{statuses.length - 2}</span>}
+    </span>
+  </span>
+}
+
+function VisualCategoryPopover({ id, title, anchor, categories, memberName, fallbackStatus, close }: {
+  id: string
+  title: string
+  anchor: HTMLButtonElement
+  categories: VisualBoardCategory[]
+  memberName: (id: string) => string
+  fallbackStatus: ReturnType<typeof workRequestStatusMeta>
+  close: () => void
+}) {
+  const popup = useRef<HTMLDivElement>(null)
+  const dismiss = useCallback(() => {
+    close()
+    anchor.focus({ preventScroll: true })
+  }, [anchor, close])
+  useLayoutEffect(() => {
+    const element = popup.current
+    if (!element) return
+    const position = () => {
+      const trigger = anchor.getBoundingClientRect()
+      const { width, height } = element.getBoundingClientRect()
+      const below = trigger.bottom + 6
+      const above = trigger.top - height - 6
+      const bottomLimit = window.innerHeight - height - 8
+      element.style.left = `${Math.max(8, Math.min(trigger.left, window.innerWidth - width - 8))}px`
+      element.style.top = `${Math.max(8, Math.min(below <= bottomLimit ? below : above, bottomLimit))}px`
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !anchor.contains(event.target) && !element.contains(event.target)) close()
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      dismiss()
+    }
+    position()
+    element.focus({ preventScroll: true })
+    const resize = new ResizeObserver(position)
+    resize.observe(element)
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', position, true)
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      resize.disconnect()
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', position, true)
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [anchor, close, dismiss])
+  return createPortal(<div id={id} ref={popup} role="dialog" aria-label={`${title} 분류별 현황`} tabIndex={-1}
+    onClick={event => event.stopPropagation()}
+    onBlur={event => {
+      const next = event.relatedTarget
+      if (next instanceof Node && next !== anchor && !event.currentTarget.contains(next)) close()
+    }}
+    style={{ width: 'min(30rem, calc(100vw - 16px))', maxHeight: 'calc(100dvh - 16px)' }}
+    className="fixed z-[60] flex flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-lg outline-none">
+    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <h3 className="min-w-0 truncate text-sm font-semibold" title={title}>{title}</h3>
+      <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0" aria-label="분류별 현황 닫기" onClick={dismiss}><X className="size-4" /></Button>
+    </div>
+    <div className="min-h-0 overflow-auto" tabIndex={0} role="region" aria-label="분류별 현황 표">
+      <table aria-label="분류별 담당자와 상태" className="w-full table-fixed text-left text-xs">
+        <thead className="sticky top-0 bg-muted text-foreground">
+          <tr>{['분류', '중간 관리자', '작업자', '상태'].map(label =>
+            <th key={label} scope="col" className="wrap-anywhere px-2 py-2 font-medium">{label}</th>)}</tr>
+        </thead>
+        <tbody>{categories.map(({ id: categoryId, label, summary, status }) => <tr key={categoryId} className="border-t border-border align-middle">
+          <th scope="row" className="wrap-anywhere px-2 py-2 font-medium">{label}</th>
+          <td className="wrap-anywhere px-2 py-2">{summary.middleManagerId ? memberName(summary.middleManagerId) : '미지정'}</td>
+          <td className="wrap-anywhere px-2 py-2">{summary.workerId ? memberName(summary.workerId) : '—'}</td>
+          <td className="px-2 py-2 [&>span]:h-auto [&>span]:max-w-full [&>span]:w-auto [&>span]:whitespace-normal [&>span]:px-1.5 [&>span]:text-xs">
+            {status ? <VisualWorkStatusPill status={status} description={summary.state === 'confirmed' ? '분류 완료' : undefined} />
+              : <StatusPill tone={fallbackStatus.variant}>{fallbackStatus.label}</StatusPill>}
+          </td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </div>, document.body)
 }
 
 function ColumnFilter({ label, options, selected, onApply }: { label: string; options: ColumnFilterOption[]; selected: string[]; onApply: (value: string[]) => void }) {
@@ -116,6 +228,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
   const visual = owner === 'design'
   const tabActive = useWorkspaceTabActivity()
   const client = useQueryClient()
+  const location = useLocation()
   const navigate = useNavigate()
   const query = useQuery({ queryKey: ['department-work', actor, owner], enabled: activeSession, retry: false,
     ...(visual && {
@@ -140,6 +253,9 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
   }, [activeSession, actor, owner, client])
   const [filters, setFilters] = useState<WorkFilters>(clearWorkFilters)
   const [search, setSearch] = useState('')
+  const categoryPopoverId = useId()
+  const [openCategory, setOpenCategory] = useState<{ rowId: string; anchor: HTMLButtonElement } | null>(null)
+  const closeCategories = useCallback(() => setOpenCategory(null), [])
   const [noticeDraft, setNoticeDraft] = useState<{title: string; body: string} | null>(null)
   const [noticeError, setNoticeError] = useState('')
   const [noticeSaving, setNoticeSaving] = useState(false)
@@ -175,6 +291,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
     (selectedScope === 'receipt' && (!supervisor || receiptQueueEmpty)) ||
     (selectedScope === 'final' && !supervisor)
   const scope = scopeUnavailable ? 'team' : selectedScope
+  useEffect(closeCategories, [actor, closeCategories, filters, location.key, owner, query.isError, scope, search, sort, stage, tabActive])
   useEffect(() => {
     if (selectedScope !== 'receipt' || !receiptQueueEmpty) return
     setScope('team')
@@ -183,7 +300,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
   }, [selectedScope, receiptQueueEmpty])
   const showSupervisorColumn = visual && scope !== 'team'
   const columnWidths = visual
-    ? showSupervisorColumn ? [24, 10, 11, 11, 8, 11, 8, 8, 9] : [28, 11, 12, 9, 12, 9, 9, 10]
+    ? showSupervisorColumn ? [22, 10, 11, 11, 8, 13, 8, 8, 9] : [25, 11, 12, 9, 16, 9, 9, 9]
     : [34, 11, 12, 11, 10, 10, 12]
   const tableWidth = showSupervisorColumn ? 'min-w-[1180px]' : visual ? 'min-w-[1050px]' : 'min-w-[1000px]'
   const finalQueue = supervisorRows.filter(row => row.visualCategoryReview?.pending ?? visualFinalPending(row))
@@ -211,6 +328,10 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
     const right = visual && sort.field === 'dueDate' ? visualWorkDate(b.dueDate)?.isoDate : b[sort.field]
     return (!left ? (right ? 1 : 0) : !right ? -1 : left.localeCompare(right) * sort.direction) || a.id.localeCompare(b.id)
   })
+  const openRowMissing = !!openCategory && !visible.some(row => row.id === openCategory.rowId && (row.visualCategorySummaries?.length ?? 0) > 1)
+  useEffect(() => {
+    if (openRowMissing) closeCategories()
+  }, [closeCategories, openRowMissing])
   const departmentLabel = (name: string) => {
     const department = ownerFromDepartment(name)
     return department === 'design' ? 'Visual' : department ? WORK_REQUEST_CONFIG[department].teamName : name.trim() || '부서 미정'
@@ -319,38 +440,61 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
                     id: summary.categoryId, savedLabel: summary.categoryLabel, fallbackLabel: summary.categoryFallbackLabel,
                   })),
                   visualCategories ?? [],
-                ).map(({ id, displayLabel }) => ({ id, label: displayLabel, summary: summaries.get(id)! })) : emptyList<VisualBoardCategory>()
+                ).map(({ id, displayLabel }): VisualBoardCategory => {
+                  const summary = summaries.get(id)!
+                  return {
+                    id, label: displayLabel, summary,
+                    status: rowStatus === 'rejected' || rowStatus === 'cancelled' ? undefined
+                      : visualWorkStatusForCategoryInRequest(rowStatus, summary),
+                  }
+                }) : emptyList<VisualBoardCategory>()
+                const multiple = categories.length > 1
+                const single = categories[0]
+                const open = multiple && openCategory?.rowId === row.id
                 const status = visual && needsVisualReceipt(row) ? { label: '총괄 접수 대기', variant: 'warning' as const } : workRequestStatusMeta(row)
                 const requestedDate = visual ? visualWorkDate(row.createdAt)?.isoDate : row.createdAt.slice(0, 10)
                 const dueDate = visual ? visualWorkDate(row.dueDate)?.isoDate : row.dueDate
                 const detail = `?${new URLSearchParams({ requestId: row.id })}`
-                return <tr key={row.id} className={visual ? 'cursor-pointer border-b border-border/60 align-middle hover:bg-muted/50 focus-within:bg-muted/50' : 'border-b border-border/60 align-middle'}
+                return <tr key={row.id} className={cn('border-b border-border/60 align-middle',
+                  visual && 'cursor-pointer hover:bg-muted/50 focus-within:bg-muted/50', multiple && '[&>td]:whitespace-nowrap')}
                   onClick={visual ? event => {
                     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || window.getSelection()?.toString()
                       || (event.target instanceof Element && event.target.closest('a,button,input,select,textarea,summary'))) return
                     navigate(detail)
                   } : undefined}>
-                  <td className="py-6 pr-4"><Link className="break-words hover:underline focus-visible:underline" to={detail}>{row.title}</Link>{row.kind === 'internal' ? <Badge className="ml-2" variant="muted">자체 업무</Badge> : null}</td>
-                  <td className="break-words px-3 py-6">{row.requesterName}</td>
-                  {showSupervisorColumn && <td className="break-words px-3 py-6">{approverId ? names.get(approverId) || '기존 직원' : showApproval ? '미지정' : '—'}</td>}
-                  <td className="break-words px-3 py-6">{categories.length
-                    ? <VisualCategoryValues categories={categories} render={({ middleManagerId }) =>
-                      <span className={middleManagerId ? undefined : 'text-danger'}>{visualMemberName(middleManagerId)}</span>} />
+                  <td className="py-6 pr-4">
+                    <div className={multiple ? 'flex min-w-0 items-center gap-2' : undefined}>
+                      <Link className={cn('break-words hover:underline focus-visible:underline', multiple && 'min-w-0 truncate')} title={multiple ? row.title : undefined} to={detail}>{row.title}</Link>
+                      {row.kind === 'internal' ? <Badge className={multiple ? 'shrink-0' : 'ml-2'} variant="muted">자체 업무</Badge> : null}
+                      {multiple && <Button type="button" size="sm" variant="outline" className="h-6 shrink-0 gap-1 px-1.5"
+                        aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? categoryPopoverId : undefined}
+                        title="분류별 중간 관리자, 작업자, 상태 보기" onClick={event => {
+                          event.stopPropagation()
+                          setOpenCategory(open ? null : { rowId: row.id, anchor: event.currentTarget })
+                        }}>분류 {categories.length}개<ChevronDown aria-hidden="true" className="size-3" /></Button>}
+                    </div>
+                    {open && openCategory && <VisualCategoryPopover id={categoryPopoverId} title={row.title}
+                      anchor={openCategory.anchor} categories={categories} memberName={visualMemberName}
+                      fallbackStatus={scope === 'deleted' ? { label: '삭제', variant: 'muted' } : status} close={closeCategories} />}
+                  </td>
+                  <td className={cn('break-words px-3 py-6', multiple && 'truncate')} title={multiple ? row.requesterName : undefined}>{row.requesterName}</td>
+                  {showSupervisorColumn && <td className={cn('break-words px-3 py-6', multiple && 'truncate')}>{approverId ? names.get(approverId) || '기존 직원' : showApproval ? '미지정' : '—'}</td>}
+                  <td className="break-words px-3 py-6">{multiple
+                    ? <VisualPeopleSummary ids={categories.map(({ summary }) => summary.middleManagerId)} memberName={visualMemberName} empty="미지정" />
+                    : single ? <span className={single.summary.middleManagerId ? undefined : 'text-danger'}>{visualMemberName(single.summary.middleManagerId)}</span>
                     : <span className={assignees?.length === 0 ? 'text-danger' : undefined}>{assigneeLabel}</span>}</td>
-                  {visual && <td className="break-words px-3 py-6">{categories.length
-                    ? <VisualCategoryValues categories={categories} render={({ workerId }) => workerId
-                      ? visualMemberName(workerId) : <span className="text-muted-foreground">—</span>} />
-                    : <span className="text-muted-foreground">—</span>}</td>}
-                  <td className="px-3 py-6"><div className="flex flex-wrap items-center gap-1">{scope === 'deleted' ? <StatusPill tone="muted">삭제</StatusPill>
-                    : visual && rowStatus !== 'rejected' && rowStatus !== 'cancelled' ? categories.length
-                      ? <VisualCategoryValues categories={categories} render={summary =>
-                        <VisualWorkStatusPill status={visualWorkStatusForCategoryInRequest(rowStatus, summary)}
-                          description={summary.state === 'confirmed' ? '분류 완료' : undefined} />} />
+                  {visual && <td className="break-words px-3 py-6">{multiple
+                    ? <VisualPeopleSummary ids={categories.map(({ summary }) => summary.workerId)} memberName={visualMemberName} empty="—" />
+                    : single?.summary.workerId ? visualMemberName(single.summary.workerId) : <span className="text-muted-foreground">—</span>}</td>}
+                  <td className={cn('py-6', multiple ? 'px-2.5' : 'px-3')}><div className={cn('flex items-center gap-1', multiple ? 'overflow-hidden' : 'flex-wrap')}>{scope === 'deleted' ? <StatusPill tone="muted">삭제</StatusPill>
+                    : visual && rowStatus !== 'rejected' && rowStatus !== 'cancelled' ? multiple
+                      ? <VisualStatusSummary categories={categories} />
+                      : single?.status ? <VisualWorkStatusPill status={single.status} description={single.summary.state === 'confirmed' ? '분류 완료' : undefined} />
                       : visualDepartmentWorkStatuses(row).map(status => <VisualWorkStatusPill key={status} status={status} />)
-                    : <StatusPill tone={status.variant}>{status.label}</StatusPill>}{row.cancellation?.state==='requested'&&!isClosedStatus(row.status)?<Badge variant="warning">{visual ? '삭제 요청 중' : '취소 요청 중'}</Badge>:null}</div></td>
+                    : <StatusPill tone={status.variant}>{status.label}</StatusPill>}{row.cancellation?.state==='requested'&&!isClosedStatus(row.status)?<Badge variant="warning" title={visual ? '삭제 요청 중' : '취소 요청 중'} className={multiple ? 'block min-w-0 truncate' : undefined}>{visual ? '삭제 요청 중' : '취소 요청 중'}</Badge>:null}</div></td>
                   <td className="px-3 py-6">{requestedDate ?? '미정'}</td>
                   <td className={`px-3 py-6 ${dueDate && dueDate < today && !isClosedStatus(row.status) ? 'text-danger' : ''}`}>{dueDate || '미정'}</td>
-                  <td className="break-words py-6 pl-3">{row.brandName || '브랜드 미정'}</td>
+                  <td className={cn('break-words py-6 pl-3', multiple && 'truncate')} title={multiple ? row.brandName : undefined}>{row.brandName || '브랜드 미정'}</td>
                 </tr>
               })}
             </tbody>)}
