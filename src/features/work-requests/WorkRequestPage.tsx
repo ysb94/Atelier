@@ -1795,6 +1795,7 @@ export function RequestBodyEditor({
         className={cn(
           'relative min-h-72 rounded-md border border-border bg-card px-4 py-4',
           expandedVisualText && 'min-h-80 cursor-text border-0 px-0 sm:min-h-96',
+          visualTitle && leading && 'min-h-[6.67rem] sm:min-h-32',
           visualAnswer && 'border-0 bg-transparent',
           compactAnswer && 'min-h-7 p-0',
           mediaOnly && 'min-h-0',
