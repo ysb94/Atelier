@@ -3,6 +3,7 @@ import { Menu } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { ChinaWorkSettingsButton } from '../ChinaWorkHeader'
 import {
   formatPurchaseQuantity, purchaseElapsedDays, purchaseIsOverdue, purchaseRemaining, purchaseShortDate,
   type ChinaPurchaseAudience, type ChinaPurchaseBrand, type ChinaPurchaseData,
@@ -160,6 +161,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, 
             )
           })}
         </div>
+        <ChinaWorkSettingsButton />
       </div>
 
       {!activeFolder && (
