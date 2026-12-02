@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import { VisualCategoryComments } from './VisualCategoryComments'
 import { VisualCategoryWorkflowPanel } from './VisualCategoryWorkflowPanel'
 import { VisualWorkStatusPill } from './VisualWorkStatusPill'
-import { visualWorkStatusForCategory, visualWorkStatusForRequest } from './visual-work-status'
+import { visualWorkStatusForCategoryInRequest } from './visual-work-status'
 import { useReadVisualWorkflowNotices } from './use-visual-workflow-notices'
 import { VISUAL_CATEGORY_STATES, type VisualCategoryWorkflow } from './visual-category-workflow'
 import { STATUS_META, type ContentBlock, type LocalTeamMember, type RequestStatus, type WorkRequestRecord } from './work-request-types'
@@ -156,13 +156,13 @@ export function VisualWorkRequestDrawer({
             key={section.id} type="button" role="tab"
             id={instance + '-' + section.id}
             aria-selected={selected} aria-controls={selected ? panelId : undefined}
-            tabIndex={selected ? 0 : -1} title={section.label}
+            tabIndex={selected ? 0 : -1} title={section.displayLabel || section.label}
             onClick={() => choose(section.id)} onKeyDown={event => handleTabKey(event, index)}
             className={cn(
               'shrink-0 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium text-primary-foreground focus-visible:outline-offset-[-4px] focus-visible:outline-primary-foreground lg:h-40 lg:w-full lg:overflow-hidden lg:rounded-r-none lg:rounded-l-xl lg:px-0 lg:py-3 lg:text-base lg:text-ellipsis lg:tracking-widest lg:[writing-mode:vertical-rl]',
               selected ? 'bg-primary' : 'bg-muted-foreground hover:bg-foreground/80',
             )}
-          >{section.label}</button>
+          >{section.displayLabel || section.label}</button>
         })}
       </div>}
       <div ref={body} className="min-h-0 flex-1 overflow-y-auto pb-6 sm:pb-8">
@@ -207,7 +207,7 @@ export function VisualWorkRequestDrawer({
                   <div className="peer-[&:not(:empty)]:hidden">
                     {summary.status === 'cancelled' || summary.status === 'rejected'
                       ? <Badge variant="muted">{summary.status === 'cancelled' ? '삭제' : STATUS_META.rejected.label}</Badge>
-                      : <VisualWorkStatusPill status={step ? visualWorkStatusForCategory(step) : visualWorkStatusForRequest(summary.status)}
+                      : <VisualWorkStatusPill status={visualWorkStatusForCategoryInRequest(summary.status, step)}
                         description={step?.state === 'requester_review' ? VISUAL_CATEGORY_STATES.requester_review : undefined} />}
                   </div>
                 </SummaryCell>

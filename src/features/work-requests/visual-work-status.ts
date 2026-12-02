@@ -20,6 +20,19 @@ export type VisualCategoryStatusSnapshot = Pick<VisualCategoryStep, 'state' | 'w
   hasReviewRound?: boolean
 }
 
+type VisualCategoryStatusInput = Omit<VisualCategoryStatusSnapshot, 'state'> & {
+  state?: VisualCategoryStatusSnapshot['state'] | null
+  roundId?: string
+}
+
+export type VisualCategorySummary = Omit<VisualCategoryStatusInput, 'roundId'> & {
+  categoryId: string
+  categoryLabel?: string | null
+  categoryFallbackLabel?: string | null
+  workerId?: string | null
+  middleManagerId?: string | null
+}
+
 const CATEGORY_STATUS = {
   assignment: 'unconfirmed',
   middle_review: 'feedback',
@@ -30,8 +43,8 @@ const CATEGORY_STATUS = {
   confirmed: 'completed',
 } as const satisfies Record<Exclude<VisualCategoryStep['state'], 'working'>, VisualWorkStatus>
 
-export function visualWorkStatusForCategory(step?: VisualCategoryStatusSnapshot & { roundId?: string }): VisualWorkStatus {
-  if (!step) return 'unconfirmed'
+export function visualWorkStatusForCategory(step?: VisualCategoryStatusInput): VisualWorkStatus {
+  if (!step?.state) return 'unconfirmed'
   if (step.state !== 'working') return CATEGORY_STATUS[step.state]
   if (step.workState === 'working' || step.workState === 'paused') return step.workState
   if (step.workState === 'queued') return step.revisionRequested ? 'revision' : 'queued'
@@ -54,13 +67,17 @@ export function visualWorkStatusForRequest(status: keyof typeof LEGACY_REQUEST_S
   return LEGACY_REQUEST_STATUS[status]
 }
 
+export function visualWorkStatusForCategoryInRequest(status: keyof typeof LEGACY_REQUEST_STATUS, step?: VisualCategoryStatusInput) {
+  return step?.state ? visualWorkStatusForCategory(step) : visualWorkStatusForRequest(status)
+}
+
 export function visualWorkStatusesForRequest(
   status: RequestStatus,
-  steps?: readonly (VisualCategoryStatusSnapshot & { roundId?: string })[] | null,
+  steps?: readonly VisualCategoryStatusInput[] | null,
 ): VisualWorkStatus[] {
   if (status === 'cancelled' || status === 'rejected') return []
   if (status === 'completed') return ['completed']
-  const categoryStatuses = new Set(steps?.map(visualWorkStatusForCategory))
+  const categoryStatuses = new Set(steps?.map(step => visualWorkStatusForCategoryInRequest(status, step)))
   categoryStatuses.delete('completed')
   return categoryStatuses.size
     ? VISUAL_WORK_STATUS_ORDER.filter(item => categoryStatuses.has(item))

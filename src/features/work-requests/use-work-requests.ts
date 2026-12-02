@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { useAuth } from '@/lib/supabase/auth'
 import { verifiedDepartmentWorkParents, workDepartmentId } from '@/lib/company/workforce-management'
 import { getSupabase } from '@/lib/supabase/client'
 import { listOrgChartMembers } from '@/lib/supabase/profiles'
 import { useBasicWorkAccess } from '@/lib/supabase/basic-work-access'
+import { readPollInterval } from '@/lib/query/shared-read-policy'
 import { comparison, deleteWorkRequest, listWorkRequests, saveWorkRequestChange, setActiveWorkRequest } from '@/lib/supabase/work-requests'
 import { emptyList } from '@/lib/utils'
 import { WORK_REQUEST_DEPARTMENT_IDS, type WorkRequestOwner } from './work-request-form-config'
@@ -15,11 +17,17 @@ export function useWorkRequests(owner: WorkRequestOwner, requestId?: string, ski
   const { profile, session }=useAuth()
   const actorId=profile?.id??''
   const active=Boolean(actorId && profile?.status==='active' && session?.user.id===actorId)
+  const tabActive = useWorkspaceTabActivity()
   const actorRef=useRef(actorId);actorRef.current=actorId
   const dataScope=useRef(actorId+':'+owner)
   const queryClient=useQueryClient()
   const access=useBasicWorkAccess()
-  const query=useQuery({queryKey:['work-requests',actorId,owner,requestId],queryFn:()=>listWorkRequests(actorId,owner,requestId),enabled:active&&!skipList,retry:false})
+  const query=useQuery({queryKey:['work-requests',actorId,owner,requestId],queryFn:()=>listWorkRequests(actorId,owner,requestId),enabled:active&&!skipList,retry:false,
+    ...(owner === 'design' && requestId && {
+      refetchInterval: readPollInterval(30_000, tabActive),
+      refetchOnWindowFocus: tabActive,
+    }),
+  })
   const directory=useQuery({queryKey:['orgChartMembers',actorId],queryFn:listOrgChartMembers,enabled:active,retry:false})
   const [requests,setLocal]=useState<WorkRequestRecord[]>([])
   const [error,setError]=useState<string|null>(null)

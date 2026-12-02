@@ -1,6 +1,6 @@
 import type { RequestStatus } from './work-request-types'
 import type { VisualFinalApproval } from './visual-final-approval'
-import { visualWorkStatusesForRequest, type VisualCategoryStatusSnapshot, type VisualWorkStatus } from './visual-work-status.ts'
+import { visualWorkStatusesForRequest, type VisualCategoryStatusSnapshot, type VisualCategorySummary, type VisualWorkStatus } from './visual-work-status.ts'
 
 export type DepartmentWork = {
   id: string; kind: 'request' | 'internal'; title: string; requesterId: string
@@ -12,6 +12,7 @@ export type DepartmentWork = {
   visualFinalApproval?: VisualFinalApproval | null
   visualCategoryReview?: { approverId?: string | null; pending: boolean } | null
   visualCategoryStates?: VisualCategoryStatusSnapshot[] | null
+  visualCategorySummaries?: VisualCategorySummary[] | null
   visualReceiptPending?: boolean | null
 }
 export type WorkFilters = { requester: string[]; assignee: string[]; status: string[]; brand: string[] }
@@ -26,8 +27,9 @@ export const DEPARTMENT_WORK_STAGES = [
 ] as const
 type LegacyDepartmentWorkStage = typeof DEPARTMENT_WORK_STAGES[number]['value']
 export type DepartmentWorkStage = LegacyDepartmentWorkStage | VisualWorkStatus
-export function inDepartmentWorkScope(row: Pick<DepartmentWork, 'requesterId' | 'assigneeIds'>, scope: DepartmentWorkScope, actor: string) {
+export function inDepartmentWorkScope(row: Pick<DepartmentWork, 'requesterId' | 'assigneeIds' | 'visualCategorySummaries'>, scope: DepartmentWorkScope, actor: string) {
   return scope === 'team' || row.requesterId === actor || row.assigneeIds.includes(actor)
+    || Boolean(row.visualCategorySummaries?.some(category => category.workerId === actor || category.middleManagerId === actor))
 }
 export function inDepartmentWorkStage(status: RequestStatus, stage: DepartmentWorkStage) {
   if (stage === 'all') return !['completed', 'cancelled', 'rejected'].includes(status)
@@ -39,29 +41,44 @@ export function inDepartmentWorkStage(status: RequestStatus, stage: DepartmentWo
   }
   return stages[stage]?.includes(status) ?? false
 }
-export function inVisualDepartmentWorkStage(row: Pick<DepartmentWork, 'status' | 'visualCategoryStates'>, stage: DepartmentWorkStage) {
-  return stage === 'all' ? inDepartmentWorkStage(row.status, stage) : visualWorkStatusesForRequest(row.status, row.visualCategoryStates).some(status => status === stage)
+type VisualDepartmentWork = Pick<DepartmentWork, 'status' | 'visualCategoryStates' | 'visualCategorySummaries'>
+
+export function visualDepartmentWorkStatuses(row: VisualDepartmentWork) {
+  return visualWorkStatusesForRequest(row.status, row.visualCategorySummaries?.length ? row.visualCategorySummaries : row.visualCategoryStates)
+}
+
+export function inVisualDepartmentWorkStage(row: VisualDepartmentWork, stage: DepartmentWorkStage) {
+  return stage === 'all' ? inDepartmentWorkStage(row.status, stage) : visualDepartmentWorkStatuses(row).some(status => status === stage)
 }
 export function needsVisualReceipt(row: Pick<DepartmentWork, 'status' | 'visualReceiptPending' | 'visualCategoryReview'>) {
   // A missing flag is possible on older servers. An explicit false takes precedence over the request status.
   return row.visualReceiptPending ?? (row.visualCategoryReview != null && row.status === 'requested')
 }
-export function filterDepartmentWork(rows: DepartmentWork[], filters: WorkFilters, search: string, assignmentKey: 'assigneeIds' | 'visualMiddleManagerIds' = 'assigneeIds', deleted = false, stage: DepartmentWorkStage = 'all') {
+type DepartmentAssignmentKey = 'assigneeIds' | 'visualMiddleManagerIds'
+
+export function departmentWorkAssigneeFilterValues(row: DepartmentWork, assignmentKey: DepartmentAssignmentKey) {
+  if (assignmentKey === 'visualMiddleManagerIds' && row.visualCategorySummaries?.length) {
+    return row.visualCategorySummaries.map(category => category.middleManagerId || 'unassigned')
+  }
+  const assignees = row[assignmentKey]
+  return assignees?.length === 0 ? ['unassigned'] : assignees ?? []
+}
+
+export function filterDepartmentWork(rows: DepartmentWork[], filters: WorkFilters, search: string, assignmentKey: DepartmentAssignmentKey = 'assigneeIds', deleted = false, stage: DepartmentWorkStage = 'all') {
   const visual = assignmentKey === 'visualMiddleManagerIds'
   function matchesStatus(row: DepartmentWork) {
     if (deleted) return row.status === 'cancelled'
     if (filters.status.length) {
       return visual && row.status !== 'rejected'
-        ? visualWorkStatusesForRequest(row.status, row.visualCategoryStates).some(status => filters.status.includes(status))
+        ? visualDepartmentWorkStatuses(row).some(status => filters.status.includes(status))
         : filters.status.includes(row.status)
     }
     return visual ? inVisualDepartmentWorkStage(row, stage) : inDepartmentWorkStage(row.status, stage)
   }
   return rows.filter(row => {
-    const assignees = row[assignmentKey]
     return (!search || row.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
       && (!filters.requester.length || filters.requester.includes(row.requesterId))
-      && (!filters.assignee.length || (assignees != null && (assignees.length ? assignees.some(id => filters.assignee.includes(id)) : filters.assignee.includes('unassigned'))))
+      && (!filters.assignee.length || departmentWorkAssigneeFilterValues(row, assignmentKey).some(id => filters.assignee.includes(id)))
       && (!filters.brand.length || filters.brand.includes(row.brandId || 'undecided'))
       && matchesStatus(row)
   })

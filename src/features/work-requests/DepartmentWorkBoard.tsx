@@ -1,11 +1,12 @@
 import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useFeedbackRead } from './use-feedback-read'
 import { createPortal } from 'react-dom'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownUp, ChevronDown, ChevronUp, Filter, Plus, Search, TriangleAlert, X } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input, Textarea } from '@/components/ui/input'
@@ -19,13 +20,15 @@ import { listCompanyNotices, saveCompanyNotice } from '@/lib/supabase/company-no
 import { visibleCompanyNotices } from '@/lib/company/company-notices'
 import { hasPermission } from '@/lib/company/permissions'
 import { useRenderWatch } from '@/lib/diagnostics'
+import { readPollInterval } from '@/lib/query/shared-read-policy'
 import { cn, emptyList } from '@/lib/utils'
-import { clearWorkFilters, DEPARTMENT_WORK_STAGES, filterDepartmentWork, inDepartmentWorkScope, inDepartmentWorkStage, inVisualDepartmentWorkStage, needsVisualReceipt, type DepartmentWork, type DepartmentWorkScope, type DepartmentWorkStage, type WorkFilters } from './department-work'
+import { clearWorkFilters, DEPARTMENT_WORK_STAGES, departmentWorkAssigneeFilterValues, filterDepartmentWork, inDepartmentWorkScope, inDepartmentWorkStage, inVisualDepartmentWorkStage, needsVisualReceipt, visualDepartmentWorkStatuses, type DepartmentWork, type DepartmentWorkScope, type DepartmentWorkStage, type WorkFilters } from './department-work'
 import { isWorkRequestDepartmentMember, ownerFromDepartment, WORK_REQUEST_CONFIG, WORK_REQUEST_DEPARTMENT_IDS, type WorkRequestOwner } from './work-request-form-config'
 import { isClosedStatus, STATUS_META } from './work-request-types'
 import { visualFinalPending, visualSummaryApprover, workRequestStatusMeta } from './visual-final-approval'
 import { VisualWorkStatusPill } from './VisualWorkStatusPill'
-import { VISUAL_WORK_STATUS_META, VISUAL_WORK_STATUS_ORDER, visualWorkStatusesForRequest, type VisualWorkStatus } from './visual-work-status'
+import { orderedVisualCategoryLabels, visualWorkDate, type VisualCategoryLabels } from './visual-work-detail'
+import { VISUAL_WORK_STATUS_META, VISUAL_WORK_STATUS_ORDER, visualWorkStatusForCategoryInRequest, type VisualCategorySummary, type VisualWorkStatus } from './visual-work-status'
 
 type BoardScope = DepartmentWorkScope | 'receipt' | 'final' | 'deleted'
 type ColumnFilterOption = [id: string, name: string, visualStatus?: VisualWorkStatus]
@@ -35,6 +38,18 @@ const visualStages = [
   DEPARTMENT_WORK_STAGES[0],
   ...VISUAL_WORK_STATUS_ORDER.map(value => ({ value, label: VISUAL_WORK_STATUS_META[value].label })),
 ]
+
+type VisualBoardCategory = { id: string; label: string; summary: VisualCategorySummary }
+
+function VisualCategoryValues({ categories, render }: {
+  categories: VisualBoardCategory[]
+  render: (summary: VisualCategorySummary) => ReactNode
+}) {
+  return <ul className="space-y-2">{categories.map(({ id, label, summary }) => <li key={id}>
+    {categories.length > 1 && <span title={label} className="block truncate text-xs leading-5 text-muted-foreground">{label}</span>}
+    {render(summary)}
+  </li>)}</ul>
+}
 
 function ColumnFilter({ label, options, selected, onApply }: { label: string; options: ColumnFilterOption[]; selected: string[]; onApply: (value: string[]) => void }) {
   const descriptionId = useId()
@@ -86,33 +101,43 @@ function ColumnFilter({ label, options, selected, onApply }: { label: string; op
     </div>, document.body) : null}</div>
 }
 
-export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalEnabled, directoryMembers, feedbackEnabled = true }: {
+export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalEnabled, directoryMembers, visualCategories, feedbackEnabled = true }: {
   owner: WorkRequestOwner
   activeSupervisorIds: readonly string[]
   finalApprovalEnabled: boolean
   directoryMembers: readonly { id: string; displayName?: string | null }[]
+  visualCategories?: VisualCategoryLabels
   feedbackEnabled?: boolean
 }) {
   useRenderWatch('DepartmentWorkBoard')
   const { profile, session } = useAuth()
   const activeSession = profile?.status === 'active' && session?.user.id === profile.id
   const actor = profile?.id ?? ''
+  const visual = owner === 'design'
+  const tabActive = useWorkspaceTabActivity()
   const client = useQueryClient()
   const navigate = useNavigate()
-  const query = useQuery({ queryKey: ['department-work', actor, owner], enabled: activeSession, retry: false, queryFn: async () => {
-    const { data, error } = await getSupabase().rpc('list_department_work', { p_owner: owner })
-    if (error) { console.warn('[department-work] 목록 조회 실패', error); throw new Error(error.message) }
-    return data as DepartmentWork[]
-  } })
+  const query = useQuery({ queryKey: ['department-work', actor, owner], enabled: activeSession, retry: false,
+    ...(visual && {
+      refetchInterval: readPollInterval(30_000, tabActive),
+      refetchOnWindowFocus: tabActive,
+    }),
+    queryFn: async () => {
+      const { data, error } = await getSupabase().rpc('list_department_work', { p_owner: owner })
+      if (error) { console.warn('[department-work] 목록 조회 실패', error); throw new Error(error.message) }
+      return data as DepartmentWork[]
+    },
+  })
   const notices = useQuery({ queryKey: ['department-work-notices', actor, owner], queryFn: () => listCompanyNotices('department'), enabled: activeSession })
   const listRead = useFeedbackRead()
   const retryList = () => { void listRead.run(() => query.refetch()) }
   useEffect(() => {
+    if (!activeSession) return
     const refresh = () => { void client.invalidateQueries({ queryKey: ['department-work', actor, owner] }) }
     const channel = getSupabase().channel(`department-work:${actor}:${owner}`).on('postgres_changes', { event: '*', schema: 'public', table: 'work_requests', filter: `owner=eq.${owner}` }, refresh).subscribe(status => { if (status === 'SUBSCRIBED') refresh(); if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') console.warn('[department-work] 실시간 연결 실패', { status, owner }) })
     window.addEventListener('online', refresh)
     return () => { window.removeEventListener('online', refresh); void getSupabase().removeChannel(channel) }
-  }, [actor, owner, client])
+  }, [activeSession, actor, owner, client])
   const [filters, setFilters] = useState<WorkFilters>(clearWorkFilters)
   const [search, setSearch] = useState('')
   const [noticeDraft, setNoticeDraft] = useState<{title: string; body: string} | null>(null)
@@ -131,14 +156,14 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
   useEffect(() => { setScope('team'); setStage('all'); setFilters(clearWorkFilters()); setSearch('') }, [actor, owner])
   const [sort, setSort] = useState<{ field: 'createdAt' | 'dueDate'; direction: number }>({ field: 'dueDate', direction: 1 })
   const rows = (activeSession ? query.data : undefined) ?? emptyList<DepartmentWork>()
-  const visual = owner === 'design'
   const regularRows = visual ? rows.filter(row => row.status !== 'cancelled') : rows
   const deletedRows = visual ? rows.filter(row => row.status === 'cancelled') : []
   const supervisor = visual && activeSupervisorIds.includes(actor)
   const assignmentKey = visual ? 'visualMiddleManagerIds' : 'assigneeIds'
   const unassignedLabel = visual ? '미지정' : '미정'
-  const hasAssignmentSummary = !visual || rows.some(row => row.visualMiddleManagerIds != null)
+  const hasAssignmentSummary = !visual || rows.some(row => row.visualCategorySummaries?.length || row.visualMiddleManagerIds != null)
   const names = useMemo(() => new Map(directoryMembers.map(member => [member.id, member.displayName?.trim() || '기존 직원'])), [directoryMembers])
+  const visualMemberName = (id?: string | null) => id ? names.get(id) || '기존 직원' : '미지정'
   const active = rows.filter(row => inDepartmentWorkStage(row.status, 'all'))
   const supervisorRows = supervisor ? active.filter(row => {
     const approver = visualSummaryApprover(row, activeSupervisorIds)
@@ -170,7 +195,9 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
     const brand = new Map<string, string>([['undecided', '브랜드 미정']])
     for (const row of rows) {
       requester.set(row.requesterId, `${row.requesterName} · ${row.requesterDepartment || '부서 미정'}`)
-      row[assignmentKey]?.forEach((id, index) => assignee.set(id, visual ? names.get(id) || '기존 직원' : row.assigneeNames[index] || '직원'))
+      departmentWorkAssigneeFilterValues(row, assignmentKey).forEach((id, index) => {
+        if (id !== 'unassigned') assignee.set(id, visual ? names.get(id) || '기존 직원' : row.assigneeNames[index] || '직원')
+      })
       if (row.brandId) brand.set(row.brandId, row.brandName)
     }
     return { requester: [...requester], assignee: [...assignee], brand: [...brand], status: visual ? visualStatusOptions
@@ -180,8 +207,9 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
   const showRejected = visual && filters.status.includes('rejected')
   const stages = visual ? visualStages : DEPARTMENT_WORK_STAGES
   const visible = filterDepartmentWork(scoped, filters, search, assignmentKey, scope === 'deleted', stage).sort((a, b) => {
-    const left = a[sort.field], right = b[sort.field]
-    return (!left ? 1 : !right ? -1 : left.localeCompare(right) * sort.direction) || a.id.localeCompare(b.id)
+    const left = visual && sort.field === 'dueDate' ? visualWorkDate(a.dueDate)?.isoDate : a[sort.field]
+    const right = visual && sort.field === 'dueDate' ? visualWorkDate(b.dueDate)?.isoDate : b[sort.field]
+    return (!left ? (right ? 1 : 0) : !right ? -1 : left.localeCompare(right) * sort.direction) || a.id.localeCompare(b.id)
   })
   const departmentLabel = (name: string) => {
     const department = ownerFromDepartment(name)
@@ -196,10 +224,14 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
   for (const name of ['Visual', 'MD', '기획', '물류']) if (groups.has(name)) ordered.set(name, groups.get(name)!)
   for (const [name, items] of groups) if (!ordered.has(name)) ordered.set(name, items)
   for (const row of visible) ordered.get(departmentLabel(row.requesterDepartment))!.push(row)
-  const dueSoon = scoped.filter(row => inDepartmentWorkStage(row.status, 'all') && row.dueDate && new Date(row.dueDate + 'T23:59:59+09:00').getTime() - Date.now() < 3 * 86400000).length
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })
+  const dueSoon = scoped.filter(row => {
+    const dueDate = visual ? visualWorkDate(row.dueDate)?.isoDate : row.dueDate
+    return inDepartmentWorkStage(row.status, 'all') && dueDate && new Date(dueDate + 'T23:59:59+09:00').getTime() - Date.now() < 3 * 86400000
+  }).length
   const departmentId = WORK_REQUEST_DEPARTMENT_IDS[owner]
   const canWriteNotice = hasPermission(profile, 'notice.department.write', 'department', departmentId) || hasPermission(profile, 'notice.department.write', 'company', profile?.companyId)
-  const teamNotices = visibleCompanyNotices(notices.data ?? emptyList(), new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }), departmentId).filter(notice => notice.departmentId === departmentId)
+  const teamNotices = visibleCompanyNotices(notices.data ?? emptyList(), today, departmentId).filter(notice => notice.departmentId === departmentId)
   const toggleSort = (field: 'createdAt' | 'dueDate') => setSort(current => ({ field, direction: current.field === field ? -current.direction : 1 }))
   return <div className="space-y-5">
     {feedbackEnabled && <WorkspaceFeedback
@@ -275,11 +307,22 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
             {[...ordered].filter(([, items]) => items.length > 0).map(([department, items]) => <tbody key={department} aria-label={`${department} 요청 업무`}>
               <tr className="hover:bg-transparent"><th scope="rowgroup" colSpan={columnWidths.length} className="border-b border-border pb-3 pt-14 text-base font-semibold">{department}</th></tr>
               {items.map(row => {
+                const rowStatus = row.status
                 const approverId = showSupervisorColumn ? visualSummaryApprover(row, activeSupervisorIds) : undefined
                 const showApproval = Boolean(row.visualFinalApproval) || (finalApprovalEnabled && !isClosedStatus(row.status))
                 const assignees = visual ? row.visualMiddleManagerIds?.map(id => names.get(id) || '기존 직원') : row.assigneeNames
                 const assigneeLabel = assignees == null ? '—' : assignees.join(', ') || unassignedLabel
+                const summaries = visual && row.visualCategorySummaries?.length
+                  ? new Map(row.visualCategorySummaries.map(summary => [summary.categoryId, summary])) : undefined
+                const categories = summaries ? orderedVisualCategoryLabels(
+                  [...summaries.values()].map(summary => ({
+                    id: summary.categoryId, savedLabel: summary.categoryLabel, fallbackLabel: summary.categoryFallbackLabel,
+                  })),
+                  visualCategories ?? [],
+                ).map(({ id, displayLabel }) => ({ id, label: displayLabel, summary: summaries.get(id)! })) : emptyList<VisualBoardCategory>()
                 const status = visual && needsVisualReceipt(row) ? { label: '총괄 접수 대기', variant: 'warning' as const } : workRequestStatusMeta(row)
+                const requestedDate = visual ? visualWorkDate(row.createdAt)?.isoDate : row.createdAt.slice(0, 10)
+                const dueDate = visual ? visualWorkDate(row.dueDate)?.isoDate : row.dueDate
                 const detail = `?${new URLSearchParams({ requestId: row.id })}`
                 return <tr key={row.id} className={visual ? 'cursor-pointer border-b border-border/60 align-middle hover:bg-muted/50 focus-within:bg-muted/50' : 'border-b border-border/60 align-middle'}
                   onClick={visual ? event => {
@@ -290,13 +333,23 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
                   <td className="py-6 pr-4"><Link className="break-words hover:underline focus-visible:underline" to={detail}>{row.title}</Link>{row.kind === 'internal' ? <Badge className="ml-2" variant="muted">자체 업무</Badge> : null}</td>
                   <td className="break-words px-3 py-6">{row.requesterName}</td>
                   {showSupervisorColumn && <td className="break-words px-3 py-6">{approverId ? names.get(approverId) || '기존 직원' : showApproval ? '미지정' : '—'}</td>}
-                  <td className={`break-words px-3 py-6 ${assignees?.length === 0 ? 'text-danger' : ''}`}>{assigneeLabel}</td>
-                  {visual && <td className="px-3 py-6 text-muted-foreground">—</td>}
+                  <td className="break-words px-3 py-6">{categories.length
+                    ? <VisualCategoryValues categories={categories} render={({ middleManagerId }) =>
+                      <span className={middleManagerId ? undefined : 'text-danger'}>{visualMemberName(middleManagerId)}</span>} />
+                    : <span className={assignees?.length === 0 ? 'text-danger' : undefined}>{assigneeLabel}</span>}</td>
+                  {visual && <td className="break-words px-3 py-6">{categories.length
+                    ? <VisualCategoryValues categories={categories} render={({ workerId }) => workerId
+                      ? visualMemberName(workerId) : <span className="text-muted-foreground">—</span>} />
+                    : <span className="text-muted-foreground">—</span>}</td>}
                   <td className="px-3 py-6"><div className="flex flex-wrap items-center gap-1">{scope === 'deleted' ? <StatusPill tone="muted">삭제</StatusPill>
-                    : visual && row.status !== 'rejected' ? visualWorkStatusesForRequest(row.status, row.visualCategoryStates).map(status => <VisualWorkStatusPill key={status} status={status} />)
+                    : visual && rowStatus !== 'rejected' && rowStatus !== 'cancelled' ? categories.length
+                      ? <VisualCategoryValues categories={categories} render={summary =>
+                        <VisualWorkStatusPill status={visualWorkStatusForCategoryInRequest(rowStatus, summary)}
+                          description={summary.state === 'confirmed' ? '분류 완료' : undefined} />} />
+                      : visualDepartmentWorkStatuses(row).map(status => <VisualWorkStatusPill key={status} status={status} />)
                     : <StatusPill tone={status.variant}>{status.label}</StatusPill>}{row.cancellation?.state==='requested'&&!isClosedStatus(row.status)?<Badge variant="warning">{visual ? '삭제 요청 중' : '취소 요청 중'}</Badge>:null}</div></td>
-                  <td className="px-3 py-6">{row.createdAt.slice(0, 10)}</td>
-                  <td className={`px-3 py-6 ${row.dueDate && row.dueDate < new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) && !isClosedStatus(row.status) ? 'text-danger' : ''}`}>{row.dueDate || '미정'}</td>
+                  <td className="px-3 py-6">{requestedDate ?? '미정'}</td>
+                  <td className={`px-3 py-6 ${dueDate && dueDate < today && !isClosedStatus(row.status) ? 'text-danger' : ''}`}>{dueDate || '미정'}</td>
                   <td className="break-words py-6 pl-3">{row.brandName || '브랜드 미정'}</td>
                 </tr>
               })}

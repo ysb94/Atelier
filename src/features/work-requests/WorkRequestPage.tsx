@@ -71,7 +71,7 @@ import { VisualWorkflowNotificationList } from '@/features/settings/MyHomeNotifi
 import { useReadVisualWorkflowNotices } from './use-visual-workflow-notices'
 import { VisualFinalApprovalPanel } from './VisualFinalApprovalPanel'
 import { visualFinalApprover, visualFinalPending, workRequestStatusMeta, type VisualFinalAction } from './visual-final-approval'
-import { downloadVisualWorkFile, visualWorkDetail } from './visual-work-detail'
+import { downloadVisualWorkFile, replaceVisualWorkDate, visualWorkDate, visualWorkDetail } from './visual-work-detail'
 import { useAuth } from '@/lib/supabase/auth'
 import { useDepartmentDisplayNameResolver } from '@/lib/company/use-department-display-name'
 import { listBrandDirectory } from '@/lib/supabase/profiles'
@@ -3347,7 +3347,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
     {requestFeedback}
     {!personal && owner === 'design' && visualSettings.data?.categoryWorkflowAvailable && <VisualWorkflowNotificationList />}
     {!personal && <DepartmentWorkBoard owner={owner} activeSupervisorIds={activeSupervisorIds}
-      finalApprovalEnabled={finalApprovalEnabled} directoryMembers={storage.directoryMembers} feedbackEnabled={!detailId} />}
+      finalApprovalEnabled={finalApprovalEnabled} directoryMembers={storage.directoryMembers} visualCategories={visualCategories} feedbackEnabled={!detailId} />}
     {personal && storage.loading && <p role="status" className="p-4 text-sm text-muted-foreground">요청 상세를 불러오는 중...</p>}
     {storage.error && <div role="alert" className="flex flex-wrap items-center gap-2 p-4 text-danger">
       {storage.error}
@@ -4443,11 +4443,11 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
               } })
             }}>{children}</VisualInlineMain> : undefined}
           renderDueDate={editableDetails && (canManageSelected || canEditOwnFields) ? children => <VisualInlineValue
-            label="마감 날짜" value={dueDate.slice(0, 10)} disabled={storage.saving}
+            label="마감 날짜" value={visualWorkDate(dueDate)?.isoDate ?? ''} disabled={storage.saving}
             renderInput={(value, setValue) => <Input aria-label="마감 날짜" className="min-w-0 px-1.5 text-xs" type="date" value={value}
               disabled={storage.saving} onChange={event => setValue(event.target.value)} />}
             save={value => {
-              const date = value + dueDate.slice(10)
+              const date = replaceVisualWorkDate(dueDate, value)
               return saveVisualEdit(canManageSelected ? { confirmedDueDate: date } : { values: { ...selectedRequest.values, dueDate: date } })
             }}>{children}</VisualInlineValue> : undefined}
           renderBrand={editableDetails && (canEditOwnFields || (canManageSelected && isBrandUndecided(selectedRequest))) && brands.length > 0
