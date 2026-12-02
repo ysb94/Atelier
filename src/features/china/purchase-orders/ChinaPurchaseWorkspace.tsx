@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { MessageSquare, SendHorizontal, X } from 'lucide-react'
+import { ImageOff, MessageSquare, SendHorizontal, X } from 'lucide-react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Badge } from '@/components/ui/badge'
@@ -17,7 +17,10 @@ import { ChinaPurchaseHistoryDialog, ChinaPurchasePhotoDialog } from './ChinaPur
 import { ChinaPurchaseOrdersView } from './ChinaPurchaseOrdersView'
 import {
   formatPurchaseQuantity,
+  PURCHASE_OVERDUE_DAYS,
+  purchaseElapsedDays,
   purchaseRemaining,
+  purchaseShortDate,
   type ChinaPurchaseAudience,
   type ChinaPurchaseData,
   type ChinaPurchaseDeliveryDraft,
@@ -205,7 +208,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
       {tab === 'outbound' && <ChinaPurchaseDeliveryForm data={data} draft={delivery}
         referenceNumber={canPreviewActions ? 'DN-' + delivery.shippedOn.slice(2).replaceAll('-', '') + '-' + String(deliveryNumber).padStart(2, '0') : undefined}
         onChange={changeDelivery} onRegister={canPreviewActions ? registerDelivery : undefined} message={deliveryMessage} />}
-      {tab === 'purchaseRequests' && <ChinaPurchaseRequests data={data}
+      {tab === 'purchaseRequests' && <ChinaPurchaseRequests data={data} today={today}
         onSelect={canPreviewActions ? (product, round) => select('request', product, round) : undefined} />}
       {selection && selectedProduct && <WorkspaceTabOverlay>
         {selection.kind === 'history' && selectedHistoryProduct && <ChinaPurchaseHistoryDialog product={selectedHistoryProduct} roundId={selection.roundId}
@@ -231,8 +234,21 @@ function updatePurchaseRequest(
   return previous ? requests.map(request => request === previous ? next : request) : [...requests, next]
 }
 
-function ChinaPurchaseRequests({ data, onSelect }: {
+function PurchaseRequestPhoto({ product }: { product: ChinaPurchaseProduct }) {
+  const [failedSource, setFailedSource] = useState<string>()
+  const src = product.imageUrl?.trim()
+
+  return <div className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-md border border-border bg-muted">
+    {src && failedSource !== src
+      ? <img src={src} alt={`${product.name || product.sku} 상품 사진`} loading="lazy" className="size-full object-contain"
+          onError={() => setFailedSource(src)} />
+      : <span role="img" aria-label="상품 사진 없음"><ImageOff className="size-5 text-muted-foreground" aria-hidden="true" /></span>}
+  </div>
+}
+
+function ChinaPurchaseRequests({ data, today, onSelect }: {
   data: ChinaPurchaseData
+  today: string
   onSelect?: (product: ChinaPurchaseProduct, round: ChinaPurchaseRound) => void
 }) {
   const brands = new Map(data.brands.map(brand => [brand.id, brand.code]))
@@ -245,17 +261,33 @@ function ChinaPurchaseRequests({ data, onSelect }: {
     <h2 className="text-base font-semibold">확인요청</h2>
     {requests.length === 0
       ? <Card className="px-4 py-8 text-center text-sm text-muted-foreground">확인요청이 없습니다.</Card>
-      : requests.map(({ request, product, round }) => <Card key={round.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold">{brands.get(product.brandId)} {product.sku} · {round.number}차 발주</p>
-          <p className="truncate text-sm text-muted-foreground">{product.name}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {request.status === 'completed' && <Badge variant="outline">입고완료</Badge>}
-          {!!request.comments?.length && <Badge variant="muted">댓글 {request.comments.length}</Badge>}
-          {onSelect && <Button type="button" variant="outline" size="sm" onClick={() => onSelect(product, round)}>상세</Button>}
-        </div>
-      </Card>)}
+      : requests.map(({ request, product, round }) => {
+        const orderedOn = purchaseShortDate(round.orderedOn)
+        const elapsed = orderedOn === '—' || purchaseShortDate(today) === '—'
+          ? null
+          : purchaseElapsedDays(round.orderedOn, today)
+        return <Card key={round.id} className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-3">
+            <PurchaseRequestPhoto product={product} />
+            <div className="min-w-0 space-y-0.5">
+              <p className="wrap-anywhere text-sm font-semibold">{brands.get(product.brandId)} {product.sku} · {round.number}차 발주</p>
+              <p className="wrap-anywhere text-sm text-muted-foreground">{product.name || '—'}</p>
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+                <span>발주일 {orderedOn === '—' ? orderedOn : <time dateTime={round.orderedOn}>{orderedOn}</time>}</span>
+                <span>경과 <strong className={cn('font-semibold text-foreground',
+                  elapsed !== null && elapsed > PURCHASE_OVERDUE_DAYS && 'text-blue-700 [.dark_&]:text-blue-300')}>
+                  {elapsed === null ? '—' : `+${elapsed}일`}
+                </strong></span>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2 self-end sm:shrink-0 sm:self-auto">
+            {request.status === 'completed' && <Badge variant="outline">입고완료</Badge>}
+            {!!request.comments?.length && <Badge variant="muted">댓글 {request.comments.length}</Badge>}
+            {onSelect && <Button type="button" variant="outline" size="sm" onClick={() => onSelect(product, round)}>상세</Button>}
+          </div>
+        </Card>
+      })}
   </section>
 }
 
