@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ImageOff, Plus, Search } from 'lucide-react'
+import { ImageOff, Minus, Plus, Search } from 'lucide-react'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -7,6 +7,7 @@ import { Input, Select } from '@/components/ui/input'
 import type { ChinaPurchaseData } from './china-purchase-model'
 
 const exampleBoxQuantities = [['150', '130'], ['100', ''], ['50', '48']] as const
+const exampleFactoryNames = ['광저우 가방', '광저우 지갑', '이우', '선배', '로우']
 
 export function ChinaPurchaseOutboundView({ data, preview, loading, notice, children }: {
   data: ChinaPurchaseData
@@ -91,11 +92,7 @@ export function ChinaPurchaseOutboundView({ data, preview, loading, notice, chil
                     {[0, 1].map(box => <Input key={box} inputMode="numeric" className="px-2 text-right tabular-nums"
                       aria-label={`${product.sku} Box 당 수량 ${box + 1}`} defaultValue={exampleBoxQuantities[index]?.[box] ?? ''} />)}
                   </div></td>
-                  <td className="px-3 py-2"><div className="flex min-w-40 items-center gap-2">
-                    <Select className="w-full" aria-label={`${product.sku} 생산공장`} defaultValue=""><option value="">공장 선택</option></Select>
-                    <Button type="button" variant="outline" size="icon" className="shrink-0"
-                      aria-label={`${product.sku} 공장 선택칸 추가 시안`} disabled><Plus aria-hidden="true" /></Button>
-                  </div></td>
+                  <td className="px-3 py-2"><ProductFactoryFields sku={product.sku} preview={preview} /></td>
                 </tr>
               })}
               {data.products.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
@@ -111,6 +108,46 @@ export function ChinaPurchaseOutboundView({ data, preview, loading, notice, chil
       <FactoryListAddPreviewDialog onClose={() => setFactoryDialogOpen(false)} />
     </WorkspaceTabOverlay>}
   </>
+}
+
+function ProductFactoryFields({ sku, preview }: { sku: string; preview: boolean }) {
+  const [fieldIds, setFieldIds] = useState([0])
+  const nextFieldId = useRef(1)
+  const firstFactory = useRef<HTMLSelectElement>(null)
+
+  function addField() {
+    const id = nextFieldId.current++
+    setFieldIds(current => [...current, id])
+  }
+
+  function removeField(id: number) {
+    setFieldIds(current => current.filter(fieldId => fieldId !== id))
+    firstFactory.current?.focus()
+  }
+
+  return (
+    <div className="min-w-48 space-y-2">
+      {fieldIds.map((id, index) => (
+        <div key={id} className="flex items-center gap-2">
+          <Select ref={id === 0 ? firstFactory : undefined} className="min-w-0 flex-1"
+            aria-label={`${sku} 생산공장 ${index + 1}`} defaultValue="" required disabled={!preview}>
+            <option value="" disabled>공장 선택</option>
+            {exampleFactoryNames.map(name => <option key={name} value={name}>{name}</option>)}
+          </Select>
+          <span aria-hidden="true" className="shrink-0 text-xs text-danger">필수</span>
+          {id === 0
+            ? <Button type="button" variant="outline" size="icon" className="shrink-0"
+                aria-label={`${sku} 공장 선택칸 추가`} title="이 상품에 공장 선택칸 추가" disabled={!preview} onClick={addField}>
+                <Plus aria-hidden="true" />
+              </Button>
+            : <Button type="button" variant="outline" size="icon" className="shrink-0"
+                aria-label={`${sku} 공장 선택칸 ${index + 1} 제거`} title="공장 선택칸 제거" onClick={() => removeField(id)}>
+                <Minus aria-hidden="true" />
+              </Button>}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function FactoryListAddPreviewDialog({ onClose }: { onClose: () => void }) {
