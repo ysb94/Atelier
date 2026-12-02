@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { MessageSquare, SendHorizontal, X } from 'lucide-react'
+import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -27,6 +28,7 @@ import {
 } from './china-purchase-model'
 
 const emptyData: ChinaPurchaseData = { brands: [], folders: [], products: [], requests: [] }
+const emptyUnreadFolders: readonly string[] = []
 const seoulDateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' })
 const previewDate = '2026-12-02'
 
@@ -45,14 +47,17 @@ type WorkspaceProps = {
   tab?: ChinaPurchaseTab
   audience: ChinaPurchaseAudience
   onRequestCountChange?: (count: number) => void
+  onUnreadPurchaseCountChange?: (count: number) => void
 }
 
-export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: WorkspaceProps) {
+export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, onUnreadPurchaseCountChange }: WorkspaceProps) {
   const { profile, session } = useAuth()
+  const workspaceActive = useWorkspaceTabActivity()
   const [params] = useSearchParams()
   const preview = import.meta.env.DEV && params.get('purchasePreview') === '1'
   const today = preview ? previewDate : seoulDateFormat.format(new Date())
   const [previewState, setPreviewState] = useState<ChinaPurchaseData>()
+  const [previewUnreadFolders, setPreviewUnreadFolders] = useState<readonly string[]>()
   const [previewError, setPreviewError] = useState(false)
   const [delivery, setDelivery] = useState<ChinaPurchaseDeliveryDraft>(() => emptyDelivery(today))
   const [deliveryNumber, setDeliveryNumber] = useState(1)
@@ -60,6 +65,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
   const [selection, setSelection] = useState<Selection | null>(null)
   const [settings, setSettings] = useState<ChinaPurchaseSettings>({ recipientIds: [], completionHandlerIds: [] })
   const data = preview ? previewState ?? emptyData : emptyData
+  const unreadFolderIds = preview ? previewUnreadFolders ?? emptyUnreadFolders : emptyUnreadFolders
   const actorId = profile?.status === 'active' && session?.user.id === profile.id ? profile.id : undefined
   const departmentId = workDepartmentId(profile?.departmentId, verifiedDepartmentWorkParents(profile))
   const canChangeSettings = actorId && audience === 'manager' && departmentId !== CHINA_DEPARTMENT_ID
@@ -78,6 +84,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
       if (active) {
         setPreviewError(false)
         setPreviewState(current => current ?? module.purchasePreviewData)
+        setPreviewUnreadFolders(current => current ?? module.purchasePreviewUnreadFolderIds)
       }
     }).catch(() => {
       if (active) setPreviewError(true)
@@ -88,6 +95,15 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
   useEffect(() => {
     onRequestCountChange?.(requestCount)
   }, [onRequestCountChange, requestCount])
+
+  useEffect(() => {
+    onUnreadPurchaseCountChange?.(unreadFolderIds.length)
+  }, [onUnreadPurchaseCountChange, unreadFolderIds.length])
+
+  const markPreviewFolderRead = useCallback((folderId: string) => {
+    if (!preview || !workspaceActive || tab !== 'purchase') return
+    setPreviewUnreadFolders(current => current?.includes(folderId) ? current.filter(id => id !== folderId) : current)
+  }, [preview, tab, workspaceActive])
 
   function select(kind: Selection['kind'], product: ChinaPurchaseProduct, round?: ChinaPurchaseRound) {
     setSelection({
@@ -179,7 +195,8 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
         <Badge variant="muted">예시 데이터</Badge>
         {previewError && <span role="status" className="text-sm text-danger">예시 발주서를 불러오지 못했습니다.</span>}
       </div>}
-      {tab === 'purchase' && <ChinaPurchaseOrdersView data={data} today={today} audience={audience}
+      {tab === 'purchase' && (!preview || previewState) && <ChinaPurchaseOrdersView data={data} today={today} audience={audience}
+        unreadFolderIds={unreadFolderIds} onUnreadFolderDisplayed={markPreviewFolderRead}
         settingsControl={canChangeSettings && <ChinaWorkSettingsButton actorId={actorId} settings={settings} onSave={setSettings} />}
         onOpenHistory={(product, round) => select('history', product, round)}
         onOpenPhoto={product => select('photo', product)}

@@ -53,6 +53,7 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   const { self, query: membersQuery, names, activeIds } = useChinaAssigneeDirectory()
   const [workTab, setWorkTab] = useState<WorkTab>('orders')
   const [purchaseRequestCount, setPurchaseRequestCount] = useState(0)
+  const [unreadPurchaseCount, setUnreadPurchaseCount] = useState(0)
   const [assigneeTab, setAssigneeTab] = useState(NEW_ASSIGNEE)
   const [materialAssigneeTab, setMaterialAssigneeTab] = useState(NEW_ASSIGNEE)
   const [priceInputs, setPriceInputs] = useState<DraftPriceInputs>({})
@@ -117,7 +118,8 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
         {formatNumber(purchaseRequestCount)}
       </Badge>
     ) }
-    const unread = tab.value === 'orders' ? unreceived : tab.value === 'materials' ? unreadMaterials : tab.value === 'prices' ? pendingPrices : 0
+    const unread = tab.value === 'orders' ? unreceived : tab.value === 'materials' ? unreadMaterials : tab.value === 'prices' ? pendingPrices
+      : tab.value === 'purchase' ? unreadPurchaseCount : 0
     return unread > 0 ? { ...tab, aboveCount: unread } : tab
   })
   const assigneeTabs: FilterTab<string>[] = [
@@ -254,6 +256,6 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
         onEdit={(requestId, colorId, value) => setPriceInputs(current => ({ ...current, [requestId]: { ...current[requestId], [colorId]: value } }))} /></>
       : null}
     <ChinaPurchaseWorkspace tab={workTab === 'orders' || workTab === 'materials' || workTab === 'prices' ? undefined : workTab}
-      audience="manager" onRequestCountChange={setPurchaseRequestCount} />
+      audience="manager" onRequestCountChange={setPurchaseRequestCount} onUnreadPurchaseCountChange={setUnreadPurchaseCount} />
   </>
 }

@@ -60,3 +60,5 @@ export const purchasePreviewData: ChinaPurchaseData = {
     { roundId: 'voy-1046-2', status: 'pending' },
   ],
 }
+
+export const purchasePreviewUnreadFolderIds = ['season-27', 'mas-26'] as const

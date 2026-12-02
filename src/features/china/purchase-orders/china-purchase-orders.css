@@ -112,6 +112,9 @@
 }
 
 .china-po .china-po-folder-button[aria-pressed='true'] { border-color: var(--po-red); }
+.china-po .china-po-folder-button[data-unread='true'] { border-color: var(--po-red); }
+.china-po-folder-unread { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 5px; font-weight: 750; }
+.china-po-folder-unread::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .china-po-folder-label strong, .china-po-folder-label small { display: block; white-space: nowrap; }
 .china-po-folder-label strong { padding-bottom: 1px; border-bottom: 1px solid var(--color-border); font-size: 14px; line-height: 1.12; }
 .china-po-folder-label small { font-size: 11px; font-weight: 700; }

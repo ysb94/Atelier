@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Menu } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -15,6 +15,8 @@ type Props = {
   today: string
   audience: ChinaPurchaseAudience
   settingsControl?: ReactNode
+  unreadFolderIds: readonly string[]
+  onUnreadFolderDisplayed?: (folderId: string) => void
   onOpenHistory: (product: ChinaPurchaseProduct, round?: ChinaPurchaseRound) => void
   onOpenPhoto: (product: ChinaPurchaseProduct) => void
   onRequest?: (product: ChinaPurchaseProduct, round: ChinaPurchaseRound) => void
@@ -49,17 +51,27 @@ function BrandMark({ brand }: { brand?: ChinaPurchaseBrand }) {
   return <span className="china-po-mark" data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code ?? '—'}</span>
 }
 
-export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl, onOpenHistory, onOpenPhoto, onRequest, onComplete }: Props) {
+export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl, unreadFolderIds, onUnreadFolderDisplayed, onOpenHistory, onOpenPhoto, onRequest, onComplete }: Props) {
   const [mode, setMode] = useState<'all' | 'new'>('all')
   const [brandId, setBrandId] = useState('')
   const [folderId, setFolderId] = useState('')
   const [search, setSearch] = useState('')
   const [newFirst, setNewFirst] = useState(false)
   const [sort, setSort] = useState<Sort>(firstRoundSort)
+  const unreadDescriptionPrefix = useId()
 
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
   const activeFolder = data.folders.find(folder => folder.id === folderId)
   const activeBrand = brands.get(brandId)
+  const unreadFolders = new Set(unreadFolderIds)
+  const hasUnreadFolders = data.folders.some(folder => unreadFolders.has(folder.id))
+  const displayedUnreadFolderId = activeFolder && unreadFolders.has(activeFolder.id) ? activeFolder.id : undefined
+  const showSheet = Boolean(activeFolder) || !hasUnreadFolders
+
+  useEffect(() => {
+    if (displayedUnreadFolderId) onUnreadFolderDisplayed?.(displayedUnreadFolderId)
+  }, [displayedUnreadFolderId, onUnreadFolderDisplayed])
+
   const { rows, all, fresh, folders } = useMemo(() => {
     const all = blankTotals()
     const fresh = blankTotals()
@@ -82,8 +94,8 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
     return { rows, all, fresh, folders }
   }, [data.products, today])
 
-  const visibleFolders = mode === 'all' ? data.folders : data.folders
-    .filter(folder => folders.get(folder.id)?.fresh || Boolean(folder.plannedProductCount))
+  const visibleFolders = mode === 'all' || hasUnreadFolders ? data.folders : data.folders
+    .filter(folder => folder.id === activeFolder?.id || folders.get(folder.id)?.fresh || Boolean(folder.plannedProductCount))
     .sort((a, b) => (b.openedOn ?? '').localeCompare(a.openedOn ?? ''))
   const { visibleRows, totals, roundCount } = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
@@ -136,9 +148,9 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
     <Card className="china-po" aria-label="중국팀 발주서" data-audience={audience}>
       <div className="china-po-folders">
         <div className="china-po-overview">
-          <Button type="button" variant="outline" className="china-po-scope" aria-pressed={!activeFolder && mode === 'all'} onClick={() => selectMode('all')}>ALL</Button>
+          <Button type="button" variant="outline" className="china-po-scope" disabled={hasUnreadFolders} aria-pressed={!hasUnreadFolders && !activeFolder && mode === 'all'} onClick={() => selectMode('all')}>ALL</Button>
           <span><strong>{numberFormat(all.remaining)}</strong> / <strong className="china-po-blue">{numberFormat(all.overdue)}</strong></span>
-          <Button type="button" variant="outline" className="china-po-scope" aria-pressed={!activeFolder && mode === 'new'} onClick={() => selectMode('new')}>신규발주</Button>
+          <Button type="button" variant="outline" className="china-po-scope" disabled={hasUnreadFolders} aria-pressed={!hasUnreadFolders && !activeFolder && mode === 'new'} onClick={() => selectMode('new')}>신규발주</Button>
           <span><strong>{numberFormat(fresh.remaining)}</strong> / <strong className="china-po-blue">{numberFormat(fresh.overdue)}</strong></span>
         </div>
         <div className="china-po-folder-scroll" aria-label="발주서 폴더">
@@ -147,10 +159,18 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
             const count = stats?.productIds.size ?? 0
             const planned = folder.plannedProductCount ?? 0
             const openingPassed = Boolean(folder.openedOn && purchaseElapsedDays(folder.openedOn, today) > 0)
+            const unread = unreadFolders.has(folder.id)
+            const selected = activeFolder?.id === folder.id
+            const unreadDescriptionId = `${unreadDescriptionPrefix}-${folder.id}`
             return (
               <div className="china-po-folder" key={folder.id}>
-                <span className="china-po-folder-note">{stats?.fresh || planned > 0 ? '신규발주' : ''}</span>
-                <Button type="button" variant="outline" className="china-po-folder-button" aria-pressed={activeFolder?.id === folder.id} onClick={() => setFolderId(folder.id)}>
+                <span className="china-po-folder-note">
+                  {(stats?.fresh || planned > 0) && '신규발주'}
+                  {unread && <span id={unreadDescriptionId} className="china-po-folder-unread">안 읽음</span>}
+                </span>
+                <Button type="button" variant="outline" className="china-po-folder-button"
+                  data-unread={unread} aria-pressed={selected} aria-describedby={unread ? unreadDescriptionId : undefined}
+                  disabled={hasUnreadFolders && !unread && !selected} onClick={() => setFolderId(folder.id)}>
                   <BrandMark brand={brands.get(folder.brandId)} />
                   <span className="china-po-folder-label">
                     <strong>{folder.name}</strong>
@@ -168,7 +188,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
         {settingsControl}
       </div>
 
-      {!activeFolder && (
+      {!activeFolder && !hasUnreadFolders && (
         <div className="china-po-brand-row">
           <div className="china-po-brands" aria-label="브랜드">
             <Button type="button" variant="ghost" className="china-po-brand" data-tone="neutral" aria-label="전체 브랜드" aria-pressed={!activeBrand} onClick={() => setBrandId('')}>ALL</Button>
@@ -180,7 +200,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
         </div>
       )}
 
-      <div className="china-po-scroll" role="region" aria-label="발주서 표 가로 스크롤" tabIndex={0}>
+      {showSheet && <div className="china-po-scroll" role="region" aria-label="발주서 표 가로 스크롤" tabIndex={0}>
         <div className="china-po-sheet" data-folder={Boolean(activeFolder)} style={{ '--china-po-rounds': roundCount } as CSSProperties} role="table" aria-label={`${label} 발주서`}>
           <div className="china-po-row" role="row">
             <div className="china-po-head china-po-summary" role="presentation">
@@ -260,8 +280,9 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
             )
           })}
         </div>
-      </div>
-      {!visibleRows.length && <p className="china-po-empty" role="status">해당 발주서가 없습니다.</p>}
+      </div>}
+      {showSheet && !visibleRows.length && <p className="china-po-empty" role="status">해당 발주서가 없습니다.</p>}
+      {!showSheet && <p className="china-po-empty" role="status">안 읽은 발주 폴더를 먼저 확인해 주세요.</p>}
     </Card>
   )
 }

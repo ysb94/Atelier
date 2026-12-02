@@ -72,6 +72,7 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
   const active = useWorkspaceTabActivity()
   const [tab, setTab] = useState<WorkTab>('orders')
   const [purchaseRequestCount, setPurchaseRequestCount] = useState(0)
+  const [unreadPurchaseCount, setUnreadPurchaseCount] = useState(0)
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
   const [error, setError] = useState('')
@@ -161,6 +162,7 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
           ...item, ...(materialUnread > 0 ? { aboveCount: materialUnread } : {}),
           workload: { open: materialOpen, resting: materialGroups.length - materialOpen, title: '발송 전 자재요청 / 발송 후 완료 대기 자재요청' },
         }
+        if (item.value === 'purchase' && unreadPurchaseCount > 0) return { ...item, aboveCount: unreadPurchaseCount }
         if (item.value === 'purchaseRequests' && purchaseRequestCount > 0) return { ...item, trailing: (
           <Badge title="미확인 건수" className="absolute left-1/2 top-0.5 h-[15px] min-w-[15px] -translate-x-1/2 justify-center border-0 bg-primary px-1 py-0 text-[10px] font-semibold tabular-nums text-primary-foreground">
             {formatNumber(purchaseRequestCount)}
@@ -239,7 +241,7 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
     </Card> : tab === 'materials' ? <ChinaMaterialRequests accountId={accountId} />
       : null}
     <ChinaPurchaseWorkspace tab={tab === 'orders' || tab === 'materials' ? undefined : tab}
-      audience="worker" onRequestCountChange={setPurchaseRequestCount} />
+      audience="worker" onRequestCountChange={setPurchaseRequestCount} onUnreadPurchaseCountChange={setUnreadPurchaseCount} />
     {showDetail && <ChinaSampleOrderDetail key={noticeDetail?.id ?? selectedRound} notice={notice}
       loading={noticeDetail?.loading} loadError={noticeDetail?.loadError} retry={() => { void refreshOrders(); noticeDetail?.retry() }}
       onClose={noticeDetail?.onClose ?? (() => setSelectedRound(null))}
