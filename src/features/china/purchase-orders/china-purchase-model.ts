@@ -47,7 +47,7 @@ export type ChinaPurchaseProduct = {
 export type ChinaPurchaseRequest = {
   roundId: string
   status: 'pending' | 'answered' | 'completed'
-  reply?: string
+  comments?: readonly { audience: ChinaPurchaseAudience; body: string }[]
 }
 
 export type ChinaPurchaseData = {

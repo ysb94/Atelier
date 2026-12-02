@@ -57,7 +57,6 @@ export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, 
   const [sort, setSort] = useState<Sort>(firstRoundSort)
 
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
-  const requests = useMemo(() => new Map(data.requests.map(request => [request.roundId, request])), [data.requests])
   const activeFolder = data.folders.find(folder => folder.id === folderId)
   const activeBrand = brands.get(brandId)
   const { rows, all, fresh, folders, roundCount } = useMemo(() => {
@@ -239,7 +238,6 @@ export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, 
                   const round = rounds.get(number)
                   const remaining = round ? openQuantity(round) : 0
                   const overdue = round ? purchaseIsOverdue(round, today) : false
-                  const pending = round && requests.get(round.id)?.status === 'pending'
                   return (
                     <div className="china-po-round-columns china-po-cells" role="presentation" data-overdue={overdue} key={number}>
                       <span role="cell">{round?.orderedOn ? purchaseShortDate(round.orderedOn) : '—'}</span>
@@ -250,7 +248,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, 
                       </span>
                       <div className="china-po-actions" role="cell">
                         {round && overdue && onComplete && <Button type="button" variant="outline" className="china-po-finish" onClick={() => onComplete(product, round)}>입고완료</Button>}
-                        {round && overdue && onRequest && <Button type="button" variant="outline" className="china-po-ask" disabled={Boolean(pending)} onClick={() => onRequest(product, round)}>{pending ? '확인중' : '확인요청'}</Button>}
+                        {round && overdue && onRequest && <Button type="button" variant="outline" className="china-po-ask" onClick={() => onRequest(product, round)}>확인요청</Button>}
                       </div>
                     </div>
                   )

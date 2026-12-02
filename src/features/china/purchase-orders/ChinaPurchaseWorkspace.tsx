@@ -124,32 +124,30 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
     setDeliveryMessage('예시 납품서를 등록했습니다. 발주서에서 차수별 남은 수량과 납품 이력을 확인할 수 있습니다.')
   }
 
-  function handleRoundAction(reply: string) {
+  function handleRoundAction(body: string) {
     if (!preview || !previewState || !selectedRound) return
     const roundId = selectedRound.id
-    const previous = data.requests.find(request => request.roundId === roundId)
-    function saveRequest(status: ChinaPurchaseData['requests'][number]['status'], nextReply = previous?.reply) {
-      const next = { roundId, status, reply: nextReply }
-      return previous ? data.requests.map(request => request === previous ? next : request) : [...data.requests, next]
-    }
     if (selection?.kind === 'complete' && audience === 'manager') {
-      setPreviewState({
-        ...previewState,
-        requests: saveRequest('completed'),
-        products: previewState.products.map(product => product.id !== selectedProduct?.id ? product : {
+      setPreviewState(current => current && ({
+        ...current,
+        requests: updatePurchaseRequest(current.requests, roundId, 'completed'),
+        products: current.products.map(product => product.id !== selectedProduct?.id ? product : {
           ...product,
           rounds: product.rounds.map(round => round.id === selectedRound.id ? { ...round, closed: true } : round),
         }),
-      })
+      }))
+      setSelection(null)
     } else if (selection?.kind === 'request') {
-      if (audience === 'worker' && (!reply || previous?.status !== 'pending')) return
-      if (audience === 'manager' && (previous?.status === 'pending' || previous?.status === 'completed')) return
-      setPreviewState({
-        ...previewState,
-        requests: audience === 'manager' ? saveRequest('pending') : saveRequest('answered', reply),
+      if (!body || selectedRound.closed) return
+      setPreviewState(current => {
+        if (!current) return current
+        const previous = current.requests.find(request => request.roundId === roundId)
+        if (previous?.status === 'completed' || (audience === 'worker' && !previous)) return current
+        const status = audience === 'manager' ? 'pending' : 'answered'
+        const comments = [...(previous?.comments ?? []), { audience, body }]
+        return { ...current, requests: updatePurchaseRequest(current.requests, roundId, status, comments) }
       })
     }
-    setSelection(null)
   }
 
   const closeSelection = () => setSelection(null)
@@ -188,6 +186,17 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
   )
 }
 
+function updatePurchaseRequest(
+  requests: ChinaPurchaseData['requests'],
+  roundId: string,
+  status: ChinaPurchaseData['requests'][number]['status'],
+  comments?: ChinaPurchaseData['requests'][number]['comments'],
+) {
+  const previous = requests.find(request => request.roundId === roundId)
+  const next = { roundId, status, comments: comments ?? previous?.comments }
+  return previous ? requests.map(request => request === previous ? next : request) : [...requests, next]
+}
+
 function ChinaPurchaseRequests({ data, onSelect }: {
   data: ChinaPurchaseData
   onSelect?: (product: ChinaPurchaseProduct, round: ChinaPurchaseRound) => void
@@ -208,9 +217,8 @@ function ChinaPurchaseRequests({ data, onSelect }: {
           <p className="truncate text-sm text-muted-foreground">{product.name}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant={request.status === 'pending' ? 'muted' : 'outline'}>
-            {request.status === 'pending' ? '확인중' : request.status === 'completed' ? '입고완료' : '답변 등록'}
-          </Badge>
+          {request.status === 'completed' && <Badge variant="outline">입고완료</Badge>}
+          {!!request.comments?.length && <Badge variant="muted">댓글 {request.comments.length}</Badge>}
           {onSelect && <Button type="button" variant="outline" size="sm" onClick={() => onSelect(product, round)}>상세</Button>}
         </div>
       </Card>)}
@@ -224,16 +232,14 @@ function ChinaPurchaseActionDialog({ kind, audience, product, round, request, on
   round: ChinaPurchaseRound
   request?: ChinaPurchaseData['requests'][number]
   onClose: () => void
-  onConfirm: (reply: string) => void
+  onConfirm: (body: string) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  const [reply, setReply] = useState('')
+  const [comment, setComment] = useState('')
   const complete = kind === 'complete'
-  const completed = request?.status === 'completed'
-  const waiting = request?.status === 'pending'
-  const canReply = !complete && audience === 'worker' && waiting
-  const canRequest = !complete && audience === 'manager' && !waiting && !completed
+  const completed = round.closed || request?.status === 'completed'
+  const canComment = !complete && !completed && (audience === 'manager' || Boolean(request))
   useEffect(() => { dialog.current?.showModal() }, [])
   return <dialog ref={dialog} aria-labelledby={titleId} onClose={onClose}
     className="w-[min(26rem,calc(100%-2rem))] rounded-xl border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/35">
@@ -241,19 +247,30 @@ function ChinaPurchaseActionDialog({ kind, audience, product, round, request, on
       <h2 id={titleId} className="text-sm font-semibold">{complete ? '입고완료' : '확인요청'}</h2>
       <button type="button" aria-label="닫기" onClick={onClose} className="rounded p-1 focus-visible:ring-2 focus-visible:ring-current"><X className="size-4" /></button>
     </div>
-    <div className="grid gap-3 p-4 text-sm">
+    <form className="grid gap-3 p-4 text-sm" onSubmit={event => {
+      event.preventDefault()
+      if (complete) onConfirm('')
+      else if (canComment && comment.trim()) {
+        onConfirm(comment.trim())
+        setComment('')
+      }
+    }}>
       <div><p className="font-semibold">{product.sku} · {round.number}차 발주</p><p className="text-muted-foreground">{product.name} · 남은 {formatPurchaseQuantity(purchaseRemaining(round))}개</p></div>
       {complete && <p>정말 입고완료 처리하시겠습니까?</p>}
       {completed && <p role="status">입고완료 처리된 차수입니다.</p>}
-      {!complete && request?.reply && <div className="rounded-md bg-muted p-2"><p className="text-xs text-muted-foreground">이전 답변</p><p className="whitespace-pre-wrap">{request.reply}</p></div>}
-      {!complete && waiting && !canReply && <p role="status">담당자의 답변을 기다리고 있습니다.</p>}
-      {canReply && <label className="grid gap-1">확인 사유<Textarea value={reply} onChange={event => setReply(event.target.value)} rows={3} /></label>}
+      {!complete && !!request?.comments?.length && <ol aria-label="이전 댓글" className="max-h-48 space-y-2 overflow-auto">
+        {request.comments.map(({ audience, body }, index) => <li key={index} className="rounded-md bg-muted p-2">
+          <p className="text-xs text-muted-foreground">{audience === 'manager' ? '요청자' : '중국팀'}</p>
+          <p className="whitespace-pre-wrap break-words">{body}</p>
+        </li>)}
+      </ol>}
+      {canComment && <label className="grid gap-1">댓글<Textarea value={comment} onChange={event => setComment(event.target.value)} rows={3} /></label>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" onClick={onClose}>닫기</Button>
-        {(complete || canReply || canRequest) && <Button type="button" disabled={canReply && !reply.trim()} onClick={() => onConfirm(reply.trim())}>
-          {complete ? '입고완료' : canReply ? '답변 등록' : '확인요청'}
+        {(complete || canComment) && <Button type="submit" disabled={!complete && !comment.trim()}>
+          {complete ? '입고완료' : '댓글 등록'}
         </Button>}
       </div>
-    </div>
+    </form>
   </dialog>
 }
