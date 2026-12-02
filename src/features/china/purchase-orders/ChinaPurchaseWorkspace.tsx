@@ -6,9 +6,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/input'
+import { CHINA_DEPARTMENT_ID, verifiedDepartmentWorkParents, workDepartmentId } from '@/lib/company/workforce-management'
 import { chatDateKey, formatChatClock } from '@/lib/inbox/format'
 import { useAuth } from '@/lib/supabase/auth'
 import { cn } from '@/lib/utils'
+import { ChinaWorkSettingsButton, type ChinaPurchaseSettings } from '../ChinaWorkHeader'
 import { ChinaPurchaseDeliveryForm } from './ChinaPurchaseDeliveryForm'
 import { ChinaPurchaseHistoryDialog, ChinaPurchasePhotoDialog } from './ChinaPurchaseHistoryDialog'
 import { ChinaPurchaseOrdersView } from './ChinaPurchaseOrdersView'
@@ -46,7 +48,7 @@ type WorkspaceProps = {
 }
 
 export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: WorkspaceProps) {
-  const { profile } = useAuth()
+  const { profile, session } = useAuth()
   const [params] = useSearchParams()
   const preview = import.meta.env.DEV && params.get('purchasePreview') === '1'
   const today = preview ? previewDate : seoulDateFormat.format(new Date())
@@ -56,7 +58,12 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
   const [deliveryNumber, setDeliveryNumber] = useState(1)
   const [deliveryMessage, setDeliveryMessage] = useState('')
   const [selection, setSelection] = useState<Selection | null>(null)
+  const [settings, setSettings] = useState<ChinaPurchaseSettings>({ recipientIds: [], completionHandlerIds: [] })
   const data = preview ? previewState ?? emptyData : emptyData
+  const actorId = profile?.status === 'active' && session?.user.id === profile.id ? profile.id : undefined
+  const departmentId = workDepartmentId(profile?.departmentId, verifiedDepartmentWorkParents(profile))
+  const canChangeSettings = actorId && audience === 'manager' && departmentId !== CHINA_DEPARTMENT_ID
+  const canComplete = actorId && audience === 'manager' && settings.completionHandlerIds.includes(actorId)
   const requestCount = data.requests.filter(request => request.status === 'pending').length
   const selectedProduct = data.products.find(product => product.id === selection?.productId)
   const selectedRound = selectedProduct?.rounds.find(round => round.id === selection?.roundId)
@@ -131,7 +138,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
   function handleRoundAction(body: string) {
     if (!preview || !previewState || !selectedRound) return
     const roundId = selectedRound.id
-    if (selection?.kind === 'complete' && audience === 'manager') {
+    if (selection?.kind === 'complete' && canComplete) {
       setPreviewState(current => current && ({
         ...current,
         requests: updatePurchaseRequest(current.requests, roundId, 'completed'),
@@ -173,10 +180,11 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
         {previewError && <span role="status" className="text-sm text-danger">예시 발주서를 불러오지 못했습니다.</span>}
       </div>}
       {tab === 'purchase' && <ChinaPurchaseOrdersView data={data} today={today} audience={audience}
+        settingsControl={canChangeSettings && <ChinaWorkSettingsButton actorId={actorId} settings={settings} onSave={setSettings} />}
         onOpenHistory={(product, round) => select('history', product, round)}
         onOpenPhoto={product => select('photo', product)}
         onRequest={canManage ? (product, round) => select('request', product, round) : undefined}
-        onComplete={canManage ? (product, round) => select('complete', product, round) : undefined} />}
+        onComplete={canPreviewActions && canComplete ? (product, round) => select('complete', product, round) : undefined} />}
       {tab === 'outbound' && <ChinaPurchaseDeliveryForm data={data} draft={delivery}
         referenceNumber={canPreviewActions ? 'DN-' + delivery.shippedOn.slice(2).replaceAll('-', '') + '-' + String(deliveryNumber).padStart(2, '0') : undefined}
         onChange={changeDelivery} onRegister={canPreviewActions ? registerDelivery : undefined} message={deliveryMessage} />}

@@ -1,9 +1,8 @@
-import { useMemo, useState, type CSSProperties } from 'react'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Menu } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { ChinaWorkSettingsButton } from '../ChinaWorkHeader'
 import {
   formatPurchaseQuantity, purchaseElapsedDays, purchaseIsOverdue, purchaseRemaining, purchaseShortDate,
   type ChinaPurchaseAudience, type ChinaPurchaseBrand, type ChinaPurchaseData,
@@ -15,6 +14,7 @@ type Props = {
   data: ChinaPurchaseData
   today: string
   audience: ChinaPurchaseAudience
+  settingsControl?: ReactNode
   onOpenHistory: (product: ChinaPurchaseProduct, round?: ChinaPurchaseRound) => void
   onOpenPhoto: (product: ChinaPurchaseProduct) => void
   onRequest?: (product: ChinaPurchaseProduct, round: ChinaPurchaseRound) => void
@@ -49,7 +49,7 @@ function BrandMark({ brand }: { brand?: ChinaPurchaseBrand }) {
   return <span className="china-po-mark" data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code ?? '—'}</span>
 }
 
-export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, onOpenPhoto, onRequest, onComplete }: Props) {
+export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl, onOpenHistory, onOpenPhoto, onRequest, onComplete }: Props) {
   const [mode, setMode] = useState<'all' | 'new'>('all')
   const [brandId, setBrandId] = useState('')
   const [folderId, setFolderId] = useState('')
@@ -161,7 +161,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, 
             )
           })}
         </div>
-        <ChinaWorkSettingsButton />
+        {settingsControl}
       </div>
 
       {!activeFolder && (
