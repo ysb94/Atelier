@@ -25,6 +25,7 @@ export type VisualCategoryStep = {
 export type VisualCategoryWorkflow = {
   approverId?: string
   receivedAt?: string
+  receiptRequired?: boolean
   legacyReceiptPending?: true
   categories: Record<string, VisualCategoryStep>
 }
@@ -60,13 +61,14 @@ export type VisualWorkflowAssignment = VisualRevisionCounts & {
 }
 
 export type VisualWorkflowReview = {
-  role: 'manager' | 'worker' | 'requester'
+  role: 'manager' | 'worker' | 'requester' | 'assignment'
   result: VisualWorkflowEntry | null
   handoff?: VisualWorkflowEntry | null
   previousMiddleCounts?: number[]
   pastAssignments?: { id?: string | null; middle: number; entries: VisualWorkflowEntry[] }[]
   currentCounts?: VisualRevisionCounts
   reviewRounds?: boolean
+  canAssignWorker?: boolean
   entries: VisualWorkflowEntry[]
   assignments: VisualWorkflowAssignment[]
 }

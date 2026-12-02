@@ -161,16 +161,23 @@ async function loadProductStyles(productIds: string[]) {
   const links: LinkRow[] = []
   for (let start = 0; start < productIds.length; start += LINK_QUERY_SIZE) {
     const chunk = productIds.slice(start, start + LINK_QUERY_SIZE)
-    const { data, error } = await getSupabase()
-      .from('sabangnet_product_styles')
-      .select('product_id, style_id, sort_order')
-      .in('product_id', chunk)
-      .order('sort_order', { ascending: true })
-      .order('id', { ascending: true })
-    if (error) {
-      throw storeError(error, '사방넷 M번호 연결을 불러오지 못했습니다.')
-    }
-    links.push(...((data as LinkRow[]) ?? []))
+    links.push(...await fetchAllPages<LinkRow>({
+      concurrency: 1,
+      fetchPage: async (from, to, withCount) => {
+        const { data, error, count } = await getSupabase()
+          .from('sabangnet_product_styles')
+          .select('product_id, style_id, sort_order', withCount ? { count: 'exact' } : undefined)
+          .in('product_id', chunk)
+          .order('sort_order', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+
+        if (error) {
+          throw storeError(error, '사방넷 M번호 연결을 불러오지 못했습니다.')
+        }
+        return { rows: (data as LinkRow[]) ?? [], count }
+      },
+    }))
   }
 
   const styles = await loadStylesByIds(links.map((link) => link.style_id))

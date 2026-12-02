@@ -6,6 +6,7 @@ import { useFeedbackRead } from './use-feedback-read'
 import {
   Fragment,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -14,6 +15,7 @@ import {
   type DragEvent,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
 } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -64,13 +66,14 @@ import { WorkRequestCategoryAssignments } from './WorkRequestCategoryAssignments
 import { VisualWorkRequestDrawer } from './VisualWorkRequestDrawer'
 import { openVisualAttachmentPreview } from './VisualAttachmentPreview'
 import { VisualWorkStatusPill } from './VisualWorkStatusPill'
-import { visualWorkStatusForRequest } from './visual-work-status'
+import { visualWorkStatusesForRequest } from './visual-work-status'
 import { VisualWorkflowNotificationList } from '@/features/settings/MyHomeNotificationList'
 import { useReadVisualWorkflowNotices } from './use-visual-workflow-notices'
 import { VisualFinalApprovalPanel } from './VisualFinalApprovalPanel'
 import { visualFinalApprover, visualFinalPending, workRequestStatusMeta, type VisualFinalAction } from './visual-final-approval'
-import { downloadVisualWorkFile, visualWorkDetail } from './visual-work-detail'
+import { downloadVisualWorkFile, replaceVisualWorkDate, visualWorkDate, visualWorkDetail } from './visual-work-detail'
 import { useAuth } from '@/lib/supabase/auth'
+import { useDepartmentDisplayNameResolver } from '@/lib/company/use-department-display-name'
 import { listBrandDirectory } from '@/lib/supabase/profiles'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { cn, emptyList } from '@/lib/utils'
@@ -388,7 +391,7 @@ function joinPlainText(left: string, right: string) {
   return `${left}\n${right}`
 }
 
-function splitBodyParts(blocks: ContentBlock[]): BodyPart[] {
+function splitBodyParts(blocks: ContentBlock[], editableTail?: TextContentBlock): BodyPart[] {
   const parts: BodyPart[] = []
   let pendingText: TextContentBlock | undefined
   let pendingImages: ImageContentBlock[] = []
@@ -427,8 +430,8 @@ function splitBodyParts(blocks: ContentBlock[]): BodyPart[] {
     pendingImages.push(block)
   }
   flushFlow()
-  if (parts.length === 0) {
-    parts.push({ type: 'flow', text: emptyTextBlock(), images: [] })
+  if (parts.length === 0 || (editableTail && parts.at(-1)?.type === 'file')) {
+    parts.push({ type: 'flow', text: editableTail ?? emptyTextBlock(), images: [] })
   }
   return parts
 }
@@ -1398,6 +1401,7 @@ export function RequestBodyEditor({
   visualAnswer?: VisualAnswerEditorOptions
 }) {
   const editorRef = useRef<HTMLDivElement>(null)
+  const editableTail = useRef<TextContentBlock>(null)
   const visualFileRef = useRef<HTMLInputElement>(null)
   const blocksRef = useRef(blocks)
   const onChangeRef = useRef(onChange)
@@ -1442,7 +1446,10 @@ export function RequestBodyEditor({
     if (files.length) onChangeRef.current(appendFilesToBlocks(blocksRef.current, files, endOffsetY))
   }
 
-  const parts = splitBodyParts(blocks)
+  const compactAnswer = visualAnswer?.singleLine
+  const expandedVisualText = Boolean(visualTitle || (visualAnswer && !compactAnswer))
+  if (expandedVisualText && !editableTail.current) editableTail.current = emptyTextBlock()
+  const parts = currentParts()
   const onlyEmptyText =
     parts.length === 1 &&
     parts[0]?.type === 'flow' &&
@@ -1454,7 +1461,26 @@ export function RequestBodyEditor({
   }
 
   function currentParts() {
-    return splitBodyParts(blocksRef.current)
+    return splitBodyParts(blocksRef.current, expandedVisualText ? editableTail.current ?? undefined : undefined)
+  }
+
+  function focusBlankSpace(event: MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    const { currentTarget, target } = event
+    if (!(target instanceof HTMLElement)) return
+    const frame = target.closest<HTMLElement>('[data-flow-frame]')
+    if (target !== currentTarget && target !== frame) return
+    const selection = window.getSelection()
+    if (selection?.toString()) return
+    const editable = frame?.querySelector<HTMLElement>('[data-text-id]')
+      ?? Array.from(currentTarget.querySelectorAll<HTMLElement>('[data-text-id]')).at(-1)
+    if (!editable) return
+    editable.focus({ preventScroll: true })
+    const range = document.createRange()
+    range.selectNodeContents(editable)
+    range.collapse(false)
+    selection?.removeAllRanges()
+    selection?.addRange(range)
   }
 
   function updateFlowText(flowIndex: number, text: string, previewHtml?: string) {
@@ -1754,7 +1780,7 @@ export function RequestBodyEditor({
   return (
     <div role={visualTitle ? 'group' : undefined} aria-label={visualTitle}
       className={cn('space-y-2', visualTitle && 'rounded-xl border border-border bg-card p-5 shadow-sm sm:p-7',
-      visualAnswer && 'relative min-h-8 space-y-0 pr-9')}>
+      compactAnswer && 'relative min-h-8 space-y-0 pr-9')}>
       {visualAnswer ? visualAnswer.control : visualTitle ? <h2 className="text-sm font-semibold">{visualTitle}</h2> : (
       <span className="flex items-center gap-1 text-sm font-medium">
         요청 내용 <span className="text-danger">*</span>
@@ -1765,16 +1791,19 @@ export function RequestBodyEditor({
 
       <div
         ref={editorRef}
+        data-visual-writing-surface={expandedVisualText || undefined}
         className={cn(
           'relative min-h-72 rounded-md border border-border bg-card px-4 py-4',
-          visualTitle && 'min-h-80 border-0 px-0 sm:min-h-96',
-          visualTitle && leading && 'min-h-16 py-1 sm:min-h-16',
-          visualAnswer && 'min-h-7 border-0 bg-transparent p-0',
+          expandedVisualText && 'min-h-80 cursor-text border-0 px-0 sm:min-h-96',
+          visualTitle && leading && 'min-h-[6.67rem] sm:min-h-32',
+          visualAnswer && 'border-0 bg-transparent',
+          compactAnswer && 'min-h-7 p-0',
           mediaOnly && 'min-h-0',
           isDraggingFiles && 'border-primary bg-primary/5',
           moving?.active && 'select-none',
           error && 'border-danger',
         )}
+        onClick={expandedVisualText ? focusBlankSpace : undefined}
         onDragEnter={(event) => {
           event.preventDefault()
           if (!movingRef.current?.active && event.dataTransfer.types.includes('Files')) {
@@ -1789,12 +1818,6 @@ export function RequestBodyEditor({
         onDrop={handleDrop}
       >
         {guide?.length ? <ul className="mb-3 list-inside list-disc text-xs leading-6 text-muted-foreground">{guide.map((item) => <li key={item}>{item} :</li>)}</ul> : null}
-        {visualTitle && !leading && onlyEmptyText ? (
-          <button type="button" className="absolute left-1/2 top-1/2 z-10 flex w-max max-w-full -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-md p-3 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary" onClick={() => visualFileRef.current?.click()} aria-label={`${visualTitle} 파일 추가`}>
-            <Paperclip className="size-5" />
-            파일을 끌어 놓거나 버튼을 눌러 첨부하세요.
-          </button>
-        ) : null}
         {parts.map((part, index) => {
           if (part.type === 'file') {
             return (
@@ -1891,11 +1914,11 @@ export function RequestBodyEditor({
         ) : null}
       </div>
       {fileLabel ? (
-        <div className={cn('flex justify-end', visualAnswer && 'absolute right-0 top-0')}>
-          <input ref={visualFileRef} type="file" multiple className="sr-only" aria-label={`${fileLabel} 첨부 파일`} onChange={(event) => { appendFilesRef.current(Array.from(event.target.files ?? [])); event.target.value = '' }} />
-          <Button type="button" variant="ghost" size={visualAnswer ? 'icon' : 'sm'}
+        <div className={cn('flex justify-end', compactAnswer && 'absolute right-0 top-0')}>
+          <input ref={visualFileRef} type="file" multiple tabIndex={-1} className="sr-only" aria-label={`${fileLabel} 첨부 파일`} onChange={(event) => { appendFilesRef.current(Array.from(event.target.files ?? [])); event.target.value = '' }} />
+          <Button type="button" variant="ghost" size={compactAnswer ? 'icon' : 'sm'}
             aria-label={visualAnswer ? `${fileLabel} 파일 추가` : undefined} title={visualAnswer ? `${fileLabel} 파일 추가` : undefined}
-            onClick={() => visualFileRef.current?.click()}><Paperclip className="size-3.5" />{!visualAnswer && '파일 추가'}</Button>
+            onClick={() => visualFileRef.current?.click()}><Paperclip className="size-3.5" />{!compactAnswer && '파일 추가'}</Button>
         </div>
       ) : (
       <p className="text-xs text-muted-foreground">
@@ -1975,7 +1998,7 @@ function RequestTitleAndDue({
   )
 }
 
-function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error, requestKey, categories, lockCategories = false, visualValues, onVisualChange }: {
+function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error, requestKey, categories, categoriesRequired, categoryError, lockCategories = false, visualValues, onVisualChange }: {
   blocks: ContentBlock[]
   onChange: (blocks: ContentBlock[]) => void
   brandPicker: ReactNode
@@ -1983,10 +2006,13 @@ function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error,
   error?: string
   requestKey: string
   categories: VisualCategory[]
+  categoriesRequired: boolean
+  categoryError?: string
   lockCategories?: boolean
   visualValues?: VisualRequestValues
   onVisualChange: (values: VisualRequestValues) => void
 }) {
+  const categoryErrorId = useId()
   const sections = splitVisualSections(blocks)
   for (const category of visualValues?.categories ?? []) {
     if (!sections.has(category.id)) sections.set(category.id, [])
@@ -2009,8 +2035,11 @@ function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error,
     <div className="space-y-6">
       <div className="space-y-5 border-t border-border pt-6">
         {brandPicker}
-        <fieldset className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
-          <legend className="float-left mr-5 py-0.5 text-xs text-muted-foreground">분류</legend>
+        <fieldset aria-invalid={categoryError ? true : undefined} aria-describedby={categoryError ? categoryErrorId : undefined}
+          className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
+          <legend className="float-left mr-5 py-0.5 text-xs text-muted-foreground">
+            분류{categoriesRequired && <><span aria-hidden="true" className="ml-1 text-danger">*</span><span className="sr-only"> 필수</span></>}
+          </legend>
           {visibleCategories.filter(category => !lockCategories || sections.has(category.id)).map((category) => (
             <label key={category.id} className="flex cursor-pointer items-center gap-1.5 text-xs">
               <input type="checkbox" className="size-3.5 accent-primary" disabled={lockCategories} checked={sections.has(category.id)} onChange={(event) => {
@@ -2024,6 +2053,7 @@ function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error,
               {category.label}
             </label>
           ))}
+          {categoryError && <p id={categoryErrorId} role="alert" className="w-full text-xs text-danger">{categoryError}</p>}
         </fieldset>
       </div>
       {beforeMain}
@@ -2064,10 +2094,12 @@ function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error,
   )
 }
 
+type RequestFormErrors = FormErrors & { categories?: string }
+
 type FormDraft = {
   values: FormValues
   formBrandId: string
-  errors: FormErrors
+  errors: RequestFormErrors
   hasEdited: boolean
   baseRevision?: number
 }
@@ -2157,6 +2189,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   const {requests,setRequests,currentWorkByMember,setCurrentWorkByMember,workTimeByKey,setWorkTimeByKey,teamMembers}=storage
   const navigate = useNavigate()
   const tabActive = useWorkspaceTabActivity()
+  const resolveDepartmentName = useDepartmentDisplayNameResolver(tabActive && profile?.status === 'active')
   const navigationActiveRef = useRef(false)
   useEffect(() => {
     navigationActiveRef.current = tabActive
@@ -2191,7 +2224,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   const [completedFrom, setCompletedFrom] = useState(() => dateFromToday(-30))
   const [completedTo, setCompletedTo] = useState(() => dateFromToday(0))
   const [values, setValues] = useState<FormValues>(createEmptyValues)
-  const [errors, setErrors] = useState<FormErrors>({})
+  const [errors, setErrors] = useState<RequestFormErrors>({})
   const [hasEdited, setHasEdited] = useState(false)
   const [flashMessage, setFlashMessage] = useState<string | null>(null)
   const finalApproval = useMutation({
@@ -2221,9 +2254,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   const [reviewConfirmId, setReviewConfirmId] = useState<string | null>(null)
   const [workClock, setWorkClock] = useState(() => Date.now())
 
-  const currentDepartment = profile?.departmentName
-    ? departmentDisplayName(profile.departmentName)
-    : '현재 부서'
+  const currentDepartment = departmentDisplayName(resolveDepartmentName(profile?.departmentName ?? profile?.departmentId) ?? '현재 부서')
   const viewRole = resolveWorkRequestViewRole(
     owner,
     profile?.departmentName,
@@ -2410,7 +2441,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
 
   function departmentLabel(value: string) {
     if (value === LOCAL_CURRENT_DEPARTMENT) return currentDepartment
-    return departmentDisplayName(value)
+    return departmentDisplayName(resolveDepartmentName(value) ?? value)
   }
 
   function memberLabel(value: string) {
@@ -2466,8 +2497,8 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
     goToView({ type: 'cancelForm' })
   }
 
-  function validate(): FormErrors {
-    const nextErrors: FormErrors = {}
+  function validate(): RequestFormErrors {
+    const nextErrors: RequestFormErrors = {}
     if (!values.title.trim()) nextErrors.title = '요청 제목을 입력하세요.'
     if (!values.dueDate) nextErrors.dueDate = '희망 마감일을 선택하세요.'
     const hasVisualFields = values.visualRequest?.categories.some(category => Object.values(category.fields).some(value => value.trim()))
@@ -2475,8 +2506,14 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
       nextErrors.blocks = '요청 내용을 입력하거나 이미지를 넣어 주세요.'
     }
     if (owner === 'design') {
-      if (visualSettings.isPending || visualSettings.isError || !visualSettings.data?.available) nextErrors.blocks = '분류 설정의 서버 연결을 확인한 뒤 다시 등록해 주세요.'
+      if (visualSettings.isPending || visualSettings.isError || !visualSettings.data?.available) {
+        nextErrors.blocks = '분류 설정의 서버 연결을 확인한 뒤 다시 등록해 주세요.'
+        return nextErrors
+      }
       const sections = splitVisualSections(values.blocks)
+      if (!editingRequest && !visualCategories.some(category => category.enabled && sections.has(category.id))) {
+        nextErrors.categories = '분류를 하나 이상 선택해 주세요.'
+      }
       for (const category of visualCategories.filter(item => sections.has(item.id))) {
         const answers = values.visualRequest?.categories.find(item => item.id === category.id)?.fields ?? {}
         const fields = editingRequest?.categoryAssignments?.find(item => item.categoryId === category.id)?.formFields ?? category.fields
@@ -3027,7 +3064,8 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 {request.owner === 'design' && !['cancelled', 'rejected'].includes(request.status)
-                  ? <VisualWorkStatusPill status={visualWorkStatusForRequest(request.status)} />
+                  ? visualWorkStatusesForRequest(request.status, Object.values(request.visualCategoryWorkflow?.categories ?? {}))
+                    .map(status => <VisualWorkStatusPill key={status} status={status} />)
                   : <Badge variant={status.variant}>{request.owner === 'design' && request.status === 'cancelled' ? '삭제' : status.label}</Badge>}
                 <Badge variant={isBrandUndecided(request) ? 'warning' : 'muted'}>
                   {brandLabelForRequest(request, brands)}
@@ -3309,7 +3347,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
     {requestFeedback}
     {!personal && owner === 'design' && visualSettings.data?.categoryWorkflowAvailable && <VisualWorkflowNotificationList />}
     {!personal && <DepartmentWorkBoard owner={owner} activeSupervisorIds={activeSupervisorIds}
-      finalApprovalEnabled={finalApprovalEnabled} directoryMembers={storage.directoryMembers} feedbackEnabled={!detailId} />}
+      finalApprovalEnabled={finalApprovalEnabled} directoryMembers={storage.directoryMembers} visualCategories={visualCategories} feedbackEnabled={!detailId} />}
     {personal && storage.loading && <p role="status" className="p-4 text-sm text-muted-foreground">요청 상세를 불러오는 중...</p>}
     {storage.error && <div role="alert" className="flex flex-wrap items-center gap-2 p-4 text-danger">
       {storage.error}
@@ -4405,11 +4443,11 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
               } })
             }}>{children}</VisualInlineMain> : undefined}
           renderDueDate={editableDetails && (canManageSelected || canEditOwnFields) ? children => <VisualInlineValue
-            label="마감 날짜" value={dueDate.slice(0, 10)} disabled={storage.saving}
+            label="마감 날짜" value={visualWorkDate(dueDate)?.isoDate ?? ''} disabled={storage.saving}
             renderInput={(value, setValue) => <Input aria-label="마감 날짜" className="min-w-0 px-1.5 text-xs" type="date" value={value}
               disabled={storage.saving} onChange={event => setValue(event.target.value)} />}
             save={value => {
-              const date = value + dueDate.slice(10)
+              const date = replaceVisualWorkDate(dueDate, value)
               return saveVisualEdit(canManageSelected ? { confirmedDueDate: date } : { values: { ...selectedRequest.values, dueDate: date } })
             }}>{children}</VisualInlineValue> : undefined}
           renderBrand={editableDetails && (canEditOwnFields || (canManageSelected && isBrandUndecided(selectedRequest))) && brands.length > 0
@@ -4483,8 +4521,15 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
               ...(editingRequest?.categoryAssignments ?? []).filter(saved => !visualCategories.some(category => category.id === saved.categoryId)).map(saved => ({ id: saved.categoryId, label: saved.label, enabled: false, assigneeId: saved.assigneeId, fields: saved.formFields ?? [] })),
             ]}
             visualValues={values.visualRequest}
+            categoriesRequired={!editingRequest}
+            categoryError={errors.categories}
             lockCategories={Boolean(editingRequest && editingRequest.status !== 'requested')}
-            onVisualChange={(visual) => updateValue('visualRequest', visual)}
+            onVisualChange={(visual) => {
+              updateValue('visualRequest', visual)
+              if (errors.categories && visual.categories.some(selected => visualCategories.some(category => category.enabled && category.id === selected.id))) {
+                setErrors(({ categories: _categoryError, ...remaining }) => remaining)
+              }
+            }}
             blocks={values.blocks}
             onChange={(blocks) => updateValue('blocks', blocks)}
             error={errors.blocks}
@@ -4590,7 +4635,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
             </Button>
             <Button type="submit" disabled={storage.saving || (owner === 'design' && (visualSettings.isPending || visualSettings.isError || !visualSettings.data?.available))}>
               {editingRequest ? '수정 내용 저장' : internal
-                ? owner === 'design' && values.visualRequest?.categories.length ? '업무 등록' : '업무 등록 · 바로 시작'
+                ? owner === 'design' ? '업무 등록' : '업무 등록 · 바로 시작'
                 : '작업 요청 등록'}
             </Button>
           </div>

@@ -16,7 +16,6 @@ import {
   saveMemberDepartment,
   saveMemberDepartmentAssignments,
   listBrandDirectory,
-  listDepartments,
   listManageableProfiles,
   listPersonnelTitles,
   type PersonnelTitle,
@@ -32,6 +31,7 @@ import {
 } from '@/lib/company/capabilities'
 import { personNameError } from '@/lib/company/person-name'
 import { departmentDisplayName, departmentGroups, departmentLabels, departmentOrganizationName, organizationPartName, profileDepartmentLabel } from '@/lib/company/department-organization'
+import { departmentDirectoryQuery } from '@/lib/company/use-department-display-name'
 import { NEW_EMPLOYEES_HREF } from '@/features/org/new-employee-access'
 import { isPreviewProfile } from '@/lib/company/profile-preview'
 import { usePagePreview } from '@/lib/company/page-preview-context'
@@ -281,16 +281,17 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
     && (hasPermission(me, 'permissions.manage') || (me?.permissionMode === 'legacy' && me.isAdmin))
   const canEditAssignment = safeSession && canEditOrgAssignment(me)
   const canSaveDepartment = canManageMembers && canEditAssignment && !preview?.active
-  const canViewMemberList = canViewMembers(me)
+  const directory = departmentDirectoryQuery(false, me, session?.user.id)
+  const canViewMemberList = directory.enabled && canViewMembers(me)
+  const profilesKey = ['manageable-profiles', ...directory.queryKey.slice(2)]
 
   const profilesQuery = useQuery({
-    queryKey: ['manageable-profiles'],
+    queryKey: profilesKey,
     queryFn: listManageableProfiles,
     enabled: canViewMemberList,
   })
   const departmentsQuery = useQuery({
-    queryKey: ['departments', 'all'],
-    queryFn: () => listDepartments(false),
+    ...directory,
     enabled: canViewMemberList,
   })
   const brandsQuery = useQuery({
@@ -329,7 +330,7 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   const labels = useMemo(() => departmentLabels(departments), [departments])
   const assignmentOptions = useMemo(() => departments.map(department => ({
-    id: department.id, name: labels.get(department.id) ?? department.name, isActive: department.isActive,
+    id: department.id, name: labels.get(department.id) ?? departmentDisplayName(department), isActive: department.isActive,
   })), [departments, labels])
   async function refreshAssignments() {
     await Promise.all(['manageable-profiles', 'orgChartMembers', 'employee-roster', 'workforce-management'].map(key =>
@@ -340,7 +341,7 @@ export function MembersPage({ embedded = false }: { embedded?: boolean } = {}) {
   async function saveAssignments(changes: MemberDepartmentChange[]) {
     await saveMemberDepartmentAssignments(changes)
     const byProfile = new Map(changes.map(change => [change.profileId, change]))
-    queryClient.setQueryData<Profile[]>(['manageable-profiles'], current => current?.map(member => {
+    queryClient.setQueryData<Profile[]>(profilesKey, current => current?.map(member => {
       const change = byProfile.get(member.id)
       if (!change) return member
       const department = departments.find(item => item.id === change.departmentId)
@@ -592,10 +593,10 @@ export function canManageCompanyDepartments(profile: Profile | null, sessionUser
 export function CompanyDepartmentsPanel() {
   useRenderWatch('CompanyDepartmentsPanel')
   const { profile, session } = useAuth()
-  const canManage = canManageCompanyDepartments(profile, session?.user.id)
+  const directory = departmentDirectoryQuery(false, profile, session?.user.id)
+  const canManage = directory.enabled && canManageCompanyDepartments(profile, session?.user.id)
   const departments = useQuery({
-    queryKey: ['departments', 'all'],
-    queryFn: () => listDepartments(false),
+    ...directory,
     enabled: canManage,
   })
   if (!canManage) return null

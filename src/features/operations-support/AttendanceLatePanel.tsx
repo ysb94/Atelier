@@ -11,8 +11,9 @@ import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/Works
 import { operationWriteFeedback, useInitialReadFailure, useOperationRefresh } from './operation-feedback'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
-import { canEditOrgAssignment } from '@/lib/company/capabilities'
+import { canManageAttendanceIncidents } from '@/lib/company/capabilities'
 import { useAuth } from '@/lib/supabase/auth'
+import { listPermissionGrants } from '@/lib/supabase/permission-grants'
 import { attendanceIncidentConfirmationKey, attendanceIncidentQueryKey, confirmAttendanceIncident, saveAttendanceIncidentAdjustment, useAttendanceIncidentAdjustments, useAttendanceIncidentConfirmations, type AttendanceIncidentAdjustment, type AttendanceIncidentKind } from '@/lib/supabase/attendance-incident-adjustments'
 import { AttendanceIncidentEditDialog } from './AttendanceIncidentEditDialog'
 import { listCompanyAttendanceClocks, listCompanyDeferredClockOuts, type CompanyAttendanceClock, type CompanyDeferredClockOut } from '@/lib/supabase/attendance-clocks'
@@ -74,10 +75,20 @@ export function AttendanceLatePanel({ directory, schedules, initialKind = 'all',
   onKindChange?: (kind: CheckKind) => void
 }) {
   useRenderWatch('AttendanceLatePanel')
-  const { profile } = useAuth()
-  const canEdit = canEditOrgAssignment(profile)
+  const { profile, session } = useAuth()
+  const actor = profile?.id === session?.user.id ? profile : null
   const queryClient = useQueryClient()
   const active = useWorkspaceTabActivity()
+  const department = directory.departments.find(item => item.id === actor?.departmentId)
+  const canEditFromProfile = canManageAttendanceIncidents(actor, department)
+  const directGrants = useQuery({
+    queryKey: ['attendance-incident-permission', actor?.id, actor?.companyId],
+    queryFn: listPermissionGrants,
+    enabled: active && !directory.loading && !canEditFromProfile && actor?.permissionMode === 'legacy'
+      && actor.status === 'active' && Boolean(actor.companyId),
+  })
+  const canEdit = canEditFromProfile || Boolean(actor && directGrants.data && !directGrants.isError
+    && canManageAttendanceIncidents({ ...actor, permissionMode: 'assigned', permissionGrants: directGrants.data }, department))
   const today = localDateKey(new Date())
   const nowMinutes = seoulNowMinutes()
   const [month, setMonth] = useState(today.slice(0, 7))

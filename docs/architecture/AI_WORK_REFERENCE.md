@@ -36,6 +36,7 @@
 - 목록 상태는 `StatusPill`, 진행률은 `SegmentProgress`, 짧은 꼬리표는 `Badge`를 사용한다.
 - 입력·선택·여러 줄 입력·버튼은 `src/components/ui`의 `Input`·`Select`·`Textarea`·`Button`을 사용한다. 선택 상자 화살표는 공용 CSS를 따른다.
 - 카드는 `Card` 또는 `rounded-xl border border-border bg-card shadow-sm`을 사용한다. 자체 색 체계가 필요한 화면(출퇴근 달력, 연출컷 스튜디오 등)의 별도 CSS는 해당 화면으로 한정한다.
+- 직원 명단·부서 선택의 표시명은 `createDepartmentDisplayNameResolver`를 통해 현재 조직의 부서와 업무 파트로 표시한다. 조직 조회가 필요한 화면에서는 `useDepartmentDisplayNameResolver`로 공용 부서 캐시를 사용하고, 채팅 직원 선택에는 `useChatDirectory`를 사용한다. 소속·저장·권한은 직원과 부서 UUID를 기준으로 처리한다.
 
 ## 업무 알림
 

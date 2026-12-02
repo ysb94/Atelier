@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { hasPermission, type PermissionGrant, type PermissionCode } from './permissions'
-import { canManagePersonnel, canEditOrgAssignment, canViewDraftsByOwner, isCompanyManager, isCompanyReviewer, hasCapability, brandStorageRoot, inferCapabilityFromDepartment, uniqueCapabilities } from './capabilities'
+import { canManageAttendanceIncidents, canManagePersonnel, canEditOrgAssignment, canViewDraftsByOwner, isCompanyManager, isCompanyReviewer, hasCapability, brandStorageRoot, inferCapabilityFromDepartment, uniqueCapabilities } from './capabilities'
 import { resolveWorkRequestViewRole, WORK_REQUEST_DEPARTMENT_IDS } from '../../features/work-requests/work-request-form-config'
-import { RELEASE_COMPANY_ID } from './release-access'
+import { RELEASE_COMPANY_ID, RELEASE_OPERATIONS_ID } from './release-access'
 import { canPreviewProfile, initialPreview, previewProfile } from './profile-preview'
 import type { Profile } from '../supabase/profiles'
 import { hasAssignedPermission } from '../../../supabase/functions/_shared/assigned-permission'
@@ -13,6 +13,19 @@ const logisticsDepartmentId = WORK_REQUEST_DEPARTMENT_IDS.logistics
 const base = { id: 'employee', email: 'employee@invalid', status: 'active', companyId, position: '사원', jobGrade: '사원', departmentName: '디자인팀', departmentId: designDepartmentId, departmentPersonnelScope: null, isAdmin: false, capabilities: [], memberships: [], permissionGrants: [] } as unknown as Profile
 const grants = (...permissions: PermissionCode[]): PermissionGrant[] => permissions.map(permission => ({ permission, scopeKind: 'company', scopeId: companyId }))
 const enabled = { ...base, permissionGrants: grants('work.manage','org.manage','personnel.manage','drafts.read','company.review','preview.use','data.planning') }
+const operations = { ...base, departmentId: RELEASE_OPERATIONS_ID, departmentName: '부서 이름 변경' }
+const operationsDepartment = { id: RELEASE_OPERATIONS_ID, companyId, isActive: true }
+assert.equal(canManageAttendanceIncidents(operations,operationsDepartment),true)
+assert.equal(canEditOrgAssignment(operations),false,'근태 판정 권한이 조직 수정 권한을 열지 않음')
+assert.equal(canManageAttendanceIncidents(enabled),true)
+assert.equal(canManageAttendanceIncidents({ ...base, permissionGrants: grants('attendance.manage') }),false)
+assert.equal(canManageAttendanceIncidents({ ...base, departmentName: '운영지원팀' },operationsDepartment),false)
+assert.equal(canManageAttendanceIncidents({ ...operations, status: 'disabled' },operationsDepartment),false)
+assert.equal(canManageAttendanceIncidents({ ...operations, companyId: 'company-b' },operationsDepartment),false)
+assert.equal(canManageAttendanceIncidents(operations,{ ...operationsDepartment, isActive: false }),false)
+assert.equal(canManageAttendanceIncidents({ ...operations, permissionMode: 'legacy', permissionGrants: grants('org.manage') }),false)
+assert.equal(canManageAttendanceIncidents({ ...base, permissionMode: 'legacy', permissionGrants: [{ ...grants('org.manage')[0], id: 'stored-grant' }] }),true)
+assert.equal(canManageAttendanceIncidents(null,operationsDepartment),false)
 for (const position of ['사원','팀장','이사','대표이사']) for (const jobGrade of ['사원','과장','부장']) {
   const plain = { ...base, position, jobGrade, email: 'dev@atelier.local', isAdmin: true, departmentName: '운영지원팀', departmentPersonnelScope: 'members' as const }
   for (const check of [isCompanyManager,canManagePersonnel,canEditOrgAssignment,canViewDraftsByOwner,isCompanyReviewer]) assert.equal(check(plain),false,'직책·직급·이메일·소속·기존 관리자 값으로 자동 권한 금지')
