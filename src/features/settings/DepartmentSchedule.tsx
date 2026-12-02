@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/lib/supabase/auth'
+import { useDepartmentDisplayNameResolver } from '@/lib/company/use-department-display-name'
 import { listDepartmentAbsences } from '@/lib/supabase/department-schedule'
 import { sharedReadPolicy, readPollInterval } from '@/lib/query/shared-read-policy'
 import { emptyList } from '@/lib/utils'
@@ -12,6 +13,7 @@ export function useDepartmentSchedule(month: string, visible: boolean, active: b
   const { session, profile } = useAuth()
   const authorized = Boolean(session?.user.id && profile?.id === session.user.id && profile?.status === 'active' && profile?.companyId && profile?.departmentId)
   const enabled = authorized && visible && active
+  const resolveDepartmentName = useDepartmentDisplayNameResolver(authorized && active)
   const query = useQuery({
     queryKey: ['company-leave-requests', session?.user.id, 'department-schedule', profile?.companyId, profile?.departmentId, month],
     queryFn: () => listDepartmentAbsences(month), ...sharedReadPolicy, enabled,
@@ -19,7 +21,8 @@ export function useDepartmentSchedule(month: string, visible: boolean, active: b
   })
   const rows = authorized && visible && !query.isError && query.data?.ready ? query.data.rows : emptyList<DepartmentAbsence>()
   const entries = useMemo(() => departmentAbsenceIndex(rows, month, search), [rows, month, search])
-  return { entries, authorized, department: profile?.departmentName || '같은 부서', loading: enabled && query.isPending,
+  const department = resolveDepartmentName(profile?.departmentName ?? profile?.departmentId) ?? '같은 부서'
+  return { entries, authorized, department, loading: enabled && query.isPending,
     failed: enabled && query.isError, pending: enabled && query.data?.ready === false, fetching: query.isFetching, refresh: query.refetch }
 }
 type Schedule = ReturnType<typeof useDepartmentSchedule>

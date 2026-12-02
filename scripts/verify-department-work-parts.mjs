@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
+import { createDepartmentDisplayNameResolver } from '../src/lib/company/department-organization.ts'
 
 const company = 'a0000000-0000-4000-8000-000000000001'
 const otherCompany = 'a0000000-0000-4000-8000-000000000002'
@@ -80,6 +81,19 @@ try {
   assert.equal(created.is_active, false)
   assert.equal(created.name, `업무 파트 ${newPart}`)
   assert.deepEqual((await db.query('select department_id from public.department_assignments')).rows, [{ department_id: bag }])
+  const labelRecords = [await getDepartment(bag), await getDepartment(md), created].map(row => ({
+    id: row.id,
+    name: row.name,
+    organizationGroup: row.organization_group,
+    organizationPart: row.organization_part,
+  }))
+  const display = createDepartmentDisplayNameResolver(labelRecords)
+  assert.equal(display('기획팀_[BAG]'), '기획팀 · 가방')
+  assert.equal(display(created.name), 'MD Team · AMD')
+  assert.equal(display(newPart), 'MD Team · AMD')
+  assert.equal(display('기획팀_[APPAREL]'), '기획팀 · APPAREL')
+  assert.equal(display(`업무 파트 ${foreignDepartment}`), '부서명 확인 필요')
+  assert.equal(display(null), null)
   console.log('department work parts verify: legacy IDs, company and editor access, duplicate names, concurrent edits, and persistent display fields')
 } finally {
   await db.close()

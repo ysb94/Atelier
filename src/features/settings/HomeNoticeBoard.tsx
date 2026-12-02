@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Input, Textarea, Select } from '@/components/ui/input'
@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/supabase/auth'
 import { hasPermission } from '@/lib/company/permissions'
 import { companyNoticePhase } from '@/lib/company/company-notices'
 import { isPreviewProfile } from '@/lib/company/profile-preview'
+import { createDepartmentDisplayNameResolver } from '@/lib/company/department-organization'
 import {
   deleteCompanyNotice,
   listCompanyNotices,
@@ -29,7 +30,7 @@ export function HomeNoticeBoard({
     queryFn: () => listCompanyNotices(kind),
   })
   const namedDepartment = useQuery({
-    queryKey: ['departments', 'notice-board', profile?.departmentName ?? ''],
+    queryKey: ['departments', 'active'],
     queryFn: () => listDepartments(),
     enabled: kind === 'department',
   })
@@ -39,7 +40,8 @@ export function HomeNoticeBoard({
     ?? null
   const allowedDepartments = (namedDepartment.data ?? []).filter(department => department.id === ownDepartmentId || hasPermission(profile,'notice.department.write','department',department.id) || hasPermission(profile,'notice.department.delete','department',department.id))
   const departmentId = allowedDepartments.find(department => department.id === selectedDepartment)?.id ?? ownDepartmentId ?? allowedDepartments[0]?.id ?? null
-  const departmentName = allowedDepartments.find(department => department.id === departmentId)?.name ?? profile?.departmentName?.trim() ?? '대상 부서'
+  const resolveDepartmentName = useMemo(() => createDepartmentDisplayNameResolver(namedDepartment.data), [namedDepartment.data])
+  const departmentName = resolveDepartmentName(allowedDepartments.find(department => department.id === departmentId)?.name ?? profile?.departmentName) ?? '대상 부서'
   const canDelete = hasPermission(profile,'notice.department.delete','department',departmentId)
   const canRegister = kind === 'department'
     && hasPermission(profile, 'notice.department.write', 'department', departmentId)
@@ -112,7 +114,7 @@ export function HomeNoticeBoard({
 
   return (
     <section className="space-y-3" aria-label={kind === 'company' ? '회사 공지' : '부서 공지'}>
-      {kind === 'department' && allowedDepartments.length > 1 && <label className="block max-w-sm text-sm">공지 대상 부서<Select value={departmentId ?? ''} onChange={event => { setSelectedDepartment(event.target.value); resetForm() }}>{allowedDepartments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</Select></label>}
+      {kind === 'department' && allowedDepartments.length > 1 && <label className="block max-w-sm text-sm">공지 대상 부서<Select value={departmentId ?? ''} onChange={event => { setSelectedDepartment(event.target.value); resetForm() }}>{allowedDepartments.map(department => <option key={department.id} value={department.id}>{resolveDepartmentName(department.id)}</option>)}</Select></label>}
       {canRegister ? (
         <form
           className="space-y-3 rounded-xl border border-border bg-card px-5 py-4 shadow-sm"

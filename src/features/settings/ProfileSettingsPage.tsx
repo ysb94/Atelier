@@ -15,6 +15,7 @@ import {
 import { useAuth } from '@/lib/supabase/auth'
 import { capabilityLabel } from '@/lib/company/capabilities'
 import { usePagePreview } from '@/lib/company/page-preview-context'
+import { useDepartmentDisplayNameResolver } from '@/lib/company/use-department-display-name'
 import { Fragment, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useRenderWatch } from '@/lib/diagnostics'
@@ -85,6 +86,7 @@ function ProfileSettingsContent() {
   const active = useWorkspaceTabActivity()
   const [searchParams, setSearchParams] = useSearchParams()
   const part = personalPart(searchParams.get('part'))
+  const resolveDepartmentName = useDepartmentDisplayNameResolver(active && part === 'profile' && profile?.status === 'active')
   const handoverId = searchParams.get(DEPARTURE_HANDOVER_PARAM)
   const handoverLink = handoverId && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(handoverId) ? handoverId : null
   const canViewPersonalPart = (name: PersonalPart) => releasePersonalPart(release.profile, name, release.approver)
@@ -199,7 +201,7 @@ function ProfileSettingsContent() {
               <div className="space-y-1.5">
                 <p className="text-sm font-medium">팀</p>
                 <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm">
-                  {profile?.departmentName || '팀 미정'}
+                  {resolveDepartmentName(profile?.departmentName ?? profile?.departmentId) ?? '팀 미정'}
                 </p>
               </div>
               <div className="space-y-1.5">

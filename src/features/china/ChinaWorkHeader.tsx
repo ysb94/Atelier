@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { Bell, PackageCheck, Settings, X } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
@@ -7,8 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EmployeeDirectoryColumns } from '@/components/ui/employee-directory-columns'
 import { Input } from '@/components/ui/input'
-import { chatKeys } from '@/features/chat/use-chat'
-import { listChatDirectory } from '@/lib/supabase/chat'
+import { useChatDirectory } from '@/features/chat/use-chat'
 
 export function ChinaWorkHeader() {
   return <PageHeader title="중국 업무" description="같은 상품의 샘플 회차를 한 묶음으로 표시합니다. 발송하면 기획안 회차에 발송일이 남습니다." />
@@ -47,11 +45,7 @@ function ChinaWorkSettingsDialog({ actorId, settings, onSave, onClose }: Setting
   const [scope, setScope] = useState<keyof ChinaPurchaseSettings>('recipientIds')
   const [selection, setSelection] = useState(settings)
   const [search, setSearch] = useState('')
-  const directory = useQuery({
-    queryKey: [...chatKeys.directory, actorId],
-    queryFn: listChatDirectory,
-    retry: false,
-  })
+  const directory = useChatDirectory(true, { actorId, retry: false })
   const people = directory.data ?? []
   const selected = people.filter(person => selection[scope].includes(person.profileId))
   const searchTerm = search.trim().toLocaleLowerCase()

@@ -1,13 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EmployeeDirectoryColumns } from '@/components/ui/employee-directory-columns'
 import { Input, Select, Textarea } from '@/components/ui/input'
-import { chatKeys } from '@/features/chat/use-chat'
+import { useChatDirectory } from '@/features/chat/use-chat'
 import { formatChatPerson } from '@/lib/inbox/format'
-import { listChatDirectory } from '@/lib/supabase/chat'
 import { personalWorkErrorMessage } from '@/lib/supabase/personal-work'
 import { cn } from '@/lib/utils'
 
@@ -34,9 +32,7 @@ export function MyWorkFeedbackDialog({ actorId, settings, cardTitle, recipientId
   const attempt = useRef<{ id: string; recipient: string; note: string }>(null)
   const inFlight = useRef(false)
   const needsDirectory = settings || !fixedReviewer
-  const directory = useQuery({
-    queryKey: [...chatKeys.directory, actorId], queryFn: listChatDirectory, enabled: Boolean(actorId) && needsDirectory, retry: false,
-  })
+  const directory = useChatDirectory(Boolean(actorId) && needsDirectory, { actorId, retry: false })
   const people = directory.data ?? []
   const available = people.filter(person => recipientIds.includes(person.profileId))
   const reviewerId = fixedReviewer?.id ?? available.find(person => person.profileId === recipient)?.profileId

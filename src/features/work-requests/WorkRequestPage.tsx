@@ -71,6 +71,7 @@ import { VisualFinalApprovalPanel } from './VisualFinalApprovalPanel'
 import { visualFinalApprover, visualFinalPending, workRequestStatusMeta, type VisualFinalAction } from './visual-final-approval'
 import { downloadVisualWorkFile, visualWorkDetail } from './visual-work-detail'
 import { useAuth } from '@/lib/supabase/auth'
+import { useDepartmentDisplayNameResolver } from '@/lib/company/use-department-display-name'
 import { listBrandDirectory } from '@/lib/supabase/profiles'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { cn, emptyList } from '@/lib/utils'
@@ -2157,6 +2158,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   const {requests,setRequests,currentWorkByMember,setCurrentWorkByMember,workTimeByKey,setWorkTimeByKey,teamMembers}=storage
   const navigate = useNavigate()
   const tabActive = useWorkspaceTabActivity()
+  const resolveDepartmentName = useDepartmentDisplayNameResolver(tabActive && profile?.status === 'active')
   const navigationActiveRef = useRef(false)
   useEffect(() => {
     navigationActiveRef.current = tabActive
@@ -2221,9 +2223,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   const [reviewConfirmId, setReviewConfirmId] = useState<string | null>(null)
   const [workClock, setWorkClock] = useState(() => Date.now())
 
-  const currentDepartment = profile?.departmentName
-    ? departmentDisplayName(profile.departmentName)
-    : '현재 부서'
+  const currentDepartment = departmentDisplayName(resolveDepartmentName(profile?.departmentName ?? profile?.departmentId) ?? '현재 부서')
   const viewRole = resolveWorkRequestViewRole(
     owner,
     profile?.departmentName,
@@ -2410,7 +2410,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
 
   function departmentLabel(value: string) {
     if (value === LOCAL_CURRENT_DEPARTMENT) return currentDepartment
-    return departmentDisplayName(value)
+    return departmentDisplayName(resolveDepartmentName(value) ?? value)
   }
 
   function memberLabel(value: string) {

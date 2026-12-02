@@ -3,7 +3,7 @@ import { ChevronDown, RotateCcw, Users } from 'lucide-react'
 import { EmployeeDirectoryColumns } from '@/components/ui/employee-directory-columns'
 import { useAuth } from '@/lib/supabase/auth'
 import { canPreviewProfile } from '@/lib/company/profile-preview'
-import { departmentLabels, type OrganizationDepartment } from '@/lib/company/department-organization'
+import { createDepartmentDisplayNameResolver, type OrganizationDepartment } from '@/lib/company/department-organization'
 import { PagePreviewContext } from '@/lib/company/page-preview-context'
 import { PreviewContext } from '@/lib/company/developer-preview-context'
 import { useRenderWatch } from '@/lib/diagnostics'
@@ -44,7 +44,6 @@ export function DeveloperPreviewPage({ children }: { children: ReactNode }) {
 
 type DirectoryDepartment = OrganizationDepartment & { id: string }
 const emptyDepartments: DirectoryDepartment[] = []
-const internalDepartment = /^(?:업무 파트 )?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export function DeveloperPreviewBar({ scope = 'page', departments = emptyDepartments }: {
   scope?: 'page' | 'chat'; departments?: DirectoryDepartment[]
@@ -73,16 +72,10 @@ function EmployeeImpersonationBar({ departments }: { departments: DirectoryDepar
   const [listError, setListError] = useState<string | null>(null)
   const impersonating = Boolean(stored && sessionUserId && stored.operatorId !== sessionUserId && stored.targetId === sessionUserId)
   const [open, setOpen] = useState(false)
+  const resolveDepartment = useMemo(() => createDepartmentDisplayNameResolver(departments), [departments])
   const directoryPeople = useMemo(() => {
-    const labels = departmentLabels(departments)
-    const byName = new Map(departments.map(department => [department.name.trim(), labels.get(department.id)]))
-    return targets.map(target => {
-      const name = target.department?.trim()
-      if (!name) return target
-      const label = byName.get(name) ?? departmentLabels([{ id: target.id, name }]).get(target.id) ?? name
-      return { ...target, department: internalDepartment.test(label) ? '부서명 확인 필요' : label }
-    })
-  }, [departments, targets])
+    return targets.map(target => ({ ...target, department: resolveDepartment(target.department) }))
+  }, [resolveDepartment, targets])
 
   useEffect(() => {
     let cancelled = false

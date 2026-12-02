@@ -320,7 +320,7 @@
     "label": "회사, 브랜드, 권한 지정과 부서",
     "origin": "회사는 companies, 브랜드는 brands가 기준이다. 실제 직원 소속은 profiles.department_id이고, 조직도 그룹과 파트는 departments의 organization_group, organization_part로 표시한다. 기획·MD·중국팀의 업무상 소속은 app.department_work_parents에 등록된 파트와 기존 업무 부서의 UUID 연결로 확인한다. 관리자 지정, 부서 권한과 브랜드 권한은 각각의 기존 설정을 사용한다.",
     "write": "회사 부서의 부서 단위 관리는 기존 departments 저장 API와 권한을 사용한다. 업무 파트 추가·이름 변경은 회사 범위와 조직 관리 권한을 확인하는 save_department_work_part가 처리한다. 파트를 새로 만들면 검증된 기준 파트의 상위 업무 부서 연결도 같은 트랜잭션에서 기록한다. 사용 상태 변경에는 기존 부서 관리자 권한이 필요하다. 멤버 카드와 배치 편집은 기존 직원·조직 관리 권한으로 profiles.department_id만 수정한다. 배치 저장은 save_member_department_assignments가 이동 전체를 같은 트랜잭션으로 처리하며, 직원 소속 변경·퇴사·부서 중지 등 한 건이라도 충돌하면 일괄 롤백한다.",
-    "propagation": "회사 부서 저장 후 부서와 직원 조회 캐시를 무효화한다. 회사 부서, 조직도의 파트 열과 인쇄, 직원 배치, 멤버 화면, 사이드바는 같은 부서 응답의 표시 정보를 사용한다. 멤버 카드에서 소속을 저장하면 멤버 그룹과 조직도, 직원 명부, 본사 관리 대상 조회를 갱신한다. 서버는 기존 업무 부서 연결로 일반 업무 권한과 배정 대상 여부를 확인한다. 화면은 로그인 세션에서 같은 회사의 활성 파트 연결을 조회해 메뉴·작업요청·중국팀 담당자 후보에 반영한다. 파트 근무 정책은 직접 지정한 값을 우선하며, 별도 설정이 없으면 기존 업무 부서 기준을 따른다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
+    "propagation": "회사 부서 저장 후 부서와 직원 조회 캐시를 무효화한다. 회사 부서, 조직도의 파트 열과 인쇄, 직원 배치, 멤버 화면, 사이드바는 같은 부서 응답의 표시 정보를 사용한다. 직원 선택, 개인 프로필, 부서 일정·공지, 부서 업무의 표시명도 공용 조직 표시 규칙을 사용한다. 화면에서는 일치하는 업무 파트를 찾으면 부서와 현재 파트 이름을 표시하고, 찾지 못한 내부 UUID는 부서명 확인 필요로 표시한다. 멤버 카드에서 소속을 저장하면 멤버 그룹과 조직도, 직원 명부, 본사 관리 대상 조회를 갱신한다. 서버는 기존 업무 부서 연결로 일반 업무 권한과 배정 대상 여부를 확인한다. 화면은 로그인 세션에서 같은 회사의 활성 파트 연결을 조회해 메뉴·작업요청·중국팀 담당자 후보에 반영한다. 파트 근무 정책은 직접 지정한 값을 우선하며, 별도 설정이 없으면 기존 업무 부서 기준을 따른다. 퇴사 완료는 관련 권한과 세션을 종료한다.",
     "copies": "업무 부서 연결은 파트별로 한 번 저장한다. 권한 배정과 변경·인계 이력은 각자의 기준을 사용한다. 조직 표시는 organization_group과 organization_part를 사용한다. 배치 편집 중 이동 내역은 화면 메모리에 두고 배치 저장을 눌렀을 때 전송한다.",
     "reason": "파트 표시명을 변경하거나 같은 팀에서 직원 배치를 옮겨도 기존 업무 부서의 권한과 업무 기록을 이어서 사용한다. 타사·중지된 파트와 실제 관리자 지정 여부는 기존 업무 권한 판단에 반영한다.",
     "resources": [
@@ -347,6 +347,7 @@
       "src/components/layout/CompanyLayout.tsx",
       "src/components/layout/company-workspace-nav.ts",
       "src/lib/company/department-organization.ts",
+      "src/lib/company/use-department-display-name.ts",
       "src/lib/company/release-access.ts",
       "src/lib/supabase/auth.tsx",
       "src/lib/supabase/profiles.ts",
@@ -549,16 +550,18 @@
     "label": "회사·부서 공지",
     "origin": "company_notices의 공지 ID와 적용 범위가 게시 내용의 기준이다.",
     "write": "기존 회사 공지 저장·삭제 API가 권한을 검증해 기록을 반영한다.",
-    "propagation": "공지 관리와 사용자 화면은 기존 권한 범위의 공지를 읽는다. 관리 화면에서 첫 조회에 실패하면 사용자가 해당 목록을 다시 조회할 수 있다.",
+    "propagation": "공지 관리와 사용자 화면은 기존 권한 범위의 공지를 읽는다. 부서 공지의 대상 이름은 공용 활성 부서 캐시에서 조직 표시명을 읽는다. 관리 화면에서 첫 조회에 실패하면 사용자가 해당 목록을 다시 조회할 수 있다.",
     "copies": "편집 중인 입력값은 화면 상태에 있고 게시된 공지는 서버 기록을 읽는다.",
     "reason": "회사·부서 범위의 게시 내용을 한 곳에서 관리하고 실패한 저장을 자동으로 재전송하지 않는다.",
     "resources": [
       "table:public.company_notices",
+      "table:public.departments",
       "rpc:public.save_company_notice",
       "rpc:public.delete_company_notice"
     ],
     "evidence": [
       "src/features/operations-support/CompanyNoticesPanel.tsx",
+      "src/features/settings/HomeNoticeBoard.tsx",
       "src/lib/supabase/company-notices.ts"
     ]
   },
@@ -600,16 +603,21 @@
     "label": "사내 채팅, 메시지, 첨부, 반응",
     "origin": "같은 회사 채팅방의 서버 메시지와 사용자·방 접근 기준을 사용한다.",
     "write": "채팅 전송·수정, 반응 저장과 파일 등록은 채팅 전용 경로를 사용한다. 전송·삭제 결과를 확인할 수 없으면 해당 대화를 다시 조회하도록 안내한다.",
-    "propagation": "방·읽지 않은 메시지·관련 업무 화면은 해당 방 또는 업무 대화의 원본을 불러온다.",
+    "propagation": "방·읽지 않은 메시지·관련 업무 화면은 해당 방 또는 업무 대화의 원본을 불러온다. 직원 후보와 방 멤버는 기존 권한으로 조회하고, 채팅·발주서 설정·피드백 설정의 부서명은 공용 활성 부서 조회의 조직 표시값을 사용한다.",
     "copies": "메시지/첨부의 서버 행과 실제 Storage 객체를 참조로 연결한다.",
     "reason": "메시지와 대용량 파일의 수명·업로드 처리 및 접근을 관리한다.",
     "resources": [
       "table:public.chat_messages",
-      "table:public.chat_message_reactions"
+      "table:public.chat_message_reactions",
+      "table:public.departments",
+      "rpc:public.list_chat_directory",
+      "rpc:public.list_chat_room_members"
     ],
     "evidence": [
       "docs/architecture/SUPABASE.md",
       "src/features/chat/use-chat-sending.ts",
+      "src/features/chat/use-chat.ts",
+      "src/features/settings/MyWorkFeedbackDialog.tsx",
       "src/lib/supabase/chat.ts"
     ]
   },
@@ -940,17 +948,19 @@
   {
     "id": "china-purchase-preview-comments",
     "label": "중국 발주서 미리보기의 확인요청 댓글과 담당자 설정",
-    "origin": "댓글의 대상은 예시 발주 회차 ID로 확인하고, 작성자 이름은 현재 화면의 기존 직원 프로필 표시 이름을 사용한다. 설정 후보는 동일 회사 재직 직원의 기존 명단에서 조회한다.",
+    "origin": "댓글의 대상은 예시 발주 회차 ID로 확인하고, 작성자 이름은 현재 화면의 기존 직원 프로필 표시 이름을 사용한다. 설정 후보는 동일 회사 재직 직원의 기존 채팅 명단에서 조회하고 부서 표시명은 공용 활성 부서 캐시를 사용한다.",
     "write": "댓글 등록 시 작성자 이름과 브라우저의 등록 시각을 해당 회차의 미리보기 상태에 추가한다. 확인요청 수신자와 입고완료 처리 담당자는 직원 ID 목록으로 각각 지정한다. 댓글과 설정은 서버에 저장하지 않는다.",
     "propagation": "같은 회차의 확인요청 창에서 댓글에 이름과 한국 시간 작성일시를 표시한다. 중국팀 원부서·파트 및 작업자 화면에서는 설정 버튼을 숨긴다. 미리보기의 입고완료는 지정된 관리 화면 계정에서만 실행된다.",
     "copies": "미리보기 댓글에 등록 당시 표시 이름과 ISO 시각을 보관한다. 발주서 화면의 메모리에서 수신자와 처리 담당자 목록을 유지한다.",
     "reason": "열람 계정이 바뀌어도 댓글 작성 정보를 유지하고, 실제 발주·알림 연동 전에 두 담당 목록의 지정 흐름과 입고완료 표시를 확인할 수 있게 한다.",
     "resources": [
       "table:public.profiles",
+      "table:public.departments",
       "rpc:public.list_chat_directory"
     ],
     "evidence": [
       "src/features/china/ChinaWorkHeader.tsx",
+      "src/features/chat/use-chat.ts",
       "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx",
       "src/features/china/purchase-orders/china-purchase-model.ts"
     ]
