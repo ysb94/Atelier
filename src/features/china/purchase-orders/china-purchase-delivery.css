@@ -117,6 +117,8 @@
 
 .china-purchase-dialog-round-values dt, .china-purchase-dialog-round-values dd { display: inline; }
 .china-purchase-dialog-round-values dd { color: var(--color-card-foreground); font-weight: 700; white-space: nowrap; }
+.china-purchase-dialog-round-values dd.china-purchase-dialog-elapsed-overdue { color: var(--color-blue-700); }
+.dark .china-purchase-dialog-round-values dd.china-purchase-dialog-elapsed-overdue { color: var(--color-blue-300); }
 
 .china-purchase-dialog-single-round {
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -64,6 +64,7 @@ export type ChinaPurchaseDeliveryDraft = {
 }
 
 const dayInMilliseconds = 86_400_000
+export const PURCHASE_OVERDUE_DAYS = 60
 const quantityFormat = new Intl.NumberFormat('ko-KR')
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
 
@@ -82,7 +83,7 @@ export function purchaseElapsedDays(startDate: string, endDate: string) {
 }
 
 export function purchaseIsOverdue(round: ChinaPurchaseRound, today: string) {
-  return !round.closed && purchaseRemaining(round) > 0 && purchaseElapsedDays(round.orderedOn, today) > 60
+  return !round.closed && purchaseRemaining(round) > 0 && purchaseElapsedDays(round.orderedOn, today) > PURCHASE_OVERDUE_DAYS
 }
 
 export function purchaseShortDate(value: string) {

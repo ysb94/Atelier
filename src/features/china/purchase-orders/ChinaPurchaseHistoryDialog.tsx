@@ -4,8 +4,8 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import {
   formatPurchaseQuantity,
+  PURCHASE_OVERDUE_DAYS,
   purchaseElapsedDays,
-  purchaseIsOverdue,
   purchaseReceived,
   purchaseRemaining,
   purchaseShortDate,
@@ -66,16 +66,20 @@ function PurchaseRoundValues({ round, today, single }: {
 }) {
   const received = purchaseReceived(round)
   const remaining = purchaseRemaining(round)
-  const elapsed = purchaseIsOverdue(round, today) ? '60일 초과'
-    : round.closed || remaining === 0 ? '완료' : '진행 중'
+  const orderedOn = purchaseShortDate(round.orderedOn)
+  const elapsed = orderedOn === '—' || purchaseShortDate(today) === '—'
+    ? null
+    : purchaseElapsedDays(round.orderedOn, today)
 
   return (
     <dl className={cn('china-purchase-dialog-round-values', single && 'china-purchase-dialog-single-round')}>
       <div><dt>발주수량</dt>{' '}<dd>{formatPurchaseQuantity(round.orderedQuantity)} ea</dd></div>
       <div><dt>납품수량</dt>{' '}<dd>{formatPurchaseQuantity(received)} ea</dd></div>
-      <div><dt>발주일</dt>{' '}<dd>{purchaseShortDate(round.orderedOn)}</dd></div>
+      <div><dt>발주일</dt>{' '}<dd>{orderedOn}</dd></div>
       <div><dt>납품률</dt>{' '}<dd>{deliveryRate(round.orderedQuantity, received).toFixed(1)}%</dd></div>
-      <div><dt>경과</dt>{' '}<dd>{elapsed}</dd></div>
+      <div><dt>경과</dt>{' '}<dd className={cn(elapsed !== null && elapsed > PURCHASE_OVERDUE_DAYS && 'china-purchase-dialog-elapsed-overdue')}>
+        {elapsed === null ? '—' : `${elapsed}일`}
+      </dd></div>
       <div><dt>남은</dt>{' '}<dd>{formatPurchaseQuantity(remaining)} ea</dd></div>
     </dl>
   )
@@ -133,7 +137,7 @@ export function ChinaPurchaseHistoryDialog({ product, roundId, today, onClose }:
               const days = purchaseElapsedDays(round.orderedOn, receipt.shippedOn)
               const shippedOn = purchaseShortDate(receipt.shippedOn)
               const knownDays = shippedOn !== '—' && purchaseShortDate(round.orderedOn) !== '—'
-              const delayed = knownDays && days > 60
+              const delayed = knownDays && days > PURCHASE_OVERDUE_DAYS
               return (
                 <tr key={receipt.id}>
                   <td>{rounds.length > 1 && <span className="china-purchase-dialog-receipt-round">{round.number}차 발주</span>}<b>{index + 1}차 납품</b></td>
