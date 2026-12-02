@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -31,10 +31,14 @@ export function useChinaAssigneeDirectory() {
   const query = useQuery({ queryKey: ['org-chart-members'], queryFn: listOrgChartMembers })
   const members = query.data ?? emptyList<OrgChartMember>()
   const names = new Map(members.map(member => [member.id, member.displayName?.trim() || '']))
-  const activeIds = new Set(members.filter(member => member.id !== session?.user.id
-    && isChinaWorkDepartment(member.departmentId, parents)).map(member => member.id))
+  const sessionId = session?.user.id
+  const activeIds = useMemo(() => {
+    const ids = new Set(members.filter(member => member.id !== sessionId
+      && isChinaWorkDepartment(member.departmentId, parents)).map(member => member.id))
+    if (self) ids.add(self.id)
+    return ids
+  }, [members, parents, self, sessionId])
   if (self) {
-    activeIds.add(self.id)
     names.set(self.id, self.displayName?.trim() || names.get(self.id) || '')
   }
   return { self, query, names, activeIds }

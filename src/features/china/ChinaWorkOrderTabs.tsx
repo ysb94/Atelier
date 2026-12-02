@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Settings2, UserPlus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -17,6 +17,9 @@ import { ChinaPriceRequests, type DraftPriceInputs } from './ChinaPriceRequests'
 import { useDraftPriceRequests } from '@/features/drafts/useDraftPriceRequests'
 import { useMaterialRequests } from '@/features/planning/useMaterialRequests'
 import { materialAwaitingAssignment } from './china-material-workload'
+import { chinaAssigneeSampleCounts } from './china-assignee-sample-counts'
+import { classifyChinaSampleGroup } from './china-sample-overview'
+import type { WorkOrderGroup } from './work-order-types'
 import { ChinaPurchaseWorkspace } from './purchase-orders/ChinaPurchaseWorkspace'
 import type { ChinaPurchaseTab } from './purchase-orders/china-purchase-model'
 
@@ -38,12 +41,13 @@ const workTabs: FilterTab<WorkTab>[] = [
   { value: 'purchaseRequests', label: '확인요청' },
 ]
 
-export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived, sampleWorkflow, pendingAssignmentDraftIds, legacyPendingDraftIds, sampleNoticeId, priceDrafts, brandById }: {
-  children: (scope: { assigneeId: string | null; eligibleAssigneeIds: ReadonlySet<string> | null; selfAssigneeId: string | null }) => ReactNode
+export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived, sampleWorkflow, workOrderGroups, pendingAssignmentDraftIds, legacyPendingDraftIds, sampleNoticeId, priceDrafts, brandById }: {
+  children: (scope: { assigneeId: string | null; eligibleAssigneeIds: ReadonlySet<string> | null; selfAssigneeId: string | null; overviewGroups: readonly WorkOrderGroup[] }) => ReactNode
   workloads?: readonly ChinaAssigneeWorkload[]
   unchecked: ReadonlyMap<string, number>
   unreceived: number
   sampleWorkflow: boolean
+  workOrderGroups?: readonly WorkOrderGroup[]
   pendingAssignmentDraftIds?: readonly string[]
   legacyPendingDraftIds?: readonly string[]
   sampleNoticeId?: string
@@ -83,10 +87,15 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   const activeAssigneeIds = membersQuery.isSuccess ? activeIds : null
   const workloadsById = new Map(workloads?.map(workload => [workload.profileId, workload]))
   const materialUnchecked = new Map<string, number>()
-  const assigneeIds = new Set(assignees.map(row => row.profileId))
+  const assigneeIds = useMemo(() => new Set(assignees.map(row => row.profileId)), [assignees])
   const selfAssigneeId = self && assigneesQuery.isSuccess && assigneeIds.has(self.id) ? self.id : null
-  const eligibleAssigneeIds = assigneesQuery.isSuccess && activeAssigneeIds
-    ? new Set([...assigneeIds].filter(id => activeAssigneeIds.has(id))) : null
+  const eligibleAssigneeIds = useMemo(() => assigneesQuery.isSuccess && activeAssigneeIds
+    ? new Set([...assigneeIds].filter(id => activeAssigneeIds.has(id))) : null, [activeAssigneeIds, assigneeIds, assigneesQuery.isSuccess])
+  const pendingAssignments = useMemo(() => new Set(pendingAssignmentDraftIds), [pendingAssignmentDraftIds])
+  const overviewGroups = useMemo(() => (workOrderGroups ?? []).map(group =>
+    classifyChinaSampleGroup(group, sampleWorkflow, eligibleAssigneeIds, pendingAssignments.has(group.draft.id)),
+  ), [eligibleAssigneeIds, pendingAssignments, sampleWorkflow, workOrderGroups])
+  const sampleCounts = useMemo(() => chinaAssigneeSampleCounts(priceDrafts ?? [], overviewGroups), [overviewGroups, priceDrafts])
   let newMaterials = 0
   let unreadMaterials = 0
   let completedMaterials = 0
@@ -129,10 +138,15 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
       const pending = (isMaterials ? materialUnchecked : unchecked).get(row.profileId) ?? 0
       const label = names.get(row.profileId) || '담당자'
       const counts = workloadsById.get(row.profileId)
-      const workload = counts && {
-        open: isMaterials ? counts.materialOpen : counts.sampleOpen,
-        resting: isMaterials ? counts.materialResting : counts.sampleResting,
+      const samples = sampleCounts.get(row.profileId)
+      const workload = isMaterials ? counts && {
+        open: counts.materialOpen,
+        resting: counts.materialResting,
         title: '진행 중 / 완료 대기',
+      } : priceDrafts && {
+        open: samples?.awaitingShipment ?? 0,
+        resting: samples?.incomplete ?? 0,
+        title: '중국 샘플 발송 전 / 컬러샘플 완료 전',
       }
       return { value: row.profileId, label, ...(pending > 0 ? { aboveCount: pending } : {}), workload }
     }),
@@ -241,7 +255,7 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
     {managerMode && <WorkspaceTabOverlay>
       <ChinaAssigneeManager assignees={assignees} mode={managerMode} workloads={workloadsById} onClose={() => setManagerMode(null)} />
     </WorkspaceTabOverlay>}
-    {workTab === 'orders' ? children({ assigneeId: selectedAssigneeId, eligibleAssigneeIds, selfAssigneeId }) : workTab === 'materials'
+    {workTab === 'orders' ? children({ assigneeId: selectedAssigneeId, eligibleAssigneeIds, selfAssigneeId, overviewGroups }) : workTab === 'materials'
       ? <ChinaMaterialRequests key={currentAssignee.value} selectedAssigneeId={selectedAssigneeId} selfAssigneeId={selfAssigneeId} showHistory={showHistory} activeAssigneeIds={assigneesQuery.isSuccess ? activeAssigneeIds : null}
         assignees={assignees.map(row => ({ id: row.profileId, name: names.get(row.profileId) || '담당자' }))} />
       : isPrices ? <><WorkspaceFeedback
