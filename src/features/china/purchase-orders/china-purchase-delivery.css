@@ -1,0 +1,194 @@
+.china-purchase-dialog {
+  position: fixed;
+  inset: 0 16px 0 auto;
+  width: min(548px, calc(100% - 32px));
+  max-height: calc(100dvh - 24px);
+  margin: auto 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--color-primary);
+  border-radius: 12px;
+  background: var(--color-card);
+  color: var(--color-card-foreground);
+  font-size: 13px;
+  line-height: 1.38;
+}
+
+.china-purchase-dialog::backdrop { background: rgb(0 0 0 / 13%); }
+
+.china-purchase-dialog-band {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 8px;
+  background: #c50000;
+}
+
+.china-purchase-dialog-band button {
+  width: 30px;
+  height: 24px;
+  color: var(--color-primary-foreground);
+}
+
+.china-purchase-dialog-band button:hover { background: rgb(255 255 255 / 15%); }
+.china-purchase-dialog-band button:focus-visible { outline: 2px solid var(--color-primary-foreground); outline-offset: 1px; }
+.china-purchase-dialog-body { padding: 10px 11px 13px; }
+
+.china-purchase-dialog-product {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.china-purchase-dialog-thumbnail {
+  display: grid;
+  width: 58px;
+  height: 66px;
+  flex: none;
+  place-items: center;
+}
+
+.china-purchase-dialog-thumbnail img { width: 100%; height: 100%; object-fit: contain; }
+
+.china-purchase-dialog-product h2 {
+  color: var(--color-primary);
+  font-size: 26px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.china-purchase-dialog-product-name {
+  min-width: 0;
+  padding-left: 11px;
+  border-left: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+.china-purchase-dialog-rate {
+  display: grid;
+  grid-template-columns: auto minmax(90px, 220px);
+  align-items: center;
+  justify-content: end;
+  gap: 11px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--color-muted), var(--color-card) 20%);
+}
+
+.china-purchase-dialog-rate strong { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.china-purchase-dialog-rate progress {
+  width: 100%;
+  height: 5px;
+  overflow: hidden;
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--color-muted-foreground) 38%, var(--color-muted));
+  border-radius: 999px;
+  background: var(--color-muted);
+  accent-color: var(--color-primary);
+}
+.china-purchase-dialog-rate progress::-webkit-progress-bar { background: var(--color-muted); }
+.china-purchase-dialog-rate progress::-webkit-progress-value { background: var(--color-primary); }
+.china-purchase-dialog-rate progress::-moz-progress-bar { background: var(--color-primary); }
+.china-purchase-dialog-rounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.china-purchase-dialog-round { overflow: hidden; border: 1px solid var(--color-border); border-radius: 8px; }
+
+.china-purchase-dialog-round h3 {
+  padding: 4px 8px;
+  background: var(--color-muted-foreground);
+  color: var(--color-primary-foreground);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.china-purchase-dialog-round:first-child h3 { background: #bf0000; }
+
+.china-purchase-dialog-round-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 7px;
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+}
+
+.china-purchase-dialog-round-values b { color: var(--color-card-foreground); white-space: nowrap; }
+.china-purchase-dialog-receipt-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; margin: 12px 0 5px; }
+.china-purchase-dialog-receipt-title h3 { display: flex; align-items: center; gap: 5px; font-size: 15px; font-weight: 750; }
+.china-purchase-dialog-receipt-title small { color: var(--color-primary); font-size: 10px; font-weight: 650; }
+.china-purchase-dialog-receipts { width: 100%; border-collapse: collapse; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; }
+.china-purchase-dialog-receipts th { background: var(--color-muted); font-weight: 650; }
+.china-purchase-dialog-receipts th, .china-purchase-dialog-receipts td { padding: 4px 3px; border: 1px solid var(--color-border); }
+
+.china-purchase-dialog-receipts b {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  white-space: nowrap;
+}
+
+.china-purchase-dialog-receipt-round { display: block; margin-bottom: 2px; color: var(--color-muted-foreground); }
+.china-purchase-dialog-receipts b.china-purchase-dialog-pending { background: var(--color-muted); color: var(--color-card-foreground); }
+.china-purchase-dialog-delayed { color: var(--color-primary); font-weight: 750; }
+.china-purchase-dialog-actions { display: flex; justify-content: end; margin-top: 8px; }
+.china-purchase-dialog-actions button { height: 30px; }
+.china-purchase-dialog-no-photo { display: grid; justify-items: center; align-content: center; gap: 6px; color: var(--color-muted-foreground); }
+.china-purchase-dialog-photo-title { font-size: 20px; font-weight: 700; }
+.china-purchase-dialog-photo { display: grid; min-height: 100px; place-items: center; }
+.china-purchase-dialog-photo img { width: min(210px, 100%); max-height: 70dvh; object-fit: contain; }
+
+.china-purchase-delivery { padding-top: 11px; font-size: 14px; }
+.china-purchase-delivery-header, .china-purchase-delivery-actions, .china-purchase-delivery-line-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.china-purchase-delivery-header h2 { font-size: 17px; font-weight: 700; }
+.china-purchase-delivery-header span { color: var(--color-muted-foreground); font-size: 12px; }
+
+.china-purchase-delivery-fields, .china-purchase-delivery-line {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 7px;
+}
+
+.china-purchase-delivery-line {
+  grid-template-columns: minmax(0, 2fr) minmax(75px, 1fr);
+  padding: 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-card);
+}
+
+.china-purchase-delivery label { display: grid; min-width: 0; gap: 3px; }
+.china-purchase-delivery label :is(input, select) { width: 100%; min-width: 0; box-shadow: none; }
+.china-purchase-delivery input[type="date"] { display: block; }
+.china-purchase-delivery input[type="date"]::-webkit-calendar-picker-indicator { margin-inline-start: auto; }
+.china-purchase-delivery-line-footer { grid-column: 1 / -1; min-height: 24px; color: var(--color-muted-foreground); font-size: 13px; }
+.china-purchase-delivery-line-footer button { height: 26px; padding-inline: 8px; color: var(--color-muted-foreground); }
+.china-purchase-delivery-actions { margin-top: 8px; }
+.china-purchase-delivery-actions button { padding-inline: 11px; box-shadow: none; }
+.china-purchase-delivery-message:not(:empty) { margin-top: 7px; font-size: 13px; }
+.china-purchase-delivery-remaining { color: var(--color-success); }
+.china-purchase-delivery-excess { color: var(--color-primary); }
+
+@media (max-width: 680px) {
+  .china-purchase-dialog-rounds { grid-template-columns: minmax(0, 1fr); }
+  .china-purchase-dialog-product { gap: 6px; }
+  .china-purchase-dialog-product h2 { font-size: 20px; }
+  .china-purchase-dialog-product-name { padding-left: 5px; font-size: 11px; }
+}
+
+@media (max-width: 420px) {
+  .china-purchase-dialog-rate { grid-template-columns: auto minmax(72px, 1fr); justify-content: stretch; }
+  .china-purchase-delivery-fields { grid-template-columns: minmax(0, 1fr); }
+}

@@ -7,7 +7,7 @@ import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activ
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { FilterTabs } from '@/components/ui/filter-tabs'
+import { FilterTabs, type FilterTab } from '@/components/ui/filter-tabs'
 import { DraftPhoto } from '@/features/drafts/DraftSheetRow'
 import { SampleWorkOrderPackDetails } from '@/features/drafts/SampleWorkOrderPackDetails'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
@@ -23,13 +23,18 @@ import { workerMaterialGroups } from './china-material-workload'
 import { ChinaSampleOrderDetail, type ChinaSampleNoticeDetail } from './ChinaSampleOrderDetail'
 import { chinaSampleNoticesKey } from './use-china-sample-notices'
 import { chinaSampleRoundKey, type ChinaAssignedSampleOrder } from './work-order-types'
+import { ChinaPurchaseWorkspace } from './purchase-orders/ChinaPurchaseWorkspace'
+import type { ChinaPurchaseTab } from './purchase-orders/china-purchase-model'
 
-const workTabs = [
+type WorkTab = 'orders' | 'materials' | ChinaPurchaseTab
+
+const workTabs: FilterTab<WorkTab>[] = [
   { value: 'orders', label: '작업 지시서' },
   { value: 'materials', label: '자재요청' },
   { value: 'purchase', label: '발주서' },
   { value: 'outbound', label: '출고작업' },
-] as const
+  { value: 'purchaseRequests', label: '확인요청' },
+]
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 function legacyTransfer(order: ChinaAssignedSampleOrder) {
@@ -65,7 +70,8 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
 }) {
   const cache = useQueryClient()
   const active = useWorkspaceTabActivity()
-  const [tab, setTab] = useState<(typeof workTabs)[number]['value']>('orders')
+  const [tab, setTab] = useState<WorkTab>('orders')
+  const [purchaseRequestCount, setPurchaseRequestCount] = useState(0)
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
   const [error, setError] = useState('')
@@ -155,8 +161,14 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
           ...item, ...(materialUnread > 0 ? { aboveCount: materialUnread } : {}),
           workload: { open: materialOpen, resting: materialGroups.length - materialOpen, title: '발송 전 자재요청 / 발송 후 완료 대기 자재요청' },
         }
+        if (item.value === 'purchaseRequests' && purchaseRequestCount > 0) return { ...item, trailing: (
+          <Badge title="미확인 건수" className="absolute left-1/2 top-0.5 h-[15px] min-w-[15px] -translate-x-1/2 justify-center border-0 bg-primary px-1 py-0 text-[10px] font-semibold tabular-nums text-primary-foreground">
+            {formatNumber(purchaseRequestCount)}
+          </Badge>
+        ) }
         return item
-      })} value={tab} onChange={setTab} ariaLabel="중국팀 업무" variant="underline" size="large" className="flex-1" />
+      })} value={tab} onChange={setTab} ariaLabel="중국팀 업무" variant="underline" size="large" className="flex-1"
+        tabInteraction={value => value === 'purchaseRequests' ? { className: 'relative ml-auto font-semibold text-foreground' } : undefined} />
     </div>
     {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
     {bulk.dialog}
@@ -225,7 +237,9 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
         })}
       </table>
     </Card> : tab === 'materials' ? <ChinaMaterialRequests accountId={accountId} />
-      : <Card className="p-12 text-center text-sm text-muted-foreground">{workTabs.find(item => item.value === tab)?.label} 업무 화면을 준비 중입니다.</Card>}
+      : null}
+    <ChinaPurchaseWorkspace tab={tab === 'orders' || tab === 'materials' ? undefined : tab}
+      audience="worker" onTabChange={setTab} onRequestCountChange={setPurchaseRequestCount} />
     {showDetail && <ChinaSampleOrderDetail key={noticeDetail?.id ?? selectedRound} notice={notice}
       loading={noticeDetail?.loading} loadError={noticeDetail?.loadError} retry={() => { void refreshOrders(); noticeDetail?.retry() }}
       onClose={noticeDetail?.onClose ?? (() => setSelectedRound(null))}

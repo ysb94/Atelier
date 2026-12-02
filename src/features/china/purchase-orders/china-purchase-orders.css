@@ -1,0 +1,226 @@
+.china-po {
+  --po-red: #c60016;
+  --po-blue: #133da2;
+  --po-yellow: #ffca33;
+  --po-head: #747474;
+  --po-mint: #c6e2d7;
+  --po-cream: #fbefc6;
+  --po-pink: #f0d1ce;
+  --po-overdue-ink: #a80013;
+  --po-new: #078420;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  border: 0;
+  border-radius: 0;
+  background: var(--color-background);
+  box-shadow: none;
+  font-size: 0.8125rem;
+  line-height: 1.38;
+}
+
+.dark .china-po {
+  --po-red: #ff6977;
+  --po-blue: #a2bafd;
+  --po-head: #55565b;
+  --po-mint: #203e35;
+  --po-cream: #473f25;
+  --po-pink: #502d31;
+  --po-overdue-ink: #ffc0bb;
+  --po-new: #6cde81;
+}
+
+.china-po [data-tone='mas'] { --po-brand: #c40018; }
+.china-po [data-tone='nee'],
+.china-po [data-tone='kb'] { --po-brand: #080808; }
+.china-po [data-tone='voy'] { --po-brand: #536e42; }
+.china-po [data-tone='neutral'] { --po-brand: #767676; }
+
+.china-po-folders {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-block: 9px 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.china-po-overview {
+  display: grid;
+  flex: none;
+  align-items: center;
+  grid-template-columns: max-content max-content;
+  gap: 3px 7px;
+  padding-inline-end: 9px;
+  border-inline-end: 2px solid var(--color-muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.china-po-caption {
+  grid-column: 1 / -1;
+  color: var(--po-red);
+  font-size: 10px;
+  text-align: right;
+}
+
+.china-po .china-po-scope {
+  height: 24px;
+  padding-inline: 8px;
+  border-radius: 5px;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.china-po .china-po-scope[aria-pressed='true'] {
+  border-color: #c60016;
+  background: #c60016;
+  color: white;
+}
+
+.china-po-blue { color: var(--po-blue); }
+
+.china-po-folder-scroll {
+  display: flex;
+  flex: 1;
+  align-items: start;
+  gap: 7px;
+  min-inline-size: 0;
+  overflow: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+
+.china-po-folder {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: 2px;
+  min-inline-size: 125px;
+}
+
+.china-po-folder-note {
+  min-height: 12px;
+  color: var(--po-red);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.china-po .china-po-folder-button {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 40px;
+  box-shadow: none;
+}
+
+.china-po .china-po-folder-button[aria-pressed='true'] { border-color: var(--po-red); }
+.china-po-folder-label strong, .china-po-folder-label small { display: block; white-space: nowrap; }
+.china-po-folder-label strong { padding-bottom: 1px; border-bottom: 1px solid var(--color-border); font-size: 14px; line-height: 1.12; }
+.china-po-folder-label small { font-size: 11px; font-weight: 700; }
+.china-po-folder-label em { color: var(--po-red); font-style: normal; }
+
+.china-po-brand-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 13px;
+  padding-block: 8px 7px;
+}
+
+.china-po-brands { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+
+.china-po .china-po-brand, .china-po .china-po-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: var(--po-brand, #767676);
+  color: white;
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1;
+}
+
+.china-po .china-po-brand[aria-pressed='true'] { border-color: #e9a500; }
+.china-po .china-po-brand:hover { filter: brightness(0.9); }
+.china-po .china-po-folder .china-po-mark { width: 30px; height: 30px; }
+.china-po input[type='search'] { width: min(164px, 100%); height: 27px; padding-inline: 8px; box-shadow: none; font-size: 11px; }
+.china-po-folder-back { padding-block: 7px; }
+
+.china-po-scroll {
+  position: relative;
+  container-type: inline-size;
+  min-inline-size: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.china-po-sheet {
+  --po-summary-width: max(318px, 47cqi);
+  --po-round-width: max(194px, 25.4cqi);
+  --po-gap: max(8px, 1.1cqi);
+  --po-summary-columns: 16px 29px 29px 51px minmax(82px, 1fr) max(57px, 14%) max(44px, 10.5%);
+  --po-round-columns: minmax(44px, 1fr) minmax(40px, 1fr) minmax(40px, 1fr) 48px;
+  display: grid;
+  gap: 3px;
+  width: max-content;
+}
+
+.china-po-sheet[data-folder='true'] {
+  --po-summary-width: max(295px, 46cqi);
+  --po-round-width: max(177px, 25.4cqi);
+  --po-summary-columns: 29px 51px minmax(82px, 1fr) max(57px, 14%) max(44px, 10.5%);
+}
+
+.china-po-row {
+  display: grid;
+  grid-template-columns: var(--po-summary-width) repeat(var(--china-po-rounds), var(--po-round-width));
+  gap: var(--po-gap);
+}
+
+.china-po-summary { position: sticky; left: 0; z-index: 1; box-shadow: 4px 0 0 var(--color-background); }
+.china-po-head { min-width: 0; overflow: hidden; border-radius: 10px 10px 0 0; background: var(--po-head); color: white; }
+.china-po-title { display: flex; justify-content: center; align-items: center; gap: 5px; min-height: 28px; padding: 3px 6px; background: var(--po-brand, var(--po-head)); font-size: 15px; font-weight: 750; }
+.china-po-summary .china-po-title > span { flex: 1; min-width: 0; overflow: hidden; padding-left: 3px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.china-po-title b { flex: none; color: var(--po-yellow); font-size: 10px; font-weight: 650; white-space: nowrap; }
+.china-po-summary-columns { grid-template-columns: var(--po-summary-columns); }
+.china-po-round-columns { grid-template-columns: var(--po-round-columns); }
+.china-po-columns, .china-po-cells { display: grid; }
+.china-po-columns { min-height: 21px; border-top: 1px solid #858585; font-size: 10px; white-space: nowrap; }
+.china-po-columns > *, .china-po-cells > * { display: flex; align-items: center; justify-content: center; min-width: 0; text-align: center; }
+.china-po .china-po-columns button { height: 100%; min-height: 21px; padding: 0; gap: 2px; border: 0; border-radius: 0; background: transparent; color: inherit; font-size: inherit; white-space: nowrap; }
+.china-po .china-po-columns button:hover, .china-po .china-po-columns button[aria-pressed='true'] { background: #ffffff25; }
+
+.china-po-data { min-height: 40px; font-variant-numeric: tabular-nums; }
+.china-po-cells { background: var(--color-card); }
+.china-po-cells > * + * { border-left: 1px solid var(--color-border); }
+.china-po-cells > :not(.china-po-name) { white-space: nowrap; }
+.china-po .china-po-cells .china-po-mark { width: 22px; height: 22px; font-size: 8px; }
+.china-po .china-po-cells .china-po-name { justify-content: flex-start; padding: 2px 4px; font-size: 10px; line-height: 1.2; text-align: left; overflow-wrap: anywhere; }
+.china-po-new { color: var(--po-new); font-size: 17px; font-style: italic; font-weight: 900; }
+.china-po-sku, .china-po-stock { color: var(--po-red); font-weight: 650; }
+.china-po .china-po-cell-button { width: 100%; height: 100%; min-width: 0; min-height: 26px; padding: 1px; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; font-weight: 650; }
+.china-po .china-po-cell-button:hover { background: color-mix(in srgb, var(--color-muted) 45%, transparent); }
+.china-po .china-po-cell-button img { width: 24px; height: 34px; object-fit: contain; }
+.china-po-round-columns[data-overdue='true'] > :first-child { background: var(--po-mint); }
+.china-po-round-columns[data-overdue='true'] > :nth-child(2) { background: var(--po-cream); }
+.china-po-round-columns[data-overdue='true'] > :nth-child(3) { background: var(--po-pink); color: var(--po-overdue-ink); }
+.china-po-actions { flex-direction: column; gap: 2px; }
+.china-po .china-po-actions button { height: 16px; padding: 0 2px; border-radius: 5px; box-shadow: none; font-size: 9px; white-space: nowrap; }
+.china-po .china-po-actions .china-po-finish { color: var(--po-red); }
+.china-po .china-po-actions .china-po-ask { color: var(--po-blue); }
+.china-po-empty { padding: 16px 4px; color: var(--color-muted-foreground); }
+
+@media (max-width: 680px) {
+  .china-po-summary { position: static; box-shadow: none; }
+  .china-po-folders { gap: 7px; }
+}

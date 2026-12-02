@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileText, Settings2, UserPlus } from 'lucide-react'
-import { Card } from '@/components/ui/card'
+import { Settings2, UserPlus } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { FilterTabs, type FilterTab } from '@/components/ui/filter-tabs'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
@@ -10,15 +10,17 @@ import type { ChinaAssigneeWorkload } from '@/lib/supabase/china-assigned-work-o
 import { listChinaWorkAssignees, saveChinaWorkAssigneeOrder } from '@/lib/supabase/china-work-assignees'
 import { draftPriceError } from '@/lib/supabase/draft-price-requests'
 import type { ProductDraft } from '@/lib/types'
-import { cn, emptyList } from '@/lib/utils'
+import { cn, emptyList, formatNumber } from '@/lib/utils'
 import { ChinaAssigneeManager, useChinaAssigneeDirectory } from './ChinaAssigneeManager'
 import { ChinaMaterialRequests } from './ChinaMaterialRequests'
 import { ChinaPriceRequests, type DraftPriceInputs } from './ChinaPriceRequests'
 import { useDraftPriceRequests } from '@/features/drafts/useDraftPriceRequests'
 import { useMaterialRequests } from '@/features/planning/useMaterialRequests'
 import { materialAwaitingAssignment } from './china-material-workload'
+import { ChinaPurchaseWorkspace } from './purchase-orders/ChinaPurchaseWorkspace'
+import type { ChinaPurchaseTab } from './purchase-orders/china-purchase-model'
 
-type WorkTab = 'orders' | 'materials' | 'prices' | 'purchase' | 'outbound'
+type WorkTab = 'orders' | 'materials' | 'prices' | ChinaPurchaseTab
 const NEW_ASSIGNEE = 'new'
 const COMPLETED_MATERIALS = 'completed'
 
@@ -27,12 +29,13 @@ function insertionSide(tab: HTMLButtonElement, clientX: number) {
   return clientX < bounds.left + bounds.width / 2 ? 'before' : 'after'
 }
 
-const workTabs: { value: WorkTab; label: string }[] = [
+const workTabs: FilterTab<WorkTab>[] = [
   { value: 'orders', label: '작업 지시서' },
   { value: 'materials', label: '자재요청' },
   { value: 'prices', label: '단가요청' },
   { value: 'purchase', label: '발주서' },
   { value: 'outbound', label: '출고작업' },
+  { value: 'purchaseRequests', label: '확인요청' },
 ]
 
 export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived, sampleWorkflow, pendingAssignmentDraftIds, legacyPendingDraftIds, sampleNoticeId, priceDrafts, brandById }: {
@@ -49,6 +52,7 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
 }) {
   const { self, query: membersQuery, names, activeIds } = useChinaAssigneeDirectory()
   const [workTab, setWorkTab] = useState<WorkTab>('orders')
+  const [purchaseRequestCount, setPurchaseRequestCount] = useState(0)
   const [assigneeTab, setAssigneeTab] = useState(NEW_ASSIGNEE)
   const [materialAssigneeTab, setMaterialAssigneeTab] = useState(NEW_ASSIGNEE)
   const [priceInputs, setPriceInputs] = useState<DraftPriceInputs>({})
@@ -108,6 +112,11 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   const sampleOverviewCount = sampleWorkflow ? new Set([...(pendingAssignmentDraftIds ?? []), ...(legacyPendingDraftIds ?? [])]).size
     : unreceived + new Set(legacyPendingDraftIds).size
   const workTabItems = workTabs.map(tab => {
+    if (tab.value === 'purchaseRequests' && purchaseRequestCount > 0) return { ...tab, trailing: (
+      <Badge title="미확인 건수" className="absolute left-1/2 top-0.5 h-[15px] min-w-[15px] -translate-x-1/2 justify-center border-0 bg-primary px-1 py-0 text-[10px] font-semibold tabular-nums text-primary-foreground">
+        {formatNumber(purchaseRequestCount)}
+      </Badge>
+    ) }
     const unread = tab.value === 'orders' ? unreceived : tab.value === 'materials' ? unreadMaterials : tab.value === 'prices' ? pendingPrices : 0
     return unread > 0 ? { ...tab, aboveCount: unread } : tab
   })
@@ -127,7 +136,6 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
     }),
     ...(isMaterials ? [{ value: COMPLETED_MATERIALS, label: '완료 이력', parenCount: completedMaterials }] : []),
   ]
-  const currentWork = workTabs.find(tab => tab.value === workTab)!
   const currentAssignee = assigneeTabs.find(tab => tab.value === (isMaterials ? materialAssigneeTab : assigneeTab)) ?? assigneeTabs[0]
   const showHistory = currentAssignee.value === COMPLETED_MATERIALS
   const selectedAssigneeId = currentAssignee.value === NEW_ASSIGNEE || showHistory ? null : currentAssignee.value
@@ -166,7 +174,8 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   return <>
     <div className="mb-5">
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-        <FilterTabs tabs={workTabItems} value={workTab} onChange={setWorkTab} ariaLabel="중국팀 업무" variant="underline" size="large" className="flex-1" />
+        <FilterTabs tabs={workTabItems} value={workTab} onChange={setWorkTab} ariaLabel="중국팀 업무" variant="underline" size="large" className="flex-1"
+          tabInteraction={value => value === 'purchaseRequests' ? { className: 'relative ml-auto font-semibold text-foreground' } : undefined} />
       </div>
       {showAssignees && (
         <div className="mt-2 flex min-w-0 items-stretch border-b border-border">
@@ -243,10 +252,8 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
         loading={prices.query.isPending} error={prices.query.error ? draftPriceError(prices.query.error, '단가요청을 불러오지 못했습니다.') : ''}
         onRetry={retryPrices} onReply={replyPrice}
         onEdit={(requestId, colorId, value) => setPriceInputs(current => ({ ...current, [requestId]: { ...current[requestId], [colorId]: value } }))} /></>
-      : <Card className="flex min-h-64 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
-      <FileText className="size-8 text-muted-foreground" aria-hidden="true" />
-      <h2 className="text-base font-semibold">{currentWork.label}</h2>
-      <p className="text-sm text-muted-foreground">{`${currentWork.label} 업무 화면을 준비 중입니다.`}</p>
-    </Card>}
+      : null}
+    <ChinaPurchaseWorkspace tab={workTab === 'orders' || workTab === 'materials' || workTab === 'prices' ? undefined : workTab}
+      audience="manager" onTabChange={setWorkTab} onRequestCountChange={setPurchaseRequestCount} />
   </>
 }
