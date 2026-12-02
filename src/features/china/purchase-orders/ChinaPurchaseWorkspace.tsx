@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ImageOff, MessageSquare, SendHorizontal, X } from 'lucide-react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
@@ -26,6 +26,7 @@ import {
   type ChinaPurchaseDeliveryDraft,
   type ChinaPurchaseProduct,
   type ChinaPurchaseReceipt,
+  type ChinaPurchaseRequest,
   type ChinaPurchaseRound,
   type ChinaPurchaseTab,
 } from './china-purchase-model'
@@ -44,6 +45,13 @@ type Selection = {
   productId: string
   roundId?: string
   roundIds?: string[]
+  actorId?: string
+}
+
+type OpenPurchaseRequest = {
+  request: ChinaPurchaseRequest
+  product: ChinaPurchaseProduct
+  round: ChinaPurchaseRound
 }
 
 type WorkspaceProps = {
@@ -61,6 +69,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const today = preview ? previewDate : seoulDateFormat.format(new Date())
   const [previewState, setPreviewState] = useState<ChinaPurchaseData>()
   const [previewUnreadFolders, setPreviewUnreadFolders] = useState<readonly string[]>()
+  const [previewRequestReadVersions, setPreviewRequestReadVersions] = useState<ReadonlyMap<string, ReadonlyMap<string, number>>>(() => new Map())
   const [previewError, setPreviewError] = useState(false)
   const [delivery, setDelivery] = useState<ChinaPurchaseDeliveryDraft>(() => emptyDelivery(today))
   const [deliveryNumber, setDeliveryNumber] = useState(1)
@@ -73,7 +82,15 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const departmentId = workDepartmentId(profile?.departmentId, verifiedDepartmentWorkParents(profile))
   const canChangeSettings = actorId && audience === 'manager' && departmentId !== CHINA_DEPARTMENT_ID
   const canComplete = actorId && audience === 'manager' && settings.completionHandlerIds.includes(actorId)
-  const requestCount = data.requests.filter(request => request.status === 'pending').length
+  const openRequests = useMemo(() => {
+    const byRound = new Map(data.products.flatMap(product => product.rounds.map(round => [round.id, { product, round }] as const)))
+    return data.requests.flatMap(request => {
+      const match = byRound.get(request.roundId)
+      return request.status !== 'completed' && match && !match.round.closed ? [{ request, ...match }] : []
+    })
+  }, [data])
+  const readVersions = actorId ? previewRequestReadVersions.get(actorId) : undefined
+  const requestCount = openRequests.filter(({ request }) => readVersions?.get(request.roundId) !== purchaseRequestVersion(request)).length
   const selectedProduct = data.products.find(product => product.id === selection?.productId)
   const selectedRound = selectedProduct?.rounds.find(round => round.id === selection?.roundId)
   const selectedHistoryProduct = selectedProduct && selection?.roundIds
@@ -108,9 +125,19 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
     setPreviewUnreadFolders(current => current?.includes(folderId) ? current.filter(id => id !== folderId) : current)
   }, [preview, tab, workspaceActive])
 
+  const selectionActorId = selection?.actorId
+  const markPreviewRequestRead = useCallback((roundId: string, version: number) => {
+    if (!preview || !workspaceActive || !actorId || actorId !== selectionActorId) return
+    setPreviewRequestReadVersions(current => {
+      const versions = current.get(actorId)
+      if ((versions?.get(roundId) ?? -1) >= version) return current
+      return new Map(current).set(actorId, new Map(versions).set(roundId, version))
+    })
+  }, [actorId, preview, selectionActorId, workspaceActive])
+
   function select(kind: Selection['kind'], product: ChinaPurchaseProduct, round?: ChinaPurchaseRound) {
     setSelection({
-      kind, productId: product.id, roundId: round?.id,
+      kind, productId: product.id, roundId: round?.id, actorId,
       roundIds: kind === 'history' && !round ? product.rounds.map(item => item.id) : undefined,
     })
   }
@@ -208,7 +235,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
       {tab === 'outbound' && <ChinaPurchaseDeliveryForm data={data} draft={delivery}
         referenceNumber={canPreviewActions ? 'DN-' + delivery.shippedOn.slice(2).replaceAll('-', '') + '-' + String(deliveryNumber).padStart(2, '0') : undefined}
         onChange={changeDelivery} onRegister={canPreviewActions ? registerDelivery : undefined} message={deliveryMessage} />}
-      {tab === 'purchaseRequests' && <ChinaPurchaseRequests data={data} today={today}
+      {tab === 'purchaseRequests' && <ChinaPurchaseRequests brands={data.brands} requests={openRequests} today={today}
         onSelect={canPreviewActions ? (product, round) => select('request', product, round) : undefined} />}
       {selection && selectedProduct && <WorkspaceTabOverlay>
         {selection.kind === 'history' && selectedHistoryProduct && <ChinaPurchaseHistoryDialog product={selectedHistoryProduct} roundId={selection.roundId}
@@ -217,10 +244,14 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
         {(selection.kind === 'request' || selection.kind === 'complete') && selectedRound &&
           <ChinaPurchaseActionDialog key={selectedRound.id + selection.kind} kind={selection.kind}
             audience={audience} product={selectedProduct} round={selectedRound} request={activeRequest}
-            onClose={closeSelection} onConfirm={handleRoundAction} />}
+            onClose={closeSelection} onConfirm={handleRoundAction} onRequestDisplayed={markPreviewRequestRead} />}
       </WorkspaceTabOverlay>}
     </div>
   )
+}
+
+function purchaseRequestVersion(request?: ChinaPurchaseRequest) {
+  return request?.comments?.length ?? 0
 }
 
 function updatePurchaseRequest(
@@ -246,17 +277,13 @@ function PurchaseRequestPhoto({ product }: { product: ChinaPurchaseProduct }) {
   </div>
 }
 
-function ChinaPurchaseRequests({ data, today, onSelect }: {
-  data: ChinaPurchaseData
+function ChinaPurchaseRequests({ brands, requests, today, onSelect }: {
+  brands: ChinaPurchaseData['brands']
+  requests: readonly OpenPurchaseRequest[]
   today: string
   onSelect?: (product: ChinaPurchaseProduct, round: ChinaPurchaseRound) => void
 }) {
-  const brands = new Map(data.brands.map(brand => [brand.id, brand.code]))
-  const requests = data.requests.flatMap(request => {
-    const product = data.products.find(item => item.rounds.some(round => round.id === request.roundId))
-    const round = product?.rounds.find(item => item.id === request.roundId)
-    return product && round ? [{ request, product, round }] : []
-  })
+  const brandCodes = new Map(brands.map(brand => [brand.id, brand.code]))
   return <section aria-label="발주 확인요청" className="space-y-2">
     <h2 className="text-base font-semibold">확인요청</h2>
     {requests.length === 0
@@ -270,7 +297,7 @@ function ChinaPurchaseRequests({ data, today, onSelect }: {
           <div className="flex min-w-0 items-start gap-3">
             <PurchaseRequestPhoto product={product} />
             <div className="min-w-0 space-y-0.5">
-              <p className="wrap-anywhere text-sm font-semibold">{brands.get(product.brandId)} {product.sku} · {round.number}차 발주</p>
+              <p className="wrap-anywhere text-sm font-semibold">{brandCodes.get(product.brandId)} {product.sku} · {round.number}차 발주</p>
               <p className="wrap-anywhere text-sm text-muted-foreground">{product.name || '—'}</p>
               <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
                 <span>발주일 {orderedOn === '—' ? orderedOn : <time dateTime={round.orderedOn}>{orderedOn}</time>}</span>
@@ -282,7 +309,6 @@ function ChinaPurchaseRequests({ data, today, onSelect }: {
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 self-end sm:shrink-0 sm:self-auto">
-            {request.status === 'completed' && <Badge variant="outline">입고완료</Badge>}
             {!!request.comments?.length && <Badge variant="muted">댓글 {request.comments.length}</Badge>}
             {onSelect && <Button type="button" variant="outline" size="sm" onClick={() => onSelect(product, round)}>상세</Button>}
           </div>
@@ -291,7 +317,7 @@ function ChinaPurchaseRequests({ data, today, onSelect }: {
   </section>
 }
 
-function ChinaPurchaseActionDialog({ kind, audience, product, round, request, onClose, onConfirm }: {
+function ChinaPurchaseActionDialog({ kind, audience, product, round, request, onClose, onConfirm, onRequestDisplayed }: {
   kind: 'request' | 'complete'
   audience: ChinaPurchaseAudience
   product: ChinaPurchaseProduct
@@ -299,6 +325,7 @@ function ChinaPurchaseActionDialog({ kind, audience, product, round, request, on
   request?: ChinaPurchaseData['requests'][number]
   onClose: () => void
   onConfirm: (body: string) => void
+  onRequestDisplayed: (roundId: string, version: number) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const thread = useRef<HTMLDivElement>(null)
@@ -307,12 +334,20 @@ function ChinaPurchaseActionDialog({ kind, audience, product, round, request, on
   const complete = kind === 'complete'
   const completed = round.closed || request?.status === 'completed'
   const canComment = !complete && !completed && (audience === 'manager' || Boolean(request))
-  const commentCount = request?.comments?.length ?? 0
+  const commentCount = purchaseRequestVersion(request)
   const remaining = formatPurchaseQuantity(purchaseRemaining(round))
-  useEffect(() => { dialog.current?.showModal() }, [])
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal()
+  }, [])
   useEffect(() => {
     if (thread.current) thread.current.scrollTop = thread.current.scrollHeight
   }, [commentCount])
+  const requestExists = Boolean(request)
+  useEffect(() => {
+    if (!complete && !completed && requestExists && dialog.current?.matches(':modal')) {
+      onRequestDisplayed(round.id, commentCount)
+    }
+  }, [commentCount, complete, completed, onRequestDisplayed, requestExists, round.id])
 
   return <dialog ref={dialog} aria-labelledby={titleId} onClose={onClose}
     className={cn(
