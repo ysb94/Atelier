@@ -20,15 +20,39 @@ export type LeaveNoticeEmployee = {
 export type ExtraNoticeGrant = { id: string; employee_id: string; notice_source: 'extra' | 'birthday'; days: number; starts_on: string; expires_on: string; reason: string; version: number; available: number; reserved: number; deleted_at: string | null; created_on: string; updated_on: string }
 export type LeaveNoticeManagement = { today: string; enabled: boolean; employees: LeaveNoticeEmployee[]; notices: LeaveUsageNotice[]; extraEnabled?: boolean; extraGrants?: ExtraNoticeGrant[]; extraNotices?: LeaveUsageNotice[] }
 const COLUMNS = 'id,company_id,employee_id,recipient_name,hire_date,reset_date,expires_on,phase,scheduled_on,remaining_days,title,body,issued_at,read_at,viewed_at,confirmed_at'
+const INBOX_DISCOVERY_INTERVAL_MS = 60_000
+let discoverInboxAfter = 0
+
+type LeaveNoticeInboxRow = { base_notice: LeaveUsageNotice | null; extra_notices: LeaveUsageNotice[] | null }
+
+function orderedOwnNotices(base: LeaveUsageNotice[], extra: LeaveUsageNotice[], employeeId: string) {
+  return [...base, ...extra].filter(notice => notice.employee_id === employeeId)
+    .sort((a, b) => b.issued_at.localeCompare(a.issued_at))
+}
 
 export async function listMyLeaveUsageNotices(employeeId: string) {
+  const client = getSupabase()
+  if (Date.now() >= discoverInboxAfter) {
+    const inbox = await client.rpc('list_my_leave_notice_inbox', { p_employee_id: employeeId }, { get: true })
+      .order('ordinal')
+    if (!inbox.error) {
+      const rows = (inbox.data ?? []) as LeaveNoticeInboxRow[]
+      return orderedOwnNotices(rows.flatMap(row => row.base_notice ? [row.base_notice] : []), rows[0]?.extra_notices ?? [], employeeId)
+    }
+    const missingInbox = inbox.error.code === 'PGRST202' || (inbox.error.code === '42883'
+      && /function (?:public\.)?list_my_leave_notice_inbox\(/i.test(inbox.error.message))
+    if (!missingInbox) throw new Error(`연차 안내를 불러오지 못했습니다. ${inbox.error.message}`, { cause: inbox.error })
+    // Allow an older deployment to use its original two reads and recheck after schema rollout.
+    discoverInboxAfter = Date.now() + INBOX_DISCOVERY_INTERVAL_MS
+  }
+
   const [{ data, error }, extra] = await Promise.all([
-    getSupabase().from('leave_usage_notices').select(COLUMNS).eq('employee_id', employeeId).order('issued_at', { ascending: false }),
-    getSupabase().rpc('list_my_extra_leave_notices'),
+    client.from('leave_usage_notices').select(COLUMNS).eq('employee_id', employeeId).order('issued_at', { ascending: false }),
+    client.rpc('list_my_extra_leave_notices'),
   ])
   if (error) throw new Error(`연차 안내를 불러오지 못했습니다. ${error.message}`)
   if (extra.error && !['PGRST202', '42883'].includes(extra.error.code)) throw new Error(`추가 연차 안내를 불러오지 못했습니다. ${extra.error.message}`)
-  return [...data as LeaveUsageNotice[], ...((extra.data ?? []) as LeaveUsageNotice[])].sort((a, b) => b.issued_at.localeCompare(a.issued_at))
+  return orderedOwnNotices((data ?? []) as LeaveUsageNotice[], (extra.data ?? []) as LeaveUsageNotice[], employeeId)
 }
 export async function recordLeaveUsageNotice(id: string | null, action: 'read' | 'view' | 'confirm', source: LeaveNoticeSource = 'base') {
   const { error } = await getSupabase().rpc(source === 'base' ? 'record_leave_usage_notice' : 'record_extra_leave_notice', { p_id: id, p_action: action })

@@ -13,6 +13,7 @@ const fixture = {
     const normalized = source.replaceAll('\\', '/')
     if (source === 'china-shipment-entry') return '\0china-shipment-entry'
     if (/\/lib\/api(?:\/index\.ts)?$/.test(normalized)) return '\0china-shipment-api'
+    if (/\/lib\/supabase\/product-drafts(?:\.ts)?$/.test(normalized) && importer?.endsWith('use-draft-list.ts')) return '\0china-shipment-api'
     if (source === './product-drafts' && importer?.endsWith('china-work-orders.ts')) return '\0china-shipment-api'
     if (/\/lib\/supabase\/client(?:\.ts)?$/.test(normalized)) return '\0china-shipment-client'
     if (/\/supabase\/auth(?:\.tsx?)?$/.test(normalized) || (source === './auth' && importer?.replaceAll('\\', '/').includes('/lib/supabase/'))) return '\0china-shipment-auth'
@@ -28,6 +29,7 @@ const fixture = {
       export const getBrands = async () => [];
       export const getCodeUsageTargetFolders = async () => [];
       export const getCompanyProductDrafts = async () => structuredClone(window.shipment.drafts);
+      export const listCompanyProductDraftSummaries = async () => window.shipment.drafts.map(({imageUrl,...draft}) => structuredClone(draft));
       export const getProductDraftById = async id => structuredClone(window.shipment.drafts.find(draft => draft.id === id));`
     if (id === '\0china-shipment-client') return `
       import { emptyDraftInput } from '@/lib/drafts/empty-draft';
@@ -179,10 +181,11 @@ const fixture = {
           return { data: null, error: null }
         }
         return {
+          auth:{getSession:async()=>response({session:{user:{id:scenario?.endsWith('manager')?'manager':'worker'}}})},
           rpc,
           from: table=>{
             const rows=table==='china_work_assignees'?members.map(member=>({profile_id:member.id,sort_order:member.sort_order})):[];
-            const result={select:()=>result,eq:()=>result,order:()=>result,then:resolve=>resolve(response(rows))}; return result;
+            const result={select:()=>result,eq:()=>result,in:()=>result,order:()=>result,then:resolve=>resolve(response(rows))}; return result;
           },
           storage:{from:()=>({createSignedUrl:async path=>response({signedUrl:new URL('/files/'+path,location.origin).href})})},
         }

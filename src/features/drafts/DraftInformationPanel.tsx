@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { useDraftLoading } from './DraftLoading'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -15,7 +15,9 @@ import {
   type InformationDrafts, type InformationEdits, type ReopenDraftInformation, type ResolvedDraftColorSpec, type SaveColorSpec, type UpdateInformationEdits,
 } from '@/lib/drafts/color-spec'
 import { formatSizeSpec, parseSizeSpec, type SizeParts } from '@/lib/drafts/spec-format'
-import type { DraftColorRow, ProductDraft } from '@/lib/types'
+import type { DraftColorRow } from '@/lib/types'
+import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
+import { useDraftListPhoto } from './use-draft-list'
 import { draftInformationTemporaryStore, type DraftInformationTemporary, type DraftInformationTemporaryStore } from '@/lib/supabase/draft-information-temporary'
 import type { DraftTeamRecord, DraftTeamValues } from '@/lib/supabase/draft-team-work'
 import {
@@ -95,14 +97,25 @@ function informationPanelPosition(anchor: HTMLButtonElement): CSSProperties | nu
   }
 }
 
-function InformationPhoto({ src, name, className }: { src?: string | null; name: string; className?: string }) {
+function InformationPhoto({ src, name, className, anchor, placeholder }: {
+  src?: string | null; name: string; className?: string
+  anchor?: RefObject<HTMLDivElement | null>; placeholder?: string
+}) {
   return (
-    <div className={cn('grid aspect-square place-items-center overflow-hidden rounded-xl border border-border bg-muted/35', className)}>
+    <div ref={anchor} className={cn('grid aspect-square place-items-center overflow-hidden rounded-xl border border-border bg-muted/35', className)}>
       {src
         ? <img src={src} alt={name} loading="lazy" className="size-full object-contain" />
-        : <ImagePlus aria-label="등록된 사진 없음" role="img" className="size-7 text-muted-foreground" />}
+        : <ImagePlus aria-label={placeholder ?? '등록된 사진 없음'} role="img" className="size-7 text-muted-foreground" />}
     </div>
   )
+}
+
+function InformationDraftPhoto({ draft }: { draft: ProductDraftSummary }) {
+  const anchor = useRef<HTMLDivElement>(null)
+  const photo = useDraftListPhoto(draft, anchor)
+  return <InformationPhoto src={photo.data} name={draft.nameKo || draft.nameEn || draft.draftNo} anchor={anchor}
+    placeholder={photo.isError ? '대표사진 조회 실패' : photo.data === undefined ? '대표사진 불러오는 중' : undefined}
+    className="w-20 shrink-0 @[560px]:w-36" />
 }
 
 function InformationCopyButton({ label, text, className, buttonText }: {
@@ -340,7 +353,7 @@ function ColorInformationForm({ color, photo, field, spec, confirmed, readOnly, 
 }
 
 function SpecDocumentForm({ draft, readOnly, showWriteActions, edits, saved, onEditChange, onSave, onSaveTemporary, onReopen }: {
-  draft: ProductDraft; readOnly: boolean; showWriteActions: boolean; edits: InformationEdits | undefined
+  draft: ProductDraftSummary; readOnly: boolean; showWriteActions: boolean; edits: InformationEdits | undefined
   onEditChange: (update: UpdateInformationEdits) => void; onSave: (value: string, temporaryRevision?: string) => Promise<void>
   saved?: DraftInformationTemporary; onSaveTemporary?: SaveTemporaryInformation
   onReopen?: () => Promise<void>
@@ -712,7 +725,7 @@ export function DraftInformationPanel({
   id, anchor, draft, field, colorId, readOnly, fromVisual, edits, onEditsChange, onFieldChange, onClose, onSave, onSaveSpecDocument, onReopenInformation,
   onSharedPhotoChange, teamWork, editorId, temporaryStore = draftInformationTemporaryStore,
 }: {
-  id: string; anchor: HTMLButtonElement; draft: ProductDraft; field: DraftInformationPanelField; colorId: string | null
+  id: string; anchor: HTMLButtonElement; draft: ProductDraftSummary; field: DraftInformationPanelField; colorId: string | null
   readOnly: boolean; fromVisual: boolean
   onFieldChange: (field: DraftInformationPanelField) => void; onClose: () => void; onSave: SaveColorSpec
   onSaveSpecDocument: (value: string, temporaryRevision?: string) => Promise<void>
@@ -873,8 +886,7 @@ export function DraftInformationPanel({
   const content = (
     <Card className="@container overflow-hidden">
       <div className={cn('flex items-start gap-4 px-4 py-4', field === 'html' && 'relative flex-wrap pr-12 @[560px]:flex-nowrap')}>
-        <InformationPhoto src={draft.imageUrl} name={draft.nameKo || draft.nameEn || draft.draftNo}
-          className="w-20 shrink-0 @[560px]:w-36" />
+        <InformationDraftPhoto draft={draft} />
         <div className="grid min-w-0 max-w-sm flex-1 gap-2">
           <div className="text-xs leading-5">
             <p>Designer <strong>{draft.owner.trim() || '미정'}</strong></p>

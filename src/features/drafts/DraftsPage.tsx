@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import { useCompanyBrandScope } from '@/components/layout/company-brand-scope'
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { FilterTabs, type FilterTab } from '@/components/ui/filter-tabs'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { startWorkflow, tracedInput, type DiagnosticContext } from '@/lib/diagnostics/workflow-trace'
-import { createSeason, deleteSeason, getCompanyProductDrafts, getSeasonsByBrand, updateProductDraft, updateSeason } from '@/lib/api'
+import { createSeason, deleteSeason, getProductDraftById, getSeasonsByBrand, updateProductDraft, updateSeason } from '@/lib/api'
 import {
   DEFAULT_COMPANY_ID,
   canViewDraftsByOwner,
@@ -32,7 +32,8 @@ import { reopenDraftInformation, writeColorSpec } from '@/lib/drafts/color-spec'
 import { useAuth } from '@/lib/supabase/auth'
 import { useBasicWorkAccess, canWriteDraft, hasDraftOwnerAccess } from '@/lib/supabase/basic-work-access'
 import { draftPriceError, type DraftPriceRequest } from '@/lib/supabase/draft-price-requests'
-import { saveDraftColors, saveDraftReleaseFolder } from '@/lib/supabase/product-drafts'
+import { draftListRevisionMatches, fillDraftOwner, saveDraftColors, saveDraftReleaseFolder, toProductDraftSummary, type ProductDraftSummary } from '@/lib/supabase/product-drafts'
+import { assertDraftListActor } from '@/lib/supabase/draft-list-photos'
 import { saveSeasonOpening } from '@/lib/supabase/seasons'
 import {
   type ProductDraft,
@@ -58,6 +59,7 @@ import { useDraftPriceDestinations } from './use-draft-price-destinations'
 import { useDraftTeamWork } from './use-draft-team-work'
 import { draftVisualBoardKey, useDraftVisualBoard } from './use-draft-visual-board'
 import { useDraftSpecDocumentTemporary } from './use-draft-spec-document-temporary'
+import { cacheDraftListPhoto, companyDraftSummaryKey, productDraftDetailKey, reuseDraftListPhoto, useCompanyDraftSummaries } from './use-draft-list'
 import {
   formatReleaseGroupLabel,
   isUnassignedReleaseFolder,
@@ -106,7 +108,8 @@ function emptyMessage(
 }
 
 export function CompanyDraftsPage() {
-  return <DraftLoadingProvider><CompanyDraftsContent /></DraftLoadingProvider>
+  const { profile, session } = useAuth()
+  return <DraftLoadingProvider><CompanyDraftsContent key={JSON.stringify([profile?.companyId, profile?.id, profile?.status, session?.user.id])} /></DraftLoadingProvider>
 }
 
 function CompanyDraftsContent() {
@@ -136,10 +139,7 @@ function CompanyDraftsContent() {
     [brands],
   )
 
-  const draftsQuery = useQuery({
-    queryKey: ['product-drafts', 'company', companyId],
-    queryFn: () => getCompanyProductDrafts(companyId),
-  })
+  const draftsQuery = useCompanyDraftSummaries(companyId)
   const prices = useDraftPriceRequests('planning')
   const priceDestinations = useDraftPriceDestinations(companyId, profileId,
     profile?.status === 'active' && profile.id === session?.user.id)
@@ -163,28 +163,22 @@ function CompanyDraftsContent() {
     combine: combineListQueries<Season>,
   })
 
-  const drafts = draftsQuery.data ?? emptyList<ProductDraft>()
+  const drafts = draftsQuery.data ?? emptyList<ProductDraftSummary>()
   const designer = useMemo(() => profile && {
     name: profile.displayName?.trim() || '이름 미등록',
     ...countDesignerDevelopment(drafts, profile),
   }, [drafts, profile])
-  const draftsRef = useRef(drafts)
-  draftsRef.current = drafts
-  const savedDraftRef = useRef(new Map<string, ProductDraft>())
   const saveChainRef = useRef(new Map<string, Promise<void>>())
+  const summaryKey = companyDraftSummaryKey(companyId, profileId)
 
   function currentDraft(draftId: string) {
-    const listed = draftsRef.current.find((item) => item.id === draftId)
-    const saved = savedDraftRef.current.get(draftId)
-    if (!listed) return saved
-    if (!saved) return listed
-    return saved.updatedAt >= listed.updatedAt ? saved : listed
+    return queryClient.getQueryData<ProductDraftSummary[]>(summaryKey)?.find(item => item.id === draftId)
   }
 
   function queueDraftSave(
     draftId: string,
     action: string,
-    save: (current: ProductDraft, context: DiagnosticContext) => Promise<ProductDraft>,
+    save: (current: ProductDraftSummary, context: DiagnosticContext) => Promise<ProductDraftSummary | ProductDraft>,
     readsSavedDetail = false,
   ) {
     const previous = saveChainRef.current.get(draftId) ?? Promise.resolve()
@@ -193,23 +187,29 @@ function CompanyDraftsContent() {
       const trace = startWorkflow('app', action)
       try {
         trace.step('check_access')
+        if (!profileId || profileId !== session?.user.id) throw new Error('직원 계정을 확인해 주세요.')
+        await assertDraftListActor(profileId)
         const current = currentDraft(draftId)
         if (!current) throw new Error('기획안을 찾지 못했습니다.')
         if (!canWriteDraft(workAccess.access, current)) throw new Error('기획안을 수정할 권한이 없습니다.')
         trace.step('validate_input')
-        const detailKey = ['product-draft', draftId]
+        const detailKey = productDraftDetailKey(draftId, profileId, companyId)
         const detailBeforeSave = queryClient.getQueryState<ProductDraft>(detailKey)
         const updated = await trace.run('save', (context) => save(current, context))
         await trace.run('refresh_queries', async () => {
-          savedDraftRef.current.set(draftId, updated)
-          queryClient.setQueryData<ProductDraft[]>(
-            ['product-drafts', 'company', companyId],
+          await assertDraftListActor(profileId)
+          const full = 'imageUrl' in updated ? updated : undefined
+          const summary = full ? toProductDraftSummary(full) : updated
+          if (full) cacheDraftListPhoto(queryClient, full, profileId)
+          else reuseDraftListPhoto(queryClient, current, summary, profileId)
+          queryClient.setQueryData<ProductDraftSummary[]>(
+            summaryKey,
             (current) =>
-              current?.map((item) => (item.id === updated.id ? updated : item)),
+              current?.map((item) => (item.id === summary.id && item.updatedAt <= summary.updatedAt ? summary : item)),
           )
           const detail = queryClient.getQueryState<ProductDraft>(detailKey)
-          if (readsSavedDetail && detail?.data && detail.fetchStatus === 'idle' && detail === detailBeforeSave) {
-            queryClient.setQueryData(detailKey, updated)
+          if (readsSavedDetail && full && detail?.data && detail.fetchStatus === 'idle' && detail === detailBeforeSave) {
+            queryClient.setQueryData(detailKey, full)
             await queryClient.invalidateQueries({ queryKey: ['product-drafts'] })
           } else {
             await Promise.all([
@@ -241,25 +241,38 @@ function CompanyDraftsContent() {
     action = 'draft_save',
     temporaryInformationRevision?: string,
   ) {
-    return queueDraftSave(draftId, action, (current, context) =>
-      updateProductDraft(draftId, tracedInput(change(current), context), temporaryInformationRevision), true)
+    return queueDraftSave(draftId, action, async (listed, context) => {
+      const current = await getProductDraftById(draftId)
+      await assertDraftListActor(profileId ?? '')
+      if (!current || current.companyId !== listed.companyId) throw new Error('기획안 원본을 다시 확인해 주세요.')
+      if (!draftListRevisionMatches(listed, current)) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: summaryKey, exact: true }),
+          queryClient.invalidateQueries({ queryKey: productDraftDetailKey(draftId, profileId, companyId), exact: true }),
+        ])
+        throw new Error('다른 직원이 기획안을 수정했습니다. 목록을 새로고침했습니다. 변경 내용을 확인한 뒤 다시 저장해 주세요.')
+      }
+      if (!canWriteDraft(workAccess.access, current)) throw new Error('기획안을 수정할 권한이 없습니다.')
+      return updateProductDraft(draftId, tracedInput({ ...change(current), expectedUpdatedAt: listed.updatedAt }, context),
+        temporaryInformationRevision)
+    }, true)
   }
 
   const ownerFillRef = useRef(new Set<string>())
+  const fillOwnerInQueue = useEffectEvent((draftId: string, creator: string) => {
+    void queueDraftSave(draftId, 'draft_save', (current, context) =>
+      fillDraftOwner(current, creator, context)).catch((err: unknown) => {
+      ownerFillRef.current.delete(draftId)
+      console.warn('[drafts] 기획안 작성자 저장 실패', err)
+    })
+  })
   useEffect(() => {
     const creator = profile?.displayName?.trim()
     if (!creator) return
     for (const draft of drafts) {
       if (draft.owner.trim() || ownerFillRef.current.has(draft.id) || !hasDraftOwnerAccess(workAccess.access, draft)) continue
       ownerFillRef.current.add(draft.id)
-      void saveDraftChange(draft.id, (current) => {
-        const input = draftToInput(current)
-        if (input.owner.trim()) return input
-        return { ...input, owner: creator }
-      }).catch((err: unknown) => {
-        ownerFillRef.current.delete(draft.id)
-        console.warn('[drafts] 기획안 작성자 저장 실패', err)
-      })
+      fillOwnerInQueue(draft.id, creator)
     }
   }, [drafts, profile?.displayName, workAccess.access])
 
@@ -502,7 +515,7 @@ function CompanyDraftsContent() {
     )
   }
 
-  async function changeReleaseFolder(draft: ProductDraft, seasonId: string | null) {
+  async function changeReleaseFolder(draft: ProductDraftSummary, seasonId: string | null) {
     await queueDraftSave(draft.id, 'draft_save_release_folder', (current, context) => {
       if (!current.brandId || current.brandId !== draft.brandId) {
         throw new Error('기획안의 브랜드를 다시 확인해 주세요.')

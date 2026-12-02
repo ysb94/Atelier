@@ -8,12 +8,12 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { FilterTabs } from '@/components/ui/filter-tabs'
 import { Input } from '@/components/ui/input'
-import { DraftPhoto } from '@/features/drafts/DraftSheetRow'
+import { DraftListPhoto, DraftPhoto } from '@/features/drafts/DraftSheetRow'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { sampleElapsedDays } from '@/lib/drafts/sample-work-order'
 import { useAuth } from '@/lib/supabase/auth'
 import { draftPriceError, getDraftPricePhoto, type DraftPriceColor, type DraftPriceRequest } from '@/lib/supabase/draft-price-requests'
-import type { ProductDraft } from '@/lib/types'
+import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
 import { cn } from '@/lib/utils'
 
 const requestDate = new Intl.DateTimeFormat('ko-KR', {
@@ -26,7 +26,7 @@ type PhotoAnchor = { trigger: HTMLButtonElement; priceCell: HTMLTableCellElement
 type SelectedPhoto = { requestId: string; colorId: string; anchor: PhotoAnchor }
 export type DraftPriceInputs = Record<string, Record<string, string>>
 
-function linkedColorPhoto(draft: ProductDraft | undefined, colorId: string): string | null | undefined {
+function linkedColorPhoto(draft: ProductDraftSummary | undefined, colorId: string): string | null | undefined {
   // Only fall back to the request attachment when the original color no longer resolves.
   if (!draft?.colors.some(color => color.id === colorId)) return undefined
   if (draft.specs.colorImageChoices?.[colorId] === 'None') return null
@@ -175,7 +175,7 @@ function ChinaPricePhoto({ requestId, color, linkedPhoto, previewId, anchor, onC
 function ChinaPriceRequestRow({ request, earlier, draft, confirmed, brandName, amounts, disabled, selectedPhoto, onEdit, onReply, onPhoto }: {
   request: DraftPriceRequest
   earlier: readonly DraftPriceRequest[]
-  draft: ProductDraft | undefined
+  draft: ProductDraftSummary | undefined
   confirmed: boolean
   brandName: string | undefined
   amounts: Record<string, string> | undefined
@@ -218,7 +218,7 @@ function ChinaPriceRequestRow({ request, earlier, draft, confirmed, brandName, a
       <div className="mx-auto max-w-36 space-y-1.5">
         <p className="break-words text-center text-sm font-medium text-primary">{brandName ?? '브랜드 미정'}</p>
         <div className="draft-sheet-image-cell">
-          <DraftPhoto src={draft?.imageUrl ?? null} name={draft?.nameKo || draftNo} />
+          {draft ? <DraftListPhoto draft={draft} name={draft.nameKo || draftNo} /> : <DraftPhoto src={null} name={draftNo} />}
         </div>
         <p className="break-words text-xs text-muted-foreground">Designer <strong className="text-foreground">{draft?.owner || '—'}</strong></p>
         <p className="text-sm font-semibold">No. {draftNo}</p>
@@ -317,7 +317,7 @@ function ChinaPriceRequestRow({ request, earlier, draft, confirmed, brandName, a
 
 export function ChinaPriceRequests({ requests, drafts, brandById, inputs, loading, error, onRetry, onEdit, onReply }: {
   requests: readonly DraftPriceRequest[]
-  drafts: readonly ProductDraft[]
+  drafts: readonly ProductDraftSummary[]
   brandById: ReadonlyMap<string, { name: string }> | undefined
   inputs: DraftPriceInputs
   loading: boolean

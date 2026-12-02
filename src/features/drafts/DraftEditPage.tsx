@@ -72,6 +72,8 @@ import {
   withPendingNextSampleWorkOrder,
 } from '@/lib/drafts/sample-work-order'
 import { useAuth } from '@/lib/supabase/auth'
+import { assertDraftListActor } from '@/lib/supabase/draft-list-photos'
+import { cacheDraftListPhoto, productDraftDetailKey } from './use-draft-list'
 import { useBasicWorkAccess, canWriteDraft, hasDraftOwnerAccess } from '@/lib/supabase/basic-work-access'
 import {
   formatSizeSpec,
@@ -276,9 +278,11 @@ function formatWeightSpec(value: string) {
 export function DraftEditPage() {
   const { draftId } = useParams()
   const { search } = useLocation()
+  const { profile, session } = useAuth()
+  const identity = JSON.stringify([profile?.companyId, profile?.id, profile?.status, session?.user.id])
   return <DraftLoadingProvider>{!draftId || draftId === 'new'
-    ? <NewDraft key={search} />
-    : <DraftEditor key={draftId} />}</DraftLoadingProvider>
+    ? <NewDraft key={identity + search} />
+    : <DraftEditor key={identity + draftId} />}</DraftLoadingProvider>
 }
 
 function NewDraft() {
@@ -357,7 +361,7 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   useRenderWatch('DraftEditPage')
   const { brands, brandById } = useCompanyBrandScope()
   const { profile, session } = useAuth()
-  const actor = profile?.id === session?.user.id ? profile?.id : undefined
+  const actor = profile?.status === 'active' && profile.id === session?.user.id ? profile.id : undefined
   const workAccess = useBasicWorkAccess()
   const { draftId } = useParams()
   const navigate = useNavigate()
@@ -396,9 +400,16 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   const designer = form.owner.trim() || (isNew ? profile?.displayName?.trim() : '') || '미정'
 
   const draftQuery = useQuery({
-    queryKey: ['product-draft', draftId],
-    queryFn: () => getProductDraftById(draftId ?? ''),
-    enabled: !isNew && Boolean(draftId),
+    queryKey: productDraftDetailKey(draftId, actor, companyId),
+    queryFn: async () => {
+      await assertDraftListActor(actor!)
+      const draft = await getProductDraftById(draftId!)
+      await assertDraftListActor(actor!)
+      if (draft?.companyId !== companyId) return null
+      cacheDraftListPhoto(queryClient, draft, actor!)
+      return draft
+    },
+    enabled: !isNew && Boolean(draftId && actor),
     retry: 1,
   })
 
@@ -596,7 +607,7 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   }
 
   const saveMutation = useMutation({
-    onMutate: () => queryClient.getQueryState<ProductDraft>(['product-draft', draftId]),
+    onMutate: () => queryClient.getQueryState<ProductDraft>(productDraftDetailKey(draftId, actor, companyId)),
     mutationFn: async (next?: ProductDraftInput) => {
       if (!editable) throw new Error('기획안을 수정할 권한이 없습니다.')
       const source = next ?? form
@@ -620,7 +631,8 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
     onSuccess: async (saved, _input, detailBeforeSave) => {
       setError(null)
       setSavedAt(new Date().toLocaleTimeString('ko-KR'))
-      const detailKey = ['product-draft', saved.id]
+      const detailKey = productDraftDetailKey(saved.id, actor, companyId)
+      if (actor) cacheDraftListPhoto(queryClient, saved, actor)
       const detail = queryClient.getQueryState<ProductDraft>(detailKey)
       // Reuse the stored result only while the detail still shows the state read before saving.
       if (detail?.data && detail.fetchStatus === 'idle' && detail === detailBeforeSave) {
