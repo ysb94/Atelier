@@ -1,5 +1,6 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ImageOff, Plus, Search } from 'lucide-react'
+import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
@@ -15,6 +16,7 @@ export function ChinaPurchaseOutboundView({ data, preview, loading, notice, chil
   children: ReactNode
 }) {
   const [adding, setAdding] = useState(false)
+  const [factoryDialogOpen, setFactoryDialogOpen] = useState(false)
   const panelId = useId()
   const brands = new Map(data.brands.map(brand => [brand.id, brand]))
 
@@ -59,7 +61,8 @@ export function ChinaPurchaseOutboundView({ data, preview, loading, notice, chil
               <tr>
                 <th colSpan={5} className="border-b border-background/30 px-3 py-2 text-center">ALL</th>
                 <th className="border-b border-background/30 px-3 py-2 text-center">
-                  <Button type="button" variant="outline" size="icon" aria-label="생산공장 추가 시안" disabled><Plus aria-hidden="true" /></Button>
+                  <Button type="button" variant="outline" size="icon" title="공장 목록에 추가" aria-label="공장 목록에 추가"
+                    aria-haspopup="dialog" disabled={!preview} onClick={() => setFactoryDialogOpen(true)}><Plus aria-hidden="true" /></Button>
                 </th>
               </tr>
               <tr>
@@ -90,7 +93,8 @@ export function ChinaPurchaseOutboundView({ data, preview, loading, notice, chil
                   </div></td>
                   <td className="px-3 py-2"><div className="flex min-w-40 items-center gap-2">
                     <Select className="w-full" aria-label={`${product.sku} 생산공장`} defaultValue=""><option value="">공장 선택</option></Select>
-                    <Button type="button" variant="outline" size="icon" className="shrink-0" aria-label={`${product.sku} 생산공장 추가 시안`} disabled><Plus aria-hidden="true" /></Button>
+                    <Button type="button" variant="outline" size="icon" className="shrink-0"
+                      aria-label={`${product.sku} 공장 선택칸 추가 시안`} disabled><Plus aria-hidden="true" /></Button>
                   </div></td>
                 </tr>
               })}
@@ -103,5 +107,47 @@ export function ChinaPurchaseOutboundView({ data, preview, loading, notice, chil
         </Card>
       </section>}
     </div>
+    {factoryDialogOpen && <WorkspaceTabOverlay>
+      <FactoryListAddPreviewDialog onClose={() => setFactoryDialogOpen(false)} />
+    </WorkspaceTabOverlay>}
   </>
+}
+
+function FactoryListAddPreviewDialog({ onClose }: { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const descriptionId = useId()
+  const factoryNameId = useId()
+
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+
+  function close() {
+    dialog.current?.close()
+    onClose()
+  }
+
+  return (
+    <dialog ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId}
+      onCancel={event => { event.preventDefault(); close() }}
+      className="fixed inset-0 m-auto h-fit max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-sm overflow-y-auto rounded-xl border border-border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-black/40">
+      <header className="border-b border-border px-4 py-3">
+        <h2 id={titleId} className="text-base font-semibold">공장 목록에 추가</h2>
+      </header>
+      <div className="space-y-4 p-4">
+        <div className="space-y-1.5">
+          <label htmlFor={factoryNameId} className="text-sm font-medium">공장명</label>
+          <Input id={factoryNameId} />
+        </div>
+        <p id={descriptionId} className="text-sm text-muted-foreground">입력 시안입니다. 공장 목록에는 저장되지 않습니다.</p>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={close}>취소</Button>
+          <Button type="button" disabled>추가</Button>
+        </div>
+      </div>
+    </dialog>
+  )
 }
