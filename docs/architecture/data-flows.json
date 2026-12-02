@@ -345,18 +345,26 @@
     "id": "attendance",
     "label": "출퇴근 원본, 승인 정정, 지각·결근 집계 기준",
     "origin": "attendance_clock_ins가 기록된 출퇴근 원본이다. 유효 기록은 승인 정정과 외근 규칙을 적용한다. 명부 집계 시작은 근태 등록 기준으로 계산한다.",
-    "write": "상단 출퇴근, 승인받은 출퇴근 정정, 운영지원 근태 보정과 가입 승인에 각각 저장 경로가 있다.",
-    "propagation": "My home·My Schedule·운영지원 근태 집계는 권한과 집계 시작일에 따라 유효 기록을 본다.",
-    "copies": "attendance_enrollments에는 최초 승인 시각·당시 기준을 보존한다. 보정과 정정은 출퇴근 원본과 별도로 기록한다.",
+    "write": "상단 출퇴근, 승인받은 출퇴근 정정, 근태 보정·확인, 가입 승인에 각각 저장 경로가 있다. 지각·결근 보정과 확인은 회사 조직 관리 권한 지정자 또는 E&J의 활성 운영지원팀 재직 직원이 같은 회사의 본사 근태 대상에 저장한다.",
+    "propagation": "My home·My Schedule·운영지원 근태 집계는 권한과 집계 시작일에 따라 유효 기록을 본다. 지각·결근 목록은 저장 후 보정 사유와 수정 버전 또는 확인 상태를 다시 읽는다.",
+    "copies": "attendance_enrollments에는 최초 승인 시각·당시 기준을 보존한다. 보정과 정정은 출퇴근 원본과 별도로 기록하고 확인 기록을 따로 보관한다.",
     "reason": "입사일·원본을 유지하며 승인 지연이나 이후 기준 변경이 과거 판정을 임의로 바꾸지 않게 한다.",
     "resources": [
       "table:public.attendance_clock_ins",
       "table:app.attendance_enrollments",
+      "table:app.attendance_incident_adjustments",
+      "table:app.attendance_incident_confirmations",
+      "rpc:public.list_attendance_incident_adjustments",
+      "rpc:public.save_attendance_incident_adjustment",
+      "rpc:public.list_attendance_incident_confirmations",
+      "rpc:public.confirm_attendance_incident",
       "table:public.company_leave_requests"
     ],
     "evidence": [
       "docs/architecture/ATTENDANCE_ENROLLMENT.md",
       "docs/architecture/SUPABASE.md",
+      "src/features/operations-support/AttendanceLatePanel.tsx",
+      "supabase/migrations/20261202033029_attendance_incident_operations_access.sql",
       "src/lib/supabase/attendance-clocks.ts"
     ]
   },
