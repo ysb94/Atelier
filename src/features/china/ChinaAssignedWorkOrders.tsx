@@ -2,7 +2,6 @@ import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, Download, FileText, Send } from 'lucide-react'
-import { PageHeader } from '@/components/layout/PageHeader'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -18,6 +17,7 @@ import { checkMyChinaWorkOrder, getMyChinaWorkOrderFile, shipMyChinaWorkOrder } 
 import { downloadLegacySampleWorkOrder, receiveSamplePack } from '@/lib/supabase/sample-work-order-packs'
 import { useSamplePackDownload } from '@/features/drafts/useSamplePackDownload'
 import { ChinaMaterialRequests } from './ChinaMaterialRequests'
+import { ChinaWorkHeader } from './ChinaWorkHeader'
 import { useMaterialRequests } from '@/features/planning/useMaterialRequests'
 import { workerMaterialGroups } from './china-material-workload'
 import { ChinaSampleOrderDetail, type ChinaSampleNoticeDetail } from './ChinaSampleOrderDetail'
@@ -149,7 +149,7 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
   }
 
   return <div>
-    <PageHeader title="중국 업무" description="같은 상품의 샘플 회차를 한 묶음으로 표시합니다. 발송하면 기획안 회차에 발송일이 남습니다." />
+    <ChinaWorkHeader />
     {tab === 'orders' && !showDetail && <WorkspaceFeedback
       loading={busy && !bulk.dialog && (action === 'ship' ? '발송 처리를 저장하는 중입니다.' : action === 'check' ? '기존 지시서 확인을 저장하는 중입니다.' : '작업 지시서를 받는 중입니다.')}
       error={error && '작업을 완료하지 못했습니다. 업무 목록에서 파일 확인 또는 발송 반영 여부를 확인해 주세요.'}
