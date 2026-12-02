@@ -60,18 +60,15 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
   const activeFolder = data.folders.find(folder => folder.id === folderId)
   const activeBrand = brands.get(brandId)
-  const { rows, all, fresh, folders, roundCount } = useMemo(() => {
+  const { rows, all, fresh, folders } = useMemo(() => {
     const all = blankTotals()
     const fresh = blankTotals()
     const folders = new Map<string, FolderTotals>()
-    let roundCount = 4
     const rows = data.products.map(product => {
-      const rounds = new Map(product.rounds.map(round => [round.number, round]))
-      const isNew = rounds.get(1)?.source === 'planning'
+      const isNew = product.rounds.some(round => round.number === 1 && round.source === 'planning')
       for (const round of product.rounds) {
         addRound(all, round, today)
         if (isNew) addRound(fresh, round, today)
-        roundCount = Math.max(roundCount, round.number)
         if (!round.folderId) continue
         const folder = folders.get(round.folderId) ?? { remaining: 0, fresh: false, productIds: new Set<string>() }
         folder.remaining += openQuantity(round)
@@ -79,40 +76,47 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
         folder.productIds.add(product.id)
         folders.set(round.folderId, folder)
       }
-      return { product, rounds, isNew }
+      const openRounds = product.rounds.filter(round => openQuantity(round) > 0).sort((a, b) => a.number - b.number)
+      return { product, openRounds, isNew }
     })
-    return { rows, all, fresh, folders, roundCount }
+    return { rows, all, fresh, folders }
   }, [data.products, today])
 
   const visibleFolders = mode === 'all' ? data.folders : data.folders
     .filter(folder => folders.get(folder.id)?.fresh || Boolean(folder.plannedProductCount))
     .sort((a, b) => (b.openedOn ?? '').localeCompare(a.openedOn ?? ''))
-  const { visibleRows, totals } = useMemo(() => {
+  const { visibleRows, totals, roundCount } = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
     const totals = blankTotals()
+    let roundCount = 4
     const visibleRows = rows.flatMap(row => {
       const { product } = row
-      if (activeFolder) {
-        const rounds = product.rounds.filter(round => round.folderId === activeFolder.id)
-        if (!rounds.length) return []
-        for (const round of rounds) addRound(totals, round, today)
-        return [{ ...row, product: { ...product, rounds }, rounds: new Map(rounds.map(round => [round.number, round])) }]
+      if (!activeFolder) {
+        if ((!row.isNew && mode === 'new') || (activeBrand && product.brandId !== activeBrand.id)) return []
+        if (query && !product.sku.toLocaleLowerCase().includes(query) && !product.name.toLocaleLowerCase().includes(query)) return []
       }
-      if ((!row.isNew && mode === 'new') || (activeBrand && product.brandId !== activeBrand.id)) return []
-      if (query && !product.sku.toLocaleLowerCase().includes(query) && !product.name.toLocaleLowerCase().includes(query)) return []
-      if (!product.rounds.length) return []
-      for (const round of product.rounds) addRound(totals, round, today)
-      return [row]
+      const openRounds = activeFolder ? row.openRounds.filter(round => round.folderId === activeFolder.id) : row.openRounds
+      if (!openRounds.length) return []
+      const summary = blankTotals()
+      for (const round of openRounds) {
+        addRound(totals, round, today)
+        addRound(summary, round, today)
+      }
+      roundCount = Math.max(roundCount, openRounds.length)
+      const historyProduct = activeFolder
+        ? { ...product, rounds: product.rounds.filter(round => round.folderId === activeFolder.id) }
+        : product
+      return [{ ...row, product: historyProduct, openRounds, summary }]
     })
     visibleRows.sort((left, right) => {
       if (!activeFolder && newFirst && left.isNew !== right.isNew) return left.isNew ? -1 : 1
       if (sort.key === 'sku') return collator.compare(left.product.sku, right.product.sku) * (sort.descending ? -1 : 1)
-      const a = left.rounds.get(sort.round)?.orderedOn
-      const b = right.rounds.get(sort.round)?.orderedOn
+      const a = left.openRounds[sort.round - 1]?.orderedOn
+      const b = right.openRounds[sort.round - 1]?.orderedOn
       if (!a || !b) return Number(!a) - Number(!b)
       return a.localeCompare(b) * (sort.descending ? -1 : 1)
     })
-    return { visibleRows, totals }
+    return { visibleRows, totals, roundCount }
   }, [activeBrand, activeFolder, mode, newFirst, rows, search, sort, today])
 
   const roundNumbers = Array.from({ length: roundCount }, (_, index) => index + 1)
@@ -214,9 +218,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
               </div>
             ))}
           </div>
-          {visibleRows.map(({ product, rounds, isNew }) => {
-            const summary = blankTotals()
-            for (const round of product.rounds) addRound(summary, round, today)
+          {visibleRows.map(({ product, openRounds, isNew, summary }) => {
             return (
               <div className="china-po-row china-po-data" role="row" key={product.id}>
                 <div className="china-po-summary china-po-summary-columns china-po-cells" role="presentation">
@@ -237,16 +239,15 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
                   <span className="china-po-blue" role="cell">{numberFormat(summary.overdue)}</span>
                 </div>
                 {roundNumbers.map(number => {
-                  const round = rounds.get(number)
+                  const round = openRounds[number - 1]
                   const remaining = round ? openQuantity(round) : 0
                   const overdue = round ? purchaseIsOverdue(round, today) : false
                   return (
-                    <div className="china-po-round-columns china-po-cells" role="presentation" data-overdue={overdue} key={number}>
+                    <div className="china-po-round-columns china-po-cells" role="presentation" data-overdue={overdue} key={round?.id ?? `empty-${number}`}>
                       <span role="cell">{round?.orderedOn ? purchaseShortDate(round.orderedOn) : '—'}</span>
                       <span role="cell">{round ? numberFormat(round.orderedQuantity) : '—'}</span>
                       <span role="cell">
-                        {round ? <Button type="button" variant="ghost" className="china-po-cell-button" aria-label={`${product.sku} ${number}차 미입고 ${numberFormat(remaining)}`} onClick={() => onOpenHistory(product, round)}>{numberFormat(remaining)}</Button>
-                          : round ? numberFormat(remaining) : '—'}
+                        {round ? <Button type="button" variant="ghost" className="china-po-cell-button" aria-label={`${product.sku} ${round.number}차 미입고 ${numberFormat(remaining)}`} onClick={() => onOpenHistory(product, round)}>{numberFormat(remaining)}</Button> : '—'}
                       </span>
                       <div className="china-po-actions" role="cell">
                         {round && overdue && onComplete && <Button type="button" variant="outline" className="china-po-finish" onClick={() => onComplete(product, round)}>입고완료</Button>}

@@ -107,7 +107,10 @@ export function ChinaPurchaseHistoryDialog({ product, roundId, today, onClose }:
       <header className="china-purchase-dialog-product">
         <div className="china-purchase-dialog-thumbnail"><PurchasePhoto key={product.imageUrl} src={product.imageUrl} /></div>
         <h2 id={titleId}>{product.sku}<span className="sr-only"> 발주 이력</span></h2>
-        <span className="china-purchase-dialog-product-name">{product.name}</span>
+        <span className="china-purchase-dialog-product-name">
+          {product.name}
+          {selected && <span className="mt-0.5 block text-xs font-semibold">{selected.number}차 발주</span>}
+        </span>
       </header>
       {showAll ? <>
         <div className="china-purchase-dialog-rate">
