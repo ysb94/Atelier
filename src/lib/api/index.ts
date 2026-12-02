@@ -673,6 +673,7 @@ export async function getActiveWarehouseInventorySet(brandId: string) {
 }
 
 export const getWarehouseStockSummary = warehouseStockStore.getWarehouseStockSummary
+export const listWarehouseLatestReceivedStockPositions = warehouseStockStore.listWarehouseLatestReceivedStockPositions
 
 export async function getWarehouseStockPositions(
   brandId: string,

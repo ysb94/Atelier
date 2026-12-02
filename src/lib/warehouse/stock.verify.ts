@@ -13,6 +13,7 @@ import { finalizeWarehouseFinderResults, normalizeWarehouseFinderQuery, toWareho
 import {
   assignWarehouseUsageRanks,
   compareWarehouseUsageOrder,
+  createLatestReceivedStockLookup,
   formatWarehouseLocation,
   formatWarehouseReceivedOn,
   LAST_PRIORITY_DATE,
@@ -607,6 +608,20 @@ assert(
 
 const latestMissing = resolveLatestReceivedStockByStyle([], 'M999')
 assert(!latestMissing.found, '재고 없으면 found=false')
+
+const latestByStyle = createLatestReceivedStockLookup([
+  { styleNo: ' m700_a ', locationCode: '3-2-1//', receivedOn: '2026-02-01', remainingBoxes: 3 },
+  { styleNo: 'M700/A', locationCode: '3-2-1', receivedOn: '2026-03-01', remainingBoxes: 4 },
+  { styleNo: 'M700-A', locationCode: '3-2-2', receivedOn: '2026-03-01', remainingBoxes: null },
+  { styleNo: 'M700-A', locationCode: '3-2-3', receivedOn: null, remainingBoxes: 99 },
+  { styleNo: 'M700-B', locationCode: '3-2-4', receivedOn: '2026-03-02', remainingBoxes: 8 },
+  { styleNo: 'M701', locationCode: '4-1-1', receivedOn: '2026-03-03', remainingBoxes: 0 },
+], ['M700-A', 'm700/a', 'M701', 'M999', ' '])
+assert(latestByStyle('M700--A').locationLabel === '3-2-1, 3-2-2', '보조 구분자 표기와 // 자리를 같은 SKU·위치로 묶는다')
+assert(latestByStyle('M700-A').totalBoxes === 7, '같은 자리의 이전 재고를 합치고 날짜 미확인 또는 다른 SKU를 제외한다')
+assert(latestByStyle('M701').found && latestByStyle('M701').totalBoxes === 0, '수량 0인 위치는 계속 표시한다')
+assert(!latestByStyle('M700-B').found && !latestByStyle('M999').found, '조회 대상 밖 또는 없는 SKU는 찾지 못한 상태로 유지한다')
+assert(latestByStyle(' -- ').styleNo === '--' && !latestByStyle(' -- ').found, '빈 정규화 키는 원래 표시용 표기를 유지한다')
 
 const unknownQtyStock = summarizeWarehouseStockByStyle([
   {

@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { ProductsPage } from './ProductsPage'
 import { MdEventPricePreview } from './MdEventPricePreview'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
+import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -50,6 +51,7 @@ export function MdProductsPage({ brands }: { brands: Brand[] }) {
   useRenderWatch('MdProductsPage')
   const { profile } = useAuth()
   const client = useQueryClient()
+  const tabActive = useWorkspaceTabActivity()
   const [selected, setSelected] = useState('all')
   const [view, setView] = useState<'events' | 'products'>('events')
   const [sampleSeed, setSampleSeed] = useState(() => Math.floor(Math.random() * 0x100000000))
@@ -62,14 +64,20 @@ export function MdProductsPage({ brands }: { brands: Brand[] }) {
   const [saveError, setSaveError] = useState('')
   const [saved, setSaved] = useState(false)
 
-  const products = useQueries({ queries: brands.map(brand => ({ queryKey: ['sabangnetProducts', brand.id], queryFn: () => getSabangnetProducts(brand.id) })), combine: combineListQueries<SabangnetProduct> })
+  // The visible header uses the vendor catalogue for tab counts and display settings.
+  const readMallProducts = selected !== 'native' || tabActive || settingsOpen
+  const products = useQueries({ queries: brands.map(brand => ({
+    queryKey: ['sabangnetProducts', brand.id],
+    queryFn: () => getSabangnetProducts(brand.id),
+    enabled: readMallProducts,
+  })), combine: combineListQueries<SabangnetProduct> })
   const targets = useQueries({ queries: brands.map(brand => ({ queryKey: ['codeUsageTargets', brand.id], queryFn: () => getCodeUsageTargets(brand.id) })), combine: combineListQueries<CodeUsageTarget> })
   const activeTargetIds = useMemo(() => targets.data.map(rows => rows?.filter(target => target.active).map(target => target.id).sort()), [targets.data])
   const urls = useQueries({ queries: brands.map((brand, index) => ({
     // Activation changes anywhere in the app must also refresh this filtered URL list.
     queryKey: ['sabangnetMallUrls', brand.id, 'productNames', 'activeTargets', activeTargetIds[index]],
     queryFn: () => activeTargetIds[index]?.length ? listSabangnetMallUrls(brand.id, { activeTargetsOnly: true }) : Promise.resolve([]),
-    enabled: activeTargetIds[index] !== undefined,
+    enabled: readMallProducts && activeTargetIds[index] !== undefined,
   })), combine: combineListQueries<SabangnetMallUrl> })
   const preference = useQuery({ queryKey: ['mdMallDisplayPreferences', profile?.id], queryFn: () => getMdMallDisplayPreferences(profile!.id), enabled: Boolean(profile?.id) })
   const preferences = preference.data ?? emptyList<{ brandId: string; targetIds: string[] }>()

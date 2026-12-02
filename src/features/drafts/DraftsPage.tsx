@@ -185,6 +185,7 @@ function CompanyDraftsContent() {
     draftId: string,
     action: string,
     save: (current: ProductDraft, context: DiagnosticContext) => Promise<ProductDraft>,
+    readsSavedDetail = false,
   ) {
     const previous = saveChainRef.current.get(draftId) ?? Promise.resolve()
     // 앞선 저장 실패는 그 호출을 기다린 쪽에 이미 전달됐다. 다음 수정은 이어서 저장한다.
@@ -196,6 +197,8 @@ function CompanyDraftsContent() {
         if (!current) throw new Error('기획안을 찾지 못했습니다.')
         if (!canWriteDraft(workAccess.access, current)) throw new Error('기획안을 수정할 권한이 없습니다.')
         trace.step('validate_input')
+        const detailKey = ['product-draft', draftId]
+        const detailBeforeSave = queryClient.getQueryState<ProductDraft>(detailKey)
         const updated = await trace.run('save', (context) => save(current, context))
         await trace.run('refresh_queries', async () => {
           savedDraftRef.current.set(draftId, updated)
@@ -204,8 +207,16 @@ function CompanyDraftsContent() {
             (current) =>
               current?.map((item) => (item.id === updated.id ? updated : item)),
           )
-          await queryClient.invalidateQueries({ queryKey: ['product-drafts'] })
-          await queryClient.invalidateQueries({ queryKey: ['product-draft', draftId] })
+          const detail = queryClient.getQueryState<ProductDraft>(detailKey)
+          if (readsSavedDetail && detail?.data && detail.fetchStatus === 'idle' && detail === detailBeforeSave) {
+            queryClient.setQueryData(detailKey, updated)
+            await queryClient.invalidateQueries({ queryKey: ['product-drafts'] })
+          } else {
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ['product-drafts'] }),
+              queryClient.invalidateQueries({ queryKey: detailKey, exact: true }),
+            ])
+          }
         }, { writeOutcome: 'committed' })
         trace.done({ writeOutcome: 'committed' })
         return updated
@@ -231,7 +242,7 @@ function CompanyDraftsContent() {
     temporaryInformationRevision?: string,
   ) {
     return queueDraftSave(draftId, action, (current, context) =>
-      updateProductDraft(draftId, tracedInput(change(current), context), temporaryInformationRevision))
+      updateProductDraft(draftId, tracedInput(change(current), context), temporaryInformationRevision), true)
   }
 
   const ownerFillRef = useRef(new Set<string>())
