@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { clearWorkFilters, filterDepartmentWork, inVisualDepartmentWorkStage, type DepartmentWork } from './department-work'
 import { VisualWorkStatusPill } from './VisualWorkStatusPill'
 import type { VisualCategoryStep } from './visual-category-workflow'
 import type { RequestStatus } from './work-request-types'
-import { VISUAL_WORK_STATUS_META, visualWorkStatusForCategory, visualWorkStatusForRequest, type VisualWorkStatus } from './visual-work-status'
+import { VISUAL_WORK_STATUS_META, VISUAL_WORK_STATUS_ORDER, visualWorkStatusForCategory, visualWorkStatusesForRequest, type VisualCategoryStatusSnapshot, type VisualWorkStatus } from './visual-work-status'
 
 const categories: [VisualCategoryStep | undefined, VisualWorkStatus][] = [
   [undefined, 'unconfirmed'],
@@ -20,7 +21,7 @@ const categories: [VisualCategoryStep | undefined, VisualWorkStatus][] = [
   [{ state: 'working', version: 10, roundId: 'review-return', workState: 'working' }, 'working'],
   [{ state: 'working', version: 10, roundId: 'review-return', revisionRequested: false }, 'working'],
   [{ state: 'working', version: 10, workState: 'queued', revisionRequested: true }, 'revision'],
-  [{ state: 'working', version: 10, workState: 'working', revisionRequested: true }, 'revision'],
+  [{ state: 'working', version: 10, workState: 'working', revisionRequested: true }, 'working'],
   [{ state: 'working', version: 10, workState: 'paused', revisionRequested: true }, 'paused'],
   [{ state: 'supervisor_review', version: 11 }, 'completionPending'],
   [{ state: 'requester_review', version: 12 }, 'completionPending'],
@@ -30,8 +31,53 @@ for (const [step, status] of categories) assert.equal(visualWorkStatusForCategor
 
 const activeRequests: RequestStatus[] = ['requested', 'reviewing', 'accepted', 'inProgress', 'waiting',
   'completionReview', 'completionConfirm', 'cancelled', 'rejected']
-for (const status of activeRequests) assert.equal(visualWorkStatusForRequest(status), 'working')
-assert.equal(visualWorkStatusForRequest('completed'), 'completed')
+const legacyStatuses = [['unconfirmed'], ['unconfirmed'], ['queued'], ['working'], ['paused'],
+  ['feedback'], ['completionPending'], [], []]
+for (const [index, status] of activeRequests.entries()) {
+  assert.deepEqual(visualWorkStatusesForRequest(status), legacyStatuses[index])
+  assert.deepEqual(visualWorkStatusesForRequest(status, []), legacyStatuses[index])
+  assert.deepEqual(visualWorkStatusesForRequest(status, null), legacyStatuses[index])
+}
+
+assert.deepEqual(VISUAL_WORK_STATUS_ORDER.map(status => VISUAL_WORK_STATUS_META[status].label),
+  ['미확인', '작업 대기', '진행 중', '피드백', '수정 요청', '완료 대기', '보류', '완료'])
+assert.equal(visualWorkStatusForCategory({ state: 'working', hasReviewRound: true }), 'revision')
+assert.equal(visualWorkStatusForCategory({ state: 'working', hasReviewRound: true, revisionRequested: false }), 'working')
+assert.equal(visualWorkStatusForCategory({ state: 'working', hasReviewRound: true, workState: 'working' }), 'working')
+assert.equal(visualWorkStatusForCategory({ state: 'working', hasReviewRound: true, workState: 'queued' }), 'queued')
+
+const mixedSteps = [
+  { state: 'confirmed' }, { state: 'middle_review' }, { state: 'working', workState: 'queued' },
+  { state: 'middle_review' }, { state: 'supervisor_review' }, { state: 'requester_review' },
+] as const satisfies readonly VisualCategoryStatusSnapshot[]
+assert.deepEqual(visualWorkStatusesForRequest('inProgress', mixedSteps), ['queued', 'feedback', 'completionPending'])
+assert.deepEqual(visualWorkStatusesForRequest('inProgress', [{ state: 'confirmed' }]), ['working'])
+assert.deepEqual(visualWorkStatusesForRequest('completed', mixedSteps), ['completed'])
+assert.deepEqual(visualWorkStatusesForRequest('cancelled', mixedSteps), [])
+assert.deepEqual(visualWorkStatusesForRequest('rejected', mixedSteps), [])
+
+function row(id: string, status: RequestStatus, visualCategoryStates?: VisualCategoryStatusSnapshot[]): DepartmentWork {
+  return { id, kind: 'request', title: id, status, requesterId: 'actor', requesterName: '직원', requesterDepartment: 'Visual',
+    assigneeIds: [], assigneeNames: [], createdAt: '', dueDate: '', brandId: '', brandName: '',
+    visualCategoryStates, visualMiddleManagerIds: [] }
+}
+const rows = [
+  row('mixed', 'inProgress', [...mixedSteps]), row('legacy', 'accepted'),
+  row('done', 'completed', [{ state: 'confirmed' }]), row('deleted', 'cancelled'), row('returned', 'rejected'),
+]
+const visualFilter = (status: string[] = [], stage: Parameters<typeof inVisualDepartmentWorkStage>[1] = 'all', deleted = false) =>
+  filterDepartmentWork(rows, { ...clearWorkFilters(), status }, '', 'visualMiddleManagerIds', deleted, stage).map(row => row.id)
+assert.deepEqual(visualFilter(), ['mixed', 'legacy'])
+assert.deepEqual(visualFilter(['queued', 'feedback']), ['mixed', 'legacy'])
+assert.deepEqual(visualFilter(['completed']), ['done'])
+assert.deepEqual(visualFilter(['completionPending', 'completed']), ['mixed', 'done'])
+assert.deepEqual(visualFilter(['rejected']), ['returned'])
+assert.deepEqual(visualFilter([], 'feedback'), ['mixed'])
+assert.deepEqual(visualFilter([], 'completed'), ['done'])
+assert.deepEqual(visualFilter([], 'all', true), ['deleted'])
+assert.equal(rows.filter(row => inVisualDepartmentWorkStage(row, 'queued')).length, 2)
+assert.equal(rows.filter(row => inVisualDepartmentWorkStage(row, 'feedback')).length, 1)
+assert.equal(rows.filter(row => inVisualDepartmentWorkStage(row, 'completed')).length, 1)
 
 for (const status of Object.keys(VISUAL_WORK_STATUS_META) as VisualWorkStatus[]) {
   const markup = renderToStaticMarkup(createElement(VisualWorkStatusPill, { status }))

@@ -11,7 +11,7 @@ import { VisualCategoryWorkflowPanel } from './VisualCategoryWorkflowPanel'
 import { VisualWorkStatusPill } from './VisualWorkStatusPill'
 import { visualWorkStatusForCategory, visualWorkStatusForRequest } from './visual-work-status'
 import { useReadVisualWorkflowNotices } from './use-visual-workflow-notices'
-import type { VisualCategoryWorkflow } from './visual-category-workflow'
+import { VISUAL_CATEGORY_STATES, type VisualCategoryWorkflow } from './visual-category-workflow'
 import { STATUS_META, type ContentBlock, type LocalTeamMember, type RequestStatus, type WorkRequestRecord } from './work-request-types'
 import { visualWorkDate, type VisualWorkDetail } from './visual-work-detail'
 
@@ -207,7 +207,8 @@ export function VisualWorkRequestDrawer({
                   <div className="peer-[&:not(:empty)]:hidden">
                     {summary.status === 'cancelled' || summary.status === 'rejected'
                       ? <Badge variant="muted">{summary.status === 'cancelled' ? '삭제' : STATUS_META.rejected.label}</Badge>
-                      : <VisualWorkStatusPill status={step ? visualWorkStatusForCategory(step) : visualWorkStatusForRequest(summary.status)} />}
+                      : <VisualWorkStatusPill status={step ? visualWorkStatusForCategory(step) : visualWorkStatusForRequest(summary.status)}
+                        description={step?.state === 'requester_review' ? VISUAL_CATEGORY_STATES.requester_review : undefined} />}
                   </div>
                 </SummaryCell>
                 <SummaryCell label="요청 날짜"><SummaryDate value={summary.requestedAt} /></SummaryCell>

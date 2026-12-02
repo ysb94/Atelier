@@ -66,7 +66,7 @@ import { WorkRequestCategoryAssignments } from './WorkRequestCategoryAssignments
 import { VisualWorkRequestDrawer } from './VisualWorkRequestDrawer'
 import { openVisualAttachmentPreview } from './VisualAttachmentPreview'
 import { VisualWorkStatusPill } from './VisualWorkStatusPill'
-import { visualWorkStatusForRequest } from './visual-work-status'
+import { visualWorkStatusesForRequest } from './visual-work-status'
 import { VisualWorkflowNotificationList } from '@/features/settings/MyHomeNotificationList'
 import { useReadVisualWorkflowNotices } from './use-visual-workflow-notices'
 import { VisualFinalApprovalPanel } from './VisualFinalApprovalPanel'
@@ -3064,7 +3064,8 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 {request.owner === 'design' && !['cancelled', 'rejected'].includes(request.status)
-                  ? <VisualWorkStatusPill status={visualWorkStatusForRequest(request.status)} />
+                  ? visualWorkStatusesForRequest(request.status, Object.values(request.visualCategoryWorkflow?.categories ?? {}))
+                    .map(status => <VisualWorkStatusPill key={status} status={status} />)
                   : <Badge variant={status.variant}>{request.owner === 'design' && request.status === 'cancelled' ? '삭제' : status.label}</Badge>}
                 <Badge variant={isBrandUndecided(request) ? 'warning' : 'muted'}>
                   {brandLabelForRequest(request, brands)}

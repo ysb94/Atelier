@@ -92,7 +92,7 @@ export function VisualCategoryWorkflowPanel({
   const workerChoice = person ?? (members.some(member => member.id === step.workerId) ? step.workerId ?? '' : '')
   const review = !workReady ? null
     : state === 'middle_review' && isMiddle ? { approve: 'middle_approve', return: 'middle_return', label: '중간 검수 통과' } as const
-    : state === 'supervisor_review' && canSupervise ? { approve: 'supervisor_approve', return: 'supervisor_return', label: '총괄 검수 통과 · 요청자에게 보내기' } as const
+    : state === 'supervisor_review' && canSupervise ? { approve: 'supervisor_approve', return: 'supervisor_return', label: '총괄 검수 통과' } as const
     : state === 'requester_review' && isRequester ? { approve: 'requester_confirm', return: 'requester_return', label: '이 분류 결과 확인' } as const
     : null
   const workState = step.workState ?? 'working'
@@ -125,6 +125,7 @@ export function VisualCategoryWorkflowPanel({
   const statusLabel = requesterOnly && !['confirmed', 'requester_review'].includes(state) && !closed
     ? '결과 준비 중' : workReady ? VISUAL_CATEGORY_STATES[state] : '총괄 접수 대기'
   const shownStatus = visualWorkStatusForCategory(step)
+  const showWorkflowStatus = requesterOnly ? state === 'confirmed' || state === 'requester_review' : workReady
   const refresh = () => Promise.all([
     cache.invalidateQueries({ queryKey: ['work-requests', viewerId] }),
     cache.invalidateQueries({ queryKey: ['department-work', viewerId] }),
@@ -238,13 +239,13 @@ export function VisualCategoryWorkflowPanel({
     <CardContent className="space-y-4 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle>{category.label} 작업 진행</CardTitle>
-        {history.data?.role !== 'worker' && <p className="text-sm text-muted-foreground">전체 결과 확인 {confirmed}/{total}</p>}
+        {history.data?.role !== 'worker' && <p className="text-sm text-muted-foreground">분류 완료 {confirmed}/{total}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {requesterOnly || !workReady ? <Badge variant={state === 'confirmed' ? 'success' : 'outline'}>{statusLabel}</Badge>
-          : <><VisualWorkStatusPill status={shownStatus} />
+        {!showWorkflowStatus ? <Badge variant="outline">{statusLabel}</Badge>
+          : <><VisualWorkStatusPill status={shownStatus} description={state === 'requester_review' ? VISUAL_CATEGORY_STATES.requester_review : undefined} />
             {state !== 'working' && state !== 'confirmed'
-              && <span className="text-xs text-muted-foreground">{statusLabel}</span>}</>}
+              && <span className="text-xs text-muted-foreground">{VISUAL_CATEGORY_STATES[state]}</span>}</>}
         {!requesterOnly && step.workerId && workerCompleteStates.includes(state) && <Badge variant="success">작업자 완료</Badge>}
       </div>
       {canAssignSupervisor && <details>
@@ -327,7 +328,7 @@ export function VisualCategoryWorkflowPanel({
     {statusHost && workTransition && !closed && valid && createPortal(
       <div className="grid min-w-0 justify-items-center gap-1">
         <button type="button" className="max-w-full cursor-pointer rounded-md" aria-label="분류 상태 변경" aria-expanded={statusOpen}
-          disabled={!changeable} onClick={() => setStatusOpen(open => !open)}><VisualWorkStatusPill status={visualWorkStatusForCategory(step)} /></button>
+          disabled={!changeable} onClick={() => setStatusOpen(open => !open)}><VisualWorkStatusPill status={shownStatus} /></button>
         {statusOpen && <Button type="button" size="sm" variant="outline" className="h-7 max-w-full px-2 text-xs" disabled={!changeable}
           onClick={() => void changeWorkState(workTransition)}>{workTransition === 'paused' ? '보류' : workState === 'queued' ? '작업 시작' : '다시 진행'}</Button>}
       </div>, statusHost)}

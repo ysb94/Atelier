@@ -1,7 +1,7 @@
 import { WorkspaceFeedback } from '@/components/layout/WorkspaceFeedback'
 import { useFeedbackRead } from './use-feedback-read'
 import { createPortal } from 'react-dom'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDownUp, ChevronDown, ChevronUp, Filter, Plus, Search, TriangleAlert, X } from 'lucide-react'
@@ -19,22 +19,46 @@ import { listCompanyNotices, saveCompanyNotice } from '@/lib/supabase/company-no
 import { visibleCompanyNotices } from '@/lib/company/company-notices'
 import { hasPermission } from '@/lib/company/permissions'
 import { useRenderWatch } from '@/lib/diagnostics'
-import { emptyList } from '@/lib/utils'
-import { clearWorkFilters, DEPARTMENT_WORK_STAGES, filterDepartmentWork, inDepartmentWorkScope, inDepartmentWorkStage, needsVisualReceipt, type DepartmentWork, type DepartmentWorkScope, type DepartmentWorkStage, type WorkFilters } from './department-work'
+import { cn, emptyList } from '@/lib/utils'
+import { clearWorkFilters, DEPARTMENT_WORK_STAGES, filterDepartmentWork, inDepartmentWorkScope, inDepartmentWorkStage, inVisualDepartmentWorkStage, needsVisualReceipt, type DepartmentWork, type DepartmentWorkScope, type DepartmentWorkStage, type WorkFilters } from './department-work'
 import { isWorkRequestDepartmentMember, ownerFromDepartment, WORK_REQUEST_CONFIG, WORK_REQUEST_DEPARTMENT_IDS, type WorkRequestOwner } from './work-request-form-config'
 import { isClosedStatus, STATUS_META } from './work-request-types'
 import { visualFinalPending, visualSummaryApprover, workRequestStatusMeta } from './visual-final-approval'
 import { VisualWorkStatusPill } from './VisualWorkStatusPill'
-import { visualWorkStatusForRequest } from './visual-work-status'
+import { VISUAL_WORK_STATUS_META, VISUAL_WORK_STATUS_ORDER, visualWorkStatusesForRequest, type VisualWorkStatus } from './visual-work-status'
 
 type BoardScope = DepartmentWorkScope | 'receipt' | 'final' | 'deleted'
+type ColumnFilterOption = [id: string, name: string, visualStatus?: VisualWorkStatus]
 
-function ColumnFilter({ label, options, selected, onApply }: { label: string; options: [string, string][]; selected: string[]; onApply: (value: string[]) => void }) {
+const visualStatusOptions = VISUAL_WORK_STATUS_ORDER.map((id): ColumnFilterOption => [id, VISUAL_WORK_STATUS_META[id].label, id])
+const visualStages = [
+  DEPARTMENT_WORK_STAGES[0],
+  ...VISUAL_WORK_STATUS_ORDER.map(value => ({ value, label: VISUAL_WORK_STATUS_META[value].label })),
+]
+
+function ColumnFilter({ label, options, selected, onApply }: { label: string; options: ColumnFilterOption[]; selected: string[]; onApply: (value: string[]) => void }) {
+  const descriptionId = useId()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(selected)
   const host = useRef<HTMLDivElement>(null)
   const popup = useRef<HTMLDivElement>(null)
-  const [position, setPosition] = useState({ left: 0, top: 0 })
+  const [position, setPosition] = useState({ left: 0, top: 0, width: 224, maxHeight: 360 })
+  const visualStatuses = options.some(([, , status]) => status !== undefined)
+  function toggle() {
+    const rect = host.current?.getBoundingClientRect()
+    if (rect) {
+      const width = Math.min(visualStatuses ? 336 : 224, window.innerWidth - 16)
+      const maxHeight = Math.min(visualStatuses ? 420 : 360, window.innerHeight - 16)
+      setPosition({
+        left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+        top: Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - maxHeight - 8)),
+        width,
+        maxHeight,
+      })
+    }
+    setDraft(selected)
+    setOpen(!open)
+  }
   useEffect(() => {
     if (!open) return
     function close(event: globalThis.PointerEvent) { if (!host.current?.contains(event.target as Node) && !popup.current?.contains(event.target as Node)) setOpen(false) }
@@ -42,8 +66,24 @@ function ColumnFilter({ label, options, selected, onApply }: { label: string; op
     document.addEventListener('pointerdown', close); document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', escape) }
   }, [open])
-  return <div ref={host} className="relative"><button type="button" aria-expanded={open} aria-label={`${label} 필터`} className="inline-flex items-center gap-1" onClick={() => { const rect = host.current?.getBoundingClientRect(); if (rect) setPosition({ left: Math.max(8, Math.min(rect.right - 224, window.innerWidth - 232)), top: Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 360)) }); setDraft(selected); setOpen(!open) }}>{label}<Filter className="size-3" />{selected.length ? ` ${selected.length}` : ''}</button>
-    {open ? createPortal(<div ref={popup} style={position} role="dialog" aria-label={`${label} 필터 선택`} className="fixed z-[60] w-56 rounded-xl border border-border bg-card p-3 text-left text-foreground shadow-sm"><div className="mb-3 flex justify-between"><span>필터 선택</span><button type="button" className="text-xs text-muted-foreground" onClick={() => setDraft([])}>초기화</button></div><div className="max-h-56 overflow-auto">{options.map(([id, name]) => <label key={id} className="flex gap-2 py-1 text-sm"><input type="checkbox" checked={draft.includes(id)} onChange={() => setDraft(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id])} />{name}</label>)}</div><Button type="button" size="sm" className="mt-3 w-full" onClick={() => { onApply(draft); setOpen(false) }}>선택한 {draft.length}개 필터 적용</Button></div>, document.body) : null}</div>
+  return <div ref={host} className="relative"><button type="button" aria-expanded={open} aria-label={`${label} 필터`} className="inline-flex items-center gap-1" onClick={toggle}>{label}<Filter className="size-3" />{selected.length ? ` ${selected.length}` : ''}</button>
+    {open ? createPortal(<div ref={popup} style={position} role="dialog" aria-label={`${label} 필터 선택`}
+      className="fixed z-[60] flex flex-col overflow-hidden rounded-xl border border-border bg-card p-3 text-left text-foreground shadow-sm">
+      <div className="mb-3 flex shrink-0 justify-between"><span>필터 선택</span><button type="button" className="text-xs text-muted-foreground" onClick={() => setDraft([])}>초기화</button></div>
+      <div className={cn('min-h-0 overflow-auto', !visualStatuses && 'max-h-56')}>{options.map(([id, name, visualStatus]) => {
+        const optionDescriptionId = visualStatus ? `${descriptionId}-${id}` : undefined
+        return <label key={id} className="flex gap-2 py-1 text-sm">
+          <input type="checkbox" checked={draft.includes(id)} className={visualStatus ? 'shrink-0 self-center' : undefined}
+            aria-label={visualStatus ? name : undefined} aria-describedby={optionDescriptionId}
+            onChange={() => setDraft(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id])} />
+          {visualStatus ? <span className="flex min-w-0 items-center gap-2">
+            <VisualWorkStatusPill status={visualStatus} />
+            <span id={optionDescriptionId} className="text-xs text-muted-foreground">{VISUAL_WORK_STATUS_META[visualStatus].description}</span>
+          </span> : name}
+        </label>
+      })}</div>
+      <Button type="button" size="sm" className="mt-3 w-full shrink-0" onClick={() => { onApply(draft); setOpen(false) }}>선택한 {draft.length}개 필터 적용</Button>
+    </div>, document.body) : null}</div>
 }
 
 export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalEnabled, directoryMembers, feedbackEnabled = true }: {
@@ -123,11 +163,13 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
       row[assignmentKey]?.forEach((id, index) => assignee.set(id, visual ? names.get(id) || '기존 직원' : row.assigneeNames[index] || '직원'))
       if (row.brandId) brand.set(row.brandId, row.brandName)
     }
-    return { requester: [...requester], assignee: [...assignee], brand: [...brand], status: Object.entries(STATUS_META)
-      .filter(([id]) => !visual || id !== 'cancelled').map(([id, meta]): [string, string] => [id, meta.label]) }
+    return { requester: [...requester], assignee: [...assignee], brand: [...brand], status: visual ? visualStatusOptions
+      : Object.entries(STATUS_META).map(([id, meta]): ColumnFilterOption => [id, meta.label]) }
   }, [rows, assignmentKey, names, visual, unassignedLabel])
   const scoped = { team: regularRows, mine: myRows, receipt: receiptQueue, final: finalQueue, deleted: deletedRows }[scope]
-  const visible = filterDepartmentWork(scoped, filters, search, assignmentKey, scope === 'deleted').filter(row => stage === 'all' || inDepartmentWorkStage(row.status, stage)).sort((a, b) => {
+  const showRejected = visual && filters.status.includes('rejected')
+  const stages = visual ? visualStages : DEPARTMENT_WORK_STAGES
+  const visible = filterDepartmentWork(scoped, filters, search, assignmentKey, scope === 'deleted', stage).sort((a, b) => {
     const left = a[sort.field], right = b[sort.field]
     return (!left ? 1 : !right ? -1 : left.localeCompare(right) * sort.direction) || a.id.localeCompare(b.id)
   })
@@ -183,7 +225,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
         ] : []),
         ...(visual ? [{ value: 'deleted' as const, label: '삭제 이력', count: deletedRows.length }] : []),
       ]} /></div>
-      {scope !== 'deleted' && <div role="group" aria-label="업무 상태" className="grid grid-cols-2 gap-1 sm:grid-cols-5">{DEPARTMENT_WORK_STAGES.map(({value, label}) => <button type="button" key={value} aria-pressed={stage === value} onClick={() => { setStage(value); setFilters(current => ({...current,status:[]})) }}><StatTile layout="value-first" label={label} value={scoped.filter(row => inDepartmentWorkStage(row.status, value)).length} className={`min-h-[88px] items-center rounded-lg shadow-none ${stage === value ? 'border-border/60 bg-card' : 'border-transparent bg-transparent'}`} /></button>)}</div>}
+      {scope !== 'deleted' && <div role="group" aria-label="업무 상태" className={`grid grid-cols-2 gap-1 ${visual ? 'sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9' : 'sm:grid-cols-5'}`}>{stages.map(({value, label}) => <button type="button" key={value} aria-pressed={stage === value} onClick={() => { setStage(value); setFilters(current => ({...current,status:[]})) }}><StatTile layout="value-first" label={label} value={scoped.filter(row => visual ? inVisualDepartmentWorkStage(row, value) : inDepartmentWorkStage(row.status, value)).length} className={`min-h-[88px] items-center rounded-lg shadow-none ${stage === value ? 'border-border/60 bg-card' : 'border-transparent bg-transparent'}`} /></button>)}</div>}
       {dueSoon ? <p className="mt-5 flex items-center gap-1 text-xs"><TriangleAlert aria-hidden="true" className="size-3 text-danger" />마감 임박·초과 {dueSoon}건</p> : null}
     </section>
     <section aria-labelledby="department-work-list-title" className="space-y-6 pt-8 sm:pt-10">
@@ -194,6 +236,10 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
         </div>
         <div className="flex max-w-full items-center gap-2">
           <div className="relative w-64 max-w-full"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" aria-label="업무 검색" placeholder="업무 검색" value={search} onChange={event => setSearch(event.target.value)} /></div>
+          {visual && scoped.some(row => row.status === 'rejected') && <Button variant={showRejected ? 'outline' : 'ghost'} size="sm" aria-pressed={showRejected} onClick={() => {
+            setStage('all')
+            setFilters(current => ({ ...current, status: showRejected ? [] : ['rejected'] }))
+          }}>반려 이력</Button>}
           <Button variant="ghost" size="sm" onClick={() => { setFilters(clearWorkFilters()); setSearch(''); setScope('team'); setStage('all') }}><X className="size-4" />초기화</Button>
         </div>
       </div>
@@ -211,7 +257,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
                   ? <ColumnFilter label={visual ? '중간 관리자' : '담당자'} options={options.assignee} selected={filters.assignee} onApply={assignee => setFilters(current => ({ ...current, assignee }))} />
                   : '중간 관리자'}</th>
                 {visual && <th scope="col" className="px-3 py-5 font-normal">작업자</th>}
-                <th scope="col" className="px-3 py-5 font-normal">{scope === 'deleted' ? '상태' : <ColumnFilter label="상태" options={options.status} selected={filters.status} onApply={status => { setStage('all'); setFilters(current => ({ ...current, status })) }} />}</th>
+                <th scope="col" className="px-3 py-5 font-normal">{scope === 'deleted' ? '상태' : <ColumnFilter label="상태" options={options.status} selected={showRejected ? [] : filters.status} onApply={status => { setStage('all'); setFilters(current => ({ ...current, status })) }} />}</th>
                 {(['createdAt', 'dueDate'] as const).map((field, index) => <th scope="col" className="px-3 py-5 font-normal" key={field}><button type="button" onClick={() => toggleSort(field)} className="inline-flex items-center gap-1">{['요청 날짜', '마감 날짜'][index]}<ArrowDownUp className="size-3" />{sort.field === field ? sort.direction === 1 ? '↑' : '↓' : ''}</button></th>)}
                 <th scope="col" className="py-5 pl-3 font-normal"><ColumnFilter label="브랜드" options={options.brand} selected={filters.brand} onApply={brand => setFilters(current => ({ ...current, brand }))} /></th>
               </tr>
@@ -237,7 +283,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
                   <td className={`break-words px-3 py-6 ${assignees?.length === 0 ? 'text-danger' : ''}`}>{assigneeLabel}</td>
                   {visual && <td className="px-3 py-6 text-muted-foreground">—</td>}
                   <td className="px-3 py-6"><div className="flex flex-wrap items-center gap-1">{scope === 'deleted' ? <StatusPill tone="muted">삭제</StatusPill>
-                    : visual && row.status !== 'rejected' ? <VisualWorkStatusPill status={visualWorkStatusForRequest(row.status)} />
+                    : visual && row.status !== 'rejected' ? visualWorkStatusesForRequest(row.status, row.visualCategoryStates).map(status => <VisualWorkStatusPill key={status} status={status} />)
                     : <StatusPill tone={status.variant}>{status.label}</StatusPill>}{row.cancellation?.state==='requested'&&!isClosedStatus(row.status)?<Badge variant="warning">{visual ? '삭제 요청 중' : '취소 요청 중'}</Badge>:null}</div></td>
                   <td className="px-3 py-6">{row.createdAt.slice(0, 10)}</td>
                   <td className={`px-3 py-6 ${row.dueDate && row.dueDate < new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }) && !isClosedStatus(row.status) ? 'text-danger' : ''}`}>{row.dueDate || '미정'}</td>

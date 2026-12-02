@@ -602,6 +602,25 @@ try {
       'app.change_visual_category_work(uuid,text,bigint,text,uuid,text,text,uuid)'::regprocedure
     ) order by oid`)).rows
   const beforeAssignmentAccess = await assignmentAccess()
+  const statusCompletionMigration = await readSql('supabase/migrations/20261202130000_visual_work_status_and_final_completion.sql')
+  const statusCompletionSignatures = [
+    'app.change_visual_category_work(uuid,text,bigint,text,uuid,text,text,uuid)',
+    'app.list_department_work(text)',
+  ]
+  const statusCompletionFunctions = async () => (await db.query(`select oid,proowner,proacl,prosecdef,proconfig,pg_get_functiondef(oid) definition
+    from pg_proc where oid in (select signature::regprocedure from unnest($1::text[]) signatures(signature)) order by oid`,
+  [statusCompletionSignatures])).rows
+  const statusCompletionGrants = rows => rows.map(({ definition: _definition, ...acl }) => acl)
+  const beforeStatusCompletion = await statusCompletionFunctions()
+  await db.exec('begin')
+  await db.exec(statusCompletionMigration)
+  const withoutSupervisorAssignment = await statusCompletionFunctions()
+  assert.deepEqual(statusCompletionGrants(withoutSupervisorAssignment), statusCompletionGrants(beforeStatusCompletion))
+  const updatedApproval = withoutSupervisorAssignment.find(row => row.definition.includes('FUNCTION app.change_visual_category_work')).definition
+  assert.ok(updatedApproval.includes("next_state := 'confirmed';"))
+  assert.equal(updatedApproval.includes("next_state := 'requester_review';"), false)
+  assert.ok(withoutSupervisorAssignment.some(row => row.definition.includes("'visualCategoryStates'")))
+  await db.exec('rollback')
   await db.exec(await readSql('supabase/migrations/20261202123000_visual_supervisor_assign_workers.sql'))
   assert.deepEqual(await assignmentAccess(), beforeAssignmentAccess)
 
@@ -673,15 +692,185 @@ try {
   assignmentRevision = await assignmentAction(otherMiddle, 'assign_worker', otherWorker, assignmentRevision, '', 'video')
   assert.equal((await assignmentDetail()).visualCategoryWorkflow.categories.video.workerId, otherWorker)
 
+  const publishVisual = async (requester, kind) => {
+    const id = crypto.randomUUID()
+    const draft = await rpc(requester, kind === 'internal' ? 'begin_department_work' : 'begin_work_request', [id, 'design'])
+    const published = await rpc(requester, 'publish_visual_category_work', [id, draft, { values, status: 'requested' }, crypto.randomUUID()])
+    let revision = published
+    const apply = async (idOfActor, category, action, { person = null, note = '', command = crypto.randomUUID() } = {}) => {
+      revision = await rpc(idOfActor, 'change_visual_category_work', [id, category, revision, action, person, note, '', command])
+      return revision
+    }
+    const detail = async () => (await rpc(requester, 'get_department_work', [id])).requests[0]
+    const activity = async (idOfActor, category, state) => {
+      const version = (await detail()).visualCategoryWorkflow.categories[category].version
+      revision = await rpc(idOfActor, 'set_visual_category_work_state', [id, category, state, version, crypto.randomUUID()])
+    }
+    return { id, apply, detail, activity }
+  }
+  const oldPending = await publishVisual(worker, 'internal')
+  await oldPending.apply(middle, 'banner', 'assign_worker', { person: otherWorker })
+  await oldPending.apply(otherWorker, 'banner', 'submit', { note: '기존 요청자 확인 대기 자체 업무' })
+  await oldPending.apply(middle, 'banner', 'middle_approve')
+  await oldPending.apply(supervisor, 'banner', 'supervisor_approve')
+  const oldPendingDetail = await oldPending.detail()
+  const requestNotices = async (recipient, id) => (await rpc(recipient, 'list_my_visual_workflow_notices')).filter(row => row.requestId === id)
+  assert.equal(oldPendingDetail.visualCategoryWorkflow.categories.banner.state, 'requester_review')
+  assert.ok((await requestNotices(worker, oldPending.id)).some(row => row.current && row.kind === 'requester_review'))
+
+  const boardBefore = await rpc(supervisor, 'list_department_work', ['design'])
+  const createOtherDepartmentWork = async () => {
+    const id = crypto.randomUUID()
+    const draft = await rpc(ids.md, 'begin_department_work', [id, 'md'])
+    await rpc(ids.md, 'save_department_work', [id, draft, { values, status: 'requested' }, crypto.randomUUID()])
+    return id
+  }
+  const mdWork = await createOtherDepartmentWork()
+  const mdBoardBefore = await rpc(ids.md, 'list_department_work', ['md'])
+  await db.exec('reset role')
+  const beforeCompletionWithAssignment = await statusCompletionFunctions()
+  await db.exec(statusCompletionMigration)
+  const afterCompletionWithAssignment = await statusCompletionFunctions()
+  assert.deepEqual(statusCompletionGrants(afterCompletionWithAssignment), statusCompletionGrants(beforeCompletionWithAssignment))
+  assert.ok(afterCompletionWithAssignment.some(row => row.definition.includes('not coalesce(actor=any(supervisors),false)')))
+
+  const boardRows = () => rpc(supervisor, 'list_department_work', ['design'])
+  const withoutCategoryStates = rows => rows.map(({ visualCategoryStates: _states, ...existing }) => existing)
+  assert.deepEqual(withoutCategoryStates(await boardRows()), boardBefore)
+  const rowState = async id => (await boardRows()).find(row => row.id === id)?.visualCategoryStates
+  assert.deepEqual(await rowState(oldClientWork), [])
+  const mdBoardAfter = await rpc(ids.md, 'list_department_work', ['md'])
+  assert.equal(mdBoardAfter.find(row => row.id === mdWork).visualCategoryStates, null)
+  assert.deepEqual(withoutCategoryStates(mdBoardAfter), mdBoardBefore)
+  for (const unauthorized of [ids.ordinary, ids.outsider, ids.md]) {
+    await rejected(() => rpc(unauthorized, 'list_department_work', ['design']))
+  }
+  assert.deepEqual(await oldPending.detail(), oldPendingDetail)
+  await oldPending.apply(worker, 'banner', 'requester_confirm')
+  assert.equal((await oldPending.detail()).visualCategoryWorkflow.categories.banner.state, 'confirmed')
+  assert.equal((await requestNotices(worker, oldPending.id)).some(row => row.current && row.kind === 'requester_review'), false)
+
+  const direct = await publishVisual(worker, 'internal')
+  assert.deepEqual(await rowState(direct.id), [{ state: 'assignment' }, { state: 'assignment' }])
+  await direct.apply(supervisor, '', 'receipt')
+  await direct.apply(middle, 'banner', 'assign_worker', { person: otherWorker })
+  assert.deepEqual(await rowState(direct.id), [{ state: 'working', workState: 'queued' }, { state: 'assignment' }])
+  await direct.activity(otherWorker, 'banner', 'working')
+  await direct.activity(middle, 'banner', 'paused')
+  assert.deepEqual(await rowState(direct.id), [{ state: 'working', workState: 'paused' }, { state: 'assignment' }])
+  await direct.activity(middle, 'banner', 'working')
+  const bannerResult = crypto.randomUUID()
+  const bannerFile = (await rpc(otherWorker, 'reserve_visual_work_result_files', [direct.id, 'banner', bannerResult, fileSpec])).files[0].path
+  await upload(otherWorker, bannerFile)
+  await direct.apply(otherWorker, 'banner', 'submit', { command: bannerResult })
+  assert.equal(await canReadFile(worker, bannerFile), false)
+  await direct.apply(middle, 'banner', 'middle_return', { note: '색상 변경 요청' })
+  assert.deepEqual(await rowState(direct.id), [
+    { state: 'working', workState: 'queued', revisionRequested: true, hasReviewRound: true }, { state: 'assignment' },
+  ])
+  const finalResult = crypto.randomUUID()
+  const finalFile = (await rpc(otherWorker, 'reserve_visual_work_result_files', [direct.id, 'banner', finalResult, fileSpec])).files[0].path
+  await upload(otherWorker, finalFile)
+  await direct.apply(otherWorker, 'banner', 'submit', { command: finalResult })
+  await direct.apply(middle, 'banner', 'middle_approve')
+  await rejected(() => direct.apply(otherSupervisor, 'banner', 'supervisor_approve'))
+  await db.exec('reset role')
+  await db.query("insert into public.work_request_time_entries(request_id,profile_id,accumulated_ms,mounted_at) values($1,$2,100,clock_timestamp()-interval '2 seconds')", [direct.id, otherWorker])
+  const timer = async () => {
+    await db.exec('reset role')
+    return (await db.query('select accumulated_ms,mounted_at from public.work_request_time_entries where request_id=$1', [direct.id])).rows[0]
+  }
+  const runningTimer = await timer()
+  await direct.apply(supervisor, 'banner', 'supervisor_approve')
+  assert.equal((await direct.detail()).visualCategoryWorkflow.categories.banner.state, 'confirmed')
+  assert.equal((await direct.detail()).status, 'inProgress')
+  assert.equal((await direct.detail()).completedAt, undefined)
+  assert.deepEqual(await timer(), runningTimer)
+  assert.equal(await canReadFile(worker, finalFile), true)
+  assert.equal(await canReadFile(worker, bannerFile), false)
+  assert.equal(await canReadFile(ids.ordinary, finalFile), false)
+  assert.equal((await review(worker, 'banner', direct.id)).result.id, finalResult)
+  assert.equal((await requestNotices(worker, direct.id)).some(row => row.kind === 'requester_review'), false)
+  await rejected(() => direct.apply(worker, 'banner', 'requester_confirm'))
+
+  await direct.apply(otherMiddle, 'video', 'assign_worker', { person: otherWorker })
+  await direct.apply(otherWorker, 'video', 'submit', { note: '영상 결과' })
+  await direct.apply(otherMiddle, 'video', 'middle_approve')
+  await direct.apply(supervisor, 'video', 'supervisor_approve')
+  const completedInternal = await direct.detail()
+  assert.equal(completedInternal.status, 'completed')
+  assert.ok(completedInternal.completedAt)
+  assert.ok(Object.values(completedInternal.visualCategoryWorkflow.categories).every(step => step.state === 'confirmed'))
+  const closedTimer = await timer()
+  assert.equal(closedTimer.mounted_at, null)
+  assert.ok(Number(closedTimer.accumulated_ms) >= 2100)
+  assert.deepEqual((await rowState(direct.id)).map(step => step.state), ['confirmed', 'confirmed'])
+  assert.equal((await requestNotices(worker, direct.id)).some(row => row.kind === 'requester_review'), false)
+  for (const category of ['banner', 'video']) {
+    const history = await review(supervisor, category, direct.id)
+    assert.ok(history.entries.some(entry => entry.action === 'supervisor_approve'))
+    assert.ok(history.entries.some(entry => entry.action === 'submit' && entry.sharedAt))
+    assert.equal(history.entries.some(entry => entry.action === 'requester_confirm'), false)
+  }
+
+  await rejected(() => assignmentAction(otherSupervisor, 'supervisor_approve', null, assignmentRevision, '', 'video'))
+  assignmentRevision = await assignmentAction(otherWorker, 'submit', null, assignmentRevision, '외부 요청의 영상 결과', 'video')
+  assignmentRevision = await assignmentAction(otherMiddle, 'middle_approve', null, assignmentRevision, '', 'video')
+  await rejected(() => assignmentAction(otherSupervisor, 'supervisor_approve', null, assignmentRevision, '', 'video'))
+  const legacyExternalNotice = (await requestNotices(ids.planner, assignmentRequest)).find(row => row.categoryId === 'banner' && row.kind === 'requester_review' && row.current)
+  assert.ok(legacyExternalNotice)
+  assignmentRevision = await assignmentAction(supervisor, 'supervisor_approve', null, assignmentRevision, '', 'video')
+  assert.equal((await assignmentDetail()).visualCategoryWorkflow.categories.video.state, 'confirmed')
+  assert.equal((await assignmentDetail()).status, 'completionConfirm')
+  const mixedNotices = await requestNotices(ids.planner, assignmentRequest)
+  assert.equal(mixedNotices.some(row => row.categoryId === 'video' && row.kind === 'requester_review'), false)
+  assert.deepEqual(mixedNotices.find(row => row.id === legacyExternalNotice.id), legacyExternalNotice)
+  assert.equal((await review(ids.planner, 'video', assignmentRequest)).result.note, '외부 요청의 영상 결과')
+  await rejected(() => assignmentAction(ids.planner, 'requester_confirm', null, assignmentRevision, '', 'video'))
+  assignmentRevision = await assignmentAction(ids.planner, 'requester_confirm')
+  assert.equal((await assignmentDetail()).status, 'completed')
+  assert.equal((await requestNotices(ids.planner, assignmentRequest)).some(row => row.current), false)
+
+  const externalDirect = await publishVisual(ids.planner, 'request')
+  await externalDirect.apply(supervisor, '', 'receipt')
+  await externalDirect.apply(middle, 'banner', 'assign_worker', { person: worker })
+  const externalResult = crypto.randomUUID()
+  const externalFile = (await rpc(worker, 'reserve_visual_work_result_files', [externalDirect.id, 'banner', externalResult, fileSpec])).files[0].path
+  await upload(worker, externalFile)
+  await externalDirect.apply(worker, 'banner', 'submit', { command: externalResult })
+  assert.equal(await canReadFile(ids.planner, externalFile), false)
+  await externalDirect.apply(middle, 'banner', 'middle_approve')
+  await externalDirect.apply(supervisor, 'banner', 'supervisor_approve')
+  const partlyConfirmedExternal = await externalDirect.detail()
+  assert.equal(partlyConfirmedExternal.status, 'inProgress')
+  assert.equal(partlyConfirmedExternal.visualCategoryWorkflow.categories.banner.state, 'confirmed')
+  assert.equal(await canReadFile(ids.planner, externalFile), true)
+  const requesterResult = await review(ids.planner, 'banner', externalDirect.id)
+  assert.equal(requesterResult.result.id, externalResult)
+  assert.equal(requesterResult.result.files[0].path, externalFile)
+  assert.deepEqual(requesterResult.entries, [])
+  assert.equal(await canReadFile(ids.outsider, externalFile), false)
+  await rejected(() => externalDirect.apply(ids.planner, 'banner', 'requester_confirm'))
+  await externalDirect.apply(otherMiddle, 'video', 'assign_worker', { person: otherWorker })
+  await externalDirect.apply(otherWorker, 'video', 'submit', { note: '별도 확인 없는 영상 결과' })
+  await externalDirect.apply(otherMiddle, 'video', 'middle_approve')
+  await externalDirect.apply(supervisor, 'video', 'supervisor_approve')
+  const completedExternal = await externalDirect.detail()
+  assert.equal(completedExternal.status, 'completed')
+  assert.ok(completedExternal.completedAt)
+  assert.equal((await requestNotices(ids.planner, externalDirect.id)).some(row => row.kind === 'requester_review'), false)
+  assert.equal(await canReadFile(ids.planner, externalFile), true)
+
   await actor(ids.outsider)
   assert.equal((await db.query('select id from public.visual_workflow_notices')).rows.length, 0)
   await db.exec('reset role; set role anon')
   await assert.rejects(() => db.query('select public.get_visual_workflow_review($1,$2)', [request, 'banner']), { code: '42501' })
   await assert.rejects(() => db.query('select public.reserve_visual_work_result_files($1,$2,$3,$4)', [request, 'banner', crypto.randomUUID(), JSON.stringify(fileSpec)]), { code: '42501' })
   await assert.rejects(() => db.query('select public.list_my_visual_workflow_notices()'), { code: '42501' })
+  await assert.rejects(() => db.query("select public.list_department_work('design')"), { code: '42501' })
   await assert.rejects(() => db.query('select public.set_visual_category_work_state($1,$2,$3,$4,$5)',
     [internal, 'banner', 'working', 1, crypto.randomUUID()]), { code: '42501' })
-  console.log('PASS Visual workflow: external and internal publishing, review and completion, worker activity, preserved notices, scoped middle-manager backfill, and supervisor assignment without expanded review access')
+  console.log('PASS Visual workflow: scoped assignments, direct internal and external completion, preserved legacy review, notifications, attachments, timers and minimal department status')
 } catch (error) {
   console.error({ message: error.message, code: error.code, detail: error.detail, where: error.where, stack: error.stack?.split('\n').slice(0, 7).join('\n') })
   process.exitCode = 1

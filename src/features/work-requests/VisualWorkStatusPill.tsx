@@ -15,8 +15,8 @@ const COLORS = {
   completed: NEUTRAL,
 } as const satisfies Record<VisualWorkStatus, { accent: string | null; foreground: string | null; background: string }>
 
-export function VisualWorkStatusPill({ status }: { status: VisualWorkStatus }) {
-  const { label, description } = VISUAL_WORK_STATUS_META[status]
+export function VisualWorkStatusPill({ status, description }: { status: VisualWorkStatus; description?: string }) {
+  const meta = VISUAL_WORK_STATUS_META[status]
   const { accent, foreground, background } = COLORS[status]
   const darkBackground = accent ? `color-mix(in srgb, var(--color-card, Canvas) 91%, ${accent})` : 'var(--color-muted, Canvas)'
   const style: CSSProperties = {
@@ -32,9 +32,9 @@ export function VisualWorkStatusPill({ status }: { status: VisualWorkStatus }) {
       tone="muted"
       className="h-7 w-[5.875rem] shrink-0 justify-center px-2 py-0 text-center text-sm text-foreground [&>span]:hidden"
       style={style}
-      title={description}
+      title={description ?? meta.description}
     >
-      {label}
+      {meta.label}
     </StatusPill>
   )
 }
