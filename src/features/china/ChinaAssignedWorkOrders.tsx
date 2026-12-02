@@ -239,7 +239,7 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
     </Card> : tab === 'materials' ? <ChinaMaterialRequests accountId={accountId} />
       : null}
     <ChinaPurchaseWorkspace tab={tab === 'orders' || tab === 'materials' ? undefined : tab}
-      audience="worker" onTabChange={setTab} onRequestCountChange={setPurchaseRequestCount} />
+      audience="worker" onRequestCountChange={setPurchaseRequestCount} />
     {showDetail && <ChinaSampleOrderDetail key={noticeDetail?.id ?? selectedRound} notice={notice}
       loading={noticeDetail?.loading} loadError={noticeDetail?.loadError} retry={() => { void refreshOrders(); noticeDetail?.retry() }}
       onClose={noticeDetail?.onClose ?? (() => setSelectedRound(null))}

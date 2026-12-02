@@ -135,8 +135,6 @@
 .china-purchase-dialog-receipt-round { display: block; margin-bottom: 2px; color: var(--color-muted-foreground); }
 .china-purchase-dialog-receipts b.china-purchase-dialog-pending { background: var(--color-muted); color: var(--color-card-foreground); }
 .china-purchase-dialog-delayed { color: var(--color-primary); font-weight: 750; }
-.china-purchase-dialog-actions { display: flex; justify-content: end; margin-top: 8px; }
-.china-purchase-dialog-actions button { height: 30px; }
 .china-purchase-dialog-no-photo { display: grid; justify-items: center; align-content: center; gap: 6px; color: var(--color-muted-foreground); }
 .china-purchase-dialog-photo-title { font-size: 20px; font-weight: 700; }
 .china-purchase-dialog-photo { display: grid; min-height: 100px; place-items: center; }

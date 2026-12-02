@@ -39,11 +39,10 @@ type Selection = {
 type WorkspaceProps = {
   tab?: ChinaPurchaseTab
   audience: ChinaPurchaseAudience
-  onTabChange: (tab: ChinaPurchaseTab) => void
   onRequestCountChange?: (count: number) => void
 }
 
-export function ChinaPurchaseWorkspace({ tab, audience, onTabChange, onRequestCountChange }: WorkspaceProps) {
+export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: WorkspaceProps) {
   const [params] = useSearchParams()
   const preview = import.meta.env.DEV && params.get('purchasePreview') === '1'
   const today = preview ? previewDate : seoulDateFormat.format(new Date())
@@ -84,18 +83,6 @@ export function ChinaPurchaseWorkspace({ tab, audience, onTabChange, onRequestCo
       kind, productId: product.id, roundId: round?.id,
       roundIds: kind === 'history' && !round ? product.rounds.map(item => item.id) : undefined,
     })
-  }
-
-  function addToDelivery(round: ChinaPurchaseRound) {
-    setDelivery(current => {
-      if (current.items.some(item => item.roundId === round.id)) return current
-      const item = { key: round.id, roundId: round.id, quantity: '' }
-      const items = current.items.length === 1 && !current.items[0]?.roundId ? [item] : [...current.items, item]
-      return { ...current, items }
-    })
-    setDeliveryMessage('')
-    setSelection(null)
-    onTabChange('outbound')
   }
 
   function changeDelivery(next: ChinaPurchaseDeliveryDraft) {
@@ -190,7 +177,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onTabChange, onRequestCo
         onSelect={canPreviewActions ? (product, round) => select('request', product, round) : undefined} />}
       {selection && selectedProduct && <WorkspaceTabOverlay>
         {selection.kind === 'history' && selectedHistoryProduct && <ChinaPurchaseHistoryDialog product={selectedHistoryProduct} roundId={selection.roundId}
-          today={today} onClose={closeSelection} onAddToDelivery={canPreviewActions ? addToDelivery : undefined} />}
+          today={today} onClose={closeSelection} />}
         {selection.kind === 'photo' && <ChinaPurchasePhotoDialog product={selectedProduct} onClose={closeSelection} />}
         {(selection.kind === 'request' || selection.kind === 'complete') && selectedRound &&
           <ChinaPurchaseActionDialog key={selectedRound.id + selection.kind} kind={selection.kind}

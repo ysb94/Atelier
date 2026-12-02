@@ -254,6 +254,6 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
         onEdit={(requestId, colorId, value) => setPriceInputs(current => ({ ...current, [requestId]: { ...current[requestId], [colorId]: value } }))} /></>
       : null}
     <ChinaPurchaseWorkspace tab={workTab === 'orders' || workTab === 'materials' || workTab === 'prices' ? undefined : workTab}
-      audience="manager" onTabChange={setWorkTab} onRequestCountChange={setPurchaseRequestCount} />
+      audience="manager" onRequestCountChange={setPurchaseRequestCount} />
   </>
 }

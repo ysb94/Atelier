@@ -10,7 +10,6 @@ import {
   purchaseRemaining,
   purchaseShortDate,
   type ChinaPurchaseProduct,
-  type ChinaPurchaseRound,
 } from './china-purchase-model'
 import './china-purchase-delivery.css'
 
@@ -59,12 +58,11 @@ function deliveryRate(ordered: number, received: number) {
   return ordered > 0 ? received / ordered * 100 : 0
 }
 
-export function ChinaPurchaseHistoryDialog({ product, roundId, today, onClose, onAddToDelivery }: {
+export function ChinaPurchaseHistoryDialog({ product, roundId, today, onClose }: {
   product: ChinaPurchaseProduct
   roundId?: string
   today: string
   onClose: () => void
-  onAddToDelivery?: (round: ChinaPurchaseRound) => void
 }) {
   const titleId = useId()
   const selected = product.rounds.find(round => round.id === roundId)
@@ -144,11 +142,6 @@ export function ChinaPurchaseHistoryDialog({ product, roundId, today, onClose, o
           {!rounds.length && <tr><td colSpan={5}>표시할 발주 이력이 없습니다.</td></tr>}
         </tbody>
       </table>
-      {selected && !selected.closed && onAddToDelivery && <div className="china-purchase-dialog-actions">
-        <Button type="button" variant="outline" size="sm" onClick={() => { onAddToDelivery(selected); onClose() }}>
-          납품서에 담기
-        </Button>
-      </div>}
     </PurchaseDialog>
   )
 }
