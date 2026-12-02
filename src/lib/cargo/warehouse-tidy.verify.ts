@@ -227,4 +227,16 @@ assert(JSON.stringify({ previewLines, previewStock }) === previewBefore, '미리
 assert(buildWarehouseTidyPreviewRows(previewLines, [], '2026-11-12', false).every(row => row.values.latestSlot === '확인 필요'), '재고 조회 실패 시 NEW로 오인하지 않는다')
 assert(buildWarehouseTidyPreviewRows([{ ...previewLines[0], styleNo: '' }], [], '2026-11-12', true)[0]?.values.latestSlot === '확인 필요', 'M번호가 없으면 품명만으로 신규 여부를 추측하지 않는다')
 
+const variants = buildWarehouseTidyPreviewRows([
+  { ...previewLines[0], styleNo: 'M700-A' },
+  { ...previewLines[1], styleNo: 'M700-B' },
+], [
+  { styleNo: ' m700 / a ', remainingBoxes: null, openedUnits: 0, quantityStatus: 'unknown' },
+  { styleNo: 'M700_A', remainingBoxes: 0, openedUnits: 1, quantityStatus: 'unknown' },
+  { styleNo: 'M700--B', remainingBoxes: 0, openedUnits: 0, quantityStatus: 'unknown' },
+  { styleNo: 'M700_B', remainingBoxes: 0, openedUnits: 0, quantityStatus: 'known' },
+], '2026-11-12', true)
+assert(variants.filter(row => row.values.styleNo === 'M700-A').every(row => row.values.latestSlot === '기존'), '보조 표기 및 미확인 수량보다 남은 낱개가 우선이다')
+assert(variants.filter(row => row.values.styleNo === 'M700-B').every(row => row.values.latestSlot === '확인 필요'), '같은 SKU의 확인된 0 수량은 다른 자리의 미확인을 덮지 않는다')
+
 console.log('warehouse-tidy.verify ok: legacy records and incoming-only preview')
