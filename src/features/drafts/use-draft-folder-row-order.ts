@@ -6,6 +6,7 @@ import { diagnosticOperation } from '@/lib/diagnostics/workflow-trace'
 import { readPollInterval, sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { getSupabase } from '@/lib/supabase/client'
 import { getDraftFolderRowOrder, saveDraftFolderRowOrder } from '@/lib/supabase/draft-folder-row-order'
+import { companyDraftSummaryKey } from './use-draft-list'
 
 function errorCode(error: unknown) {
   return error instanceof Error ? (error.cause as { code?: string } | undefined)?.code : undefined
@@ -45,7 +46,7 @@ export function useDraftFolderRowOrder(folderId: string | undefined, actorId: st
     })
     const refresh = () => {
       refreshOrder()
-      void cache.invalidateQueries({ queryKey: ['product-drafts', 'company', companyId], exact: true })
+      void cache.invalidateQueries({ queryKey: companyDraftSummaryKey(companyId, actorId), exact: true })
     }
     const filter = { schema: 'public', table: 'draft_folder_row_orders', filter: `season_id=eq.${folderId}` }
     const channel = db.channel(`draft-folder-row-order:${folderId}:${crypto.randomUUID()}`)
@@ -63,7 +64,7 @@ export function useDraftFolderRowOrder(folderId: string | undefined, actorId: st
       if (errorCode(cause) === '40001') {
         await Promise.all([
           cache.invalidateQueries({ queryKey, exact: true }),
-          cache.invalidateQueries({ queryKey: ['product-drafts', 'company', companyId], exact: true }),
+          cache.invalidateQueries({ queryKey: companyDraftSummaryKey(companyId, actorId), exact: true }),
         ])
         throw new Error('폴더 목록이나 순서가 변경되었습니다. 최신 순서를 확인하고 다시 옮겨 주세요.', { cause })
       }

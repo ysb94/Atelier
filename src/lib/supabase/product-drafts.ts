@@ -35,6 +35,18 @@ const DRAFT_COLUMNS =
 const DRAFT_COLUMNS_LEGACY =
   'id, company_id, brand_id, season_id, draft_no, status, owner, name_ko, name_en, image_url, sample_work_order_url, sample_work_order_name, sample_done, order_done, order_in_progress, photo_sample_done, held, hold_reason, held_at, target_cost, cost_currency, cost_confirmed, retail_price, discount_price, origin_country, register_type, open_type, open_type_detail, release_issue, specs, has_options, note, promoted_style_id, created_at, updated_at'
 
+export type ProductDraftSummary = Omit<ProductDraft, 'imageUrl'>
+type DraftSummaryRow = Omit<DraftRow, 'image_url'>
+const summaryColumns = (columns: string) => columns.split(', ').filter(column => column !== 'image_url').join(', ')
+
+export function toProductDraftSummary({ imageUrl: _imageUrl, ...summary }: ProductDraft): ProductDraftSummary {
+  return summary
+}
+
+export function draftListRevisionMatches(listed: ProductDraftSummary, current: ProductDraft) {
+  return current.id === listed.id && current.companyId === listed.companyId && current.updatedAt === listed.updatedAt
+}
+
 type DraftRow = {
   id: string
   created_by?: string | null
@@ -265,11 +277,11 @@ function normalizeSpecs(raw: ProductDraft['specs'] | null | undefined, colors: D
   return base
 }
 
-function assemble(
-  row: DraftRow,
+function assembleSummary(
+  row: DraftSummaryRow,
   colors: DraftColorRow[],
   options: DraftOptionRow[],
-): ProductDraft {
+): ProductDraftSummary {
   const sampleWorkOrders = normalizeSampleWorkOrders(
     row.sample_work_orders,
     row.sample_work_order_url,
@@ -286,7 +298,6 @@ function assemble(
     owner: row.owner,
     nameKo: row.name_ko,
     nameEn: row.name_en,
-    imageUrl: row.image_url,
     sampleWorkOrders,
     ...legacyWorkOrderFields(sampleWorkOrders),
     colors,
@@ -315,6 +326,10 @@ function assemble(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
+}
+
+function assemble(row: DraftRow, colors: DraftColorRow[], options: DraftOptionRow[]): ProductDraft {
+  return { ...assembleSummary(row, colors, options), imageUrl: row.image_url }
 }
 
 async function loadChildren(draftIds: string[]) {
@@ -454,57 +469,56 @@ async function saveViaRpc(
   return data as string
 }
 
-async function selectDraftRows(
+async function selectDraftRows<Row extends DraftSummaryRow = DraftRow>(
   apply: (
     query: ReturnType<ReturnType<typeof getSupabase>['from']>,
     columns: string,
   ) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>,
+  columnsForRead = (columns: string) => columns,
 ) {
   const supabase = getSupabase()
-  const first = await apply(supabase.from('product_drafts'), DRAFT_COLUMNS)
-  if (!first.error) return (first.data as DraftRow[] | DraftRow | null) ?? null
+  const first = await apply(supabase.from('product_drafts'), columnsForRead(DRAFT_COLUMNS))
+  if (!first.error) return (first.data as Row[] | Row | null) ?? null
   if (!isMissingColumn(first.error)) {
     throw new ProductDraftStoreError(
       errorMessage(first.error, '기획안을 불러오지 못했습니다.'),
       'invalid',
     )
   }
-  const fallback = await apply(supabase.from('product_drafts'), DRAFT_COLUMNS_LEGACY)
+  const fallback = await apply(supabase.from('product_drafts'), columnsForRead(DRAFT_COLUMNS_LEGACY))
   if (fallback.error) {
     throw new ProductDraftStoreError(
       errorMessage(fallback.error, '기획안을 불러오지 못했습니다.'),
       'invalid',
     )
   }
-  return (fallback.data as DraftRow[] | DraftRow | null) ?? null
+  return (fallback.data as Row[] | Row | null) ?? null
 }
 
-export async function listProductDraftsByCompany(
-  companyId: string,
-): Promise<ProductDraft[]> {
-  const data = await selectDraftRows((query, columns) =>
-    query.select(columns).eq('company_id', companyId),
-  )
-  return assembleRows((Array.isArray(data) ? data : data ? [data] : []) as DraftRow[])
+export async function listCompanyProductDraftSummaries(companyId: string, signal?: AbortSignal): Promise<ProductDraftSummary[]> {
+  const data = await selectDraftRows<DraftSummaryRow>((query, columns) => {
+    const request = query.select(columns).eq('company_id', companyId)
+    return signal ? request.abortSignal(signal) : request
+  }, summaryColumns)
+  return assembleDraftSummaries(Array.isArray(data) ? data : data ? [data] : [])
 }
 
 export async function listProductDrafts(
   brandId: string,
-): Promise<ProductDraft[]> {
-  const data = await selectDraftRows((query, columns) =>
-    query.select(columns).eq('brand_id', brandId),
-  )
-  return assembleRows((Array.isArray(data) ? data : data ? [data] : []) as DraftRow[])
+): Promise<ProductDraftSummary[]> {
+  const data = await selectDraftRows<DraftSummaryRow>((query, columns) =>
+    query.select(columns).eq('brand_id', brandId), summaryColumns)
+  return assembleDraftSummaries(Array.isArray(data) ? data : data ? [data] : [])
 }
 
-async function assembleRows(rows: DraftRow[]) {
+async function assembleDraftSummaries(rows: DraftSummaryRow[]) {
   const { colorsByDraft, optionsByDraft } = await loadChildren(
     rows.map((row) => row.id),
   )
 
   return rows
     .map((row) =>
-      assemble(
+      assembleSummary(
         row,
         colorsByDraft.get(row.id) ?? [],
         optionsByDraft.get(row.id) ?? [],
@@ -549,12 +563,12 @@ export type DraftColorEdit = {
   photoChange?: { choice: 'Image'; url: string } | { choice: 'None'; url: null }
 }
 
-export async function saveDraftColors(
-  draft: ProductDraft,
+export async function saveDraftColors<Draft extends ProductDraftSummary>(
+  draft: Draft,
   edits: readonly DraftColorEdit[],
   expectedUpdatedAt: string,
   context?: DiagnosticContext,
-): Promise<ProductDraft> {
+): Promise<Draft> {
   if (draft.updatedAt !== expectedUpdatedAt) {
     throw new Error('다른 곳에서 기획안을 수정했습니다. 컬러 문서를 다시 열어 주세요.')
   }
@@ -612,11 +626,11 @@ export async function saveDraftColors(
   }
 }
 
-export async function saveDraftReleaseFolder(
-  draft: ProductDraft,
+export async function saveDraftReleaseFolder<Draft extends ProductDraftSummary>(
+  draft: Draft,
   seasonId: string | null,
   context?: DiagnosticContext,
-): Promise<ProductDraft> {
+): Promise<Draft> {
   const request = getSupabase().from('product_drafts')
     .update({ season_id: seasonId })
     .eq('id', draft.id)
@@ -634,6 +648,19 @@ export async function saveDraftReleaseFolder(
   const specs = draft.specs.releaseSchedule?.seasonId === data.season_id
     ? draft.specs : { ...draft.specs, releaseSchedule: undefined }
   return { ...draft, specs, seasonId: data.season_id, updatedAt: data.updated_at }
+}
+
+export async function fillDraftOwner(draft: ProductDraftSummary, owner: string, context?: DiagnosticContext): Promise<ProductDraftSummary> {
+  if (draft.owner.trim()) return draft
+  const request = getSupabase().from('product_drafts')
+    .update({ owner })
+    .eq('id', draft.id).eq('company_id', draft.companyId)
+    .eq('updated_at', draft.updatedAt).eq('owner', draft.owner)
+    .select('owner, updated_at').maybeSingle()
+  const { data, error } = await tracedQuery(request, context)
+  if (error) throw new ProductDraftStoreError(errorMessage(error, '기획안 작성자를 저장하지 못했습니다.'), 'invalid')
+  if (!data) throw new ProductDraftStoreError('기획안이 변경되었습니다. 다시 조회해 주세요.', 'invalid')
+  return { ...draft, owner: data.owner, updatedAt: data.updated_at }
 }
 
 export async function updateProductDraft(

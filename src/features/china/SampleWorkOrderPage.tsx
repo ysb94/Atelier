@@ -11,7 +11,7 @@ import { FilterBar } from '@/components/ui/filter-bar'
 import { FilterTabs } from '@/components/ui/filter-tabs'
 import { Input } from '@/components/ui/input'
 import '@/features/drafts/draft-board.css'
-import { getCompanyProductDrafts } from '@/lib/api'
+import { companyDraftSummaryKey, useCompanyDraftSummaries } from '@/features/drafts/use-draft-list'
 import { DEFAULT_COMPANY_ID } from '@/lib/company/capabilities'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { isLegacyColorSampleRound, resolveColorSampleRounds } from '@/lib/drafts/draft-flow'
@@ -28,7 +28,7 @@ import { getSupabase } from '@/lib/supabase/client'
 import { diagnosticQuery } from '@/lib/supabase/diagnostic-query'
 import { readPollInterval, sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { samplePackId } from '@/lib/supabase/sample-work-order-packs'
-import type { ProductDraft } from '@/lib/types'
+import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
 import { emptyList, formatNumber } from '@/lib/utils'
 import { ChinaWorkOrderTabs } from './ChinaWorkOrderTabs'
 import { ChinaWorkOrderBoard } from './ChinaWorkOrderBoard'
@@ -56,7 +56,7 @@ function workOrderFileName(name: string) {
   return name.trim() || '샘플 작업 지시서'
 }
 
-function flattenDraftWorkOrders(draft: ProductDraft): WorkOrderRow[] {
+function flattenDraftWorkOrders(draft: ProductDraftSummary): WorkOrderRow[] {
   const allSamples = filledSampleWorkOrders(draft.sampleWorkOrders)
   const isRecordedOnly = (originCountry?: string) => {
     const { code } = sampleCountry(originCountry?.trim() || draft.originCountry)
@@ -256,13 +256,10 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
   useEffect(() => {
     if (previousRevision.current === revision) return
     previousRevision.current = revision
-    void cache.invalidateQueries({ queryKey: ['product-drafts', 'company', companyId], exact: true })
-  }, [cache, companyId, revision])
+    void cache.invalidateQueries({ queryKey: companyDraftSummaryKey(companyId, profile?.id), exact: true })
+  }, [cache, companyId, profile?.id, revision])
 
-  const draftsQuery = useQuery({
-    queryKey: ['product-drafts', 'company', companyId],
-    queryFn: () => getCompanyProductDrafts(companyId),
-  })
+  const draftsQuery = useCompanyDraftSummaries(companyId)
   const workOrdersRead = useFeedbackRead()
   const refreshWorkOrders = () => {
     void workOrdersRead.run(() => draftsQuery.refetch())
@@ -271,7 +268,7 @@ function ChinaManagedWorkOrders({ screen, noticeDetail }: { screen: Awaited<Retu
   const workOrderGroups = useMemo(() => {
     const pending = new Set(managerPendingRounds?.map(chinaSampleRoundKey))
     const awaitingFirst = new Set(managerInitialReceiptRounds?.map(chinaSampleRoundKey))
-    return groupWorkOrders((draftsQuery.data ?? emptyList<ProductDraft>()).filter(draft => draftHasSampleWorkOrder(draft) || draft.specs.colorSampleRounds?.length)
+    return groupWorkOrders((draftsQuery.data ?? emptyList<ProductDraftSummary>()).filter(draft => draftHasSampleWorkOrder(draft) || draft.specs.colorSampleRounds?.length)
       .flatMap(flattenDraftWorkOrders).map(row => {
         if (!sampleWorkflow) return row
         const key = chinaSampleRoundKey({ draftId: row.draft.id, orderId: row.rowId, kind: row.kind })

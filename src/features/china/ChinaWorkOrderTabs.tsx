@@ -9,7 +9,7 @@ import { useFeedbackRead } from '@/features/work-requests/use-feedback-read'
 import type { ChinaAssigneeWorkload } from '@/lib/supabase/china-assigned-work-orders'
 import { listChinaWorkAssignees, saveChinaWorkAssigneeOrder } from '@/lib/supabase/china-work-assignees'
 import { draftPriceError } from '@/lib/supabase/draft-price-requests'
-import type { ProductDraft } from '@/lib/types'
+import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
 import { cn, emptyList } from '@/lib/utils'
 import { ChinaAssigneeManager, useChinaAssigneeDirectory } from './ChinaAssigneeManager'
 import { ChinaMaterialRequests } from './ChinaMaterialRequests'
@@ -44,7 +44,7 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
   pendingAssignmentDraftIds?: readonly string[]
   legacyPendingDraftIds?: readonly string[]
   sampleNoticeId?: string
-  priceDrafts?: readonly ProductDraft[]
+  priceDrafts?: readonly ProductDraftSummary[]
   brandById?: ReadonlyMap<string, { name: string }>
 }) {
   const { self, query: membersQuery, names, activeIds } = useChinaAssigneeDirectory()
@@ -239,7 +239,7 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
         error={!managerMode && (priceReplyError || (!priceRead.pending && (prices.query.isLoadingError || (prices.query.isError && priceRead.failedAt === prices.query.errorUpdatedAt)) &&
           '단가요청을 불러오지 못했습니다. 다시 조회해 주세요.'))}
         errorKey={priceRead.attempt} onRetry={retryPrices}
-      /><ChinaPriceRequests requests={prices.requests} drafts={priceDrafts ?? emptyList<ProductDraft>()} brandById={brandById} inputs={priceInputs}
+      /><ChinaPriceRequests requests={prices.requests} drafts={priceDrafts ?? emptyList<ProductDraftSummary>()} brandById={brandById} inputs={priceInputs}
         loading={prices.query.isPending} error={prices.query.error ? draftPriceError(prices.query.error, '단가요청을 불러오지 못했습니다.') : ''}
         onRetry={retryPrices} onReply={replyPrice}
         onEdit={(requestId, colorId, value) => setPriceInputs(current => ({ ...current, [requestId]: { ...current[requestId], [colorId]: value } }))} /></>

@@ -53,6 +53,7 @@ try {
     assert.equal(diagnosticError({ code, message: PRIVATE }).category, expected, code)
   }
   assert.equal(diagnosticError({ code: 'PGRST003' }, 504).category, 'connection_pool_timeout', 'pool acquisition must be distinct from a generic gateway timeout')
+  assert.equal(diagnosticError({ code: 'PT409' }, 409).category, 'concurrent_change', 'an edit conflict keeps its category when retries are disabled')
   assert.equal(diagnosticError(new Error('wrapped', { cause: { code: 'P0001', message: '같은 시간에 기존 신청이 있습니다.' } })).category, 'schedule_conflict')
   assert.equal(diagnosticError(new TypeError('Failed to fetch')).category, 'network')
   assert.equal(diagnosticError(new TypeError('Cannot read properties of null')).category, 'unexpected_error', 'a JS TypeError must not be mistaken for a DB connection failure')
