@@ -6,6 +6,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/input'
+import { chatDateKey, formatChatClock } from '@/lib/inbox/format'
+import { useAuth } from '@/lib/supabase/auth'
 import { cn } from '@/lib/utils'
 import { ChinaPurchaseDeliveryForm } from './ChinaPurchaseDeliveryForm'
 import { ChinaPurchaseHistoryDialog, ChinaPurchasePhotoDialog } from './ChinaPurchaseHistoryDialog'
@@ -44,6 +46,7 @@ type WorkspaceProps = {
 }
 
 export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: WorkspaceProps) {
+  const { profile } = useAuth()
   const [params] = useSearchParams()
   const preview = import.meta.env.DEV && params.get('purchasePreview') === '1'
   const today = preview ? previewDate : seoulDateFormat.format(new Date())
@@ -140,12 +143,17 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange }: 
       setSelection(null)
     } else if (selection?.kind === 'request') {
       if (!body || selectedRound.closed) return
+      const comment = {
+        authorName: profile?.displayName?.trim() || '이름 미등록',
+        createdAt: new Date().toISOString(),
+        body,
+      }
       setPreviewState(current => {
         if (!current) return current
         const previous = current.requests.find(request => request.roundId === roundId)
         if (previous?.status === 'completed' || (audience === 'worker' && !previous)) return current
         const status = audience === 'manager' ? 'pending' : 'answered'
-        const comments = [...(previous?.comments ?? []), { audience, body }]
+        const comments = [...(previous?.comments ?? []), comment]
         return { ...current, requests: updatePurchaseRequest(current.requests, roundId, status, comments) }
       })
     }
@@ -263,8 +271,11 @@ function ChinaPurchaseActionDialog({ kind, audience, product, round, request, on
       {complete && <p>정말 입고완료 처리하시겠습니까?</p>}
       {completed && <p role="status">입고완료 처리된 차수입니다.</p>}
       {!complete && !!request?.comments?.length && <ol aria-label="이전 댓글" className="max-h-[min(18rem,36dvh)] space-y-2 overflow-auto">
-        {request.comments.map(({ audience, body }, index) => <li key={index} className="rounded-md bg-muted p-2">
-          <p className="text-xs text-muted-foreground">{audience === 'manager' ? '요청자' : '중국팀'}</p>
+        {request.comments.map(({ authorName, createdAt, body }, index) => <li key={index} className="rounded-md bg-muted p-2">
+          <div className="mb-1 flex flex-wrap items-baseline gap-x-2 text-xs">
+            <span className="font-semibold">{authorName}</span>
+            <time dateTime={createdAt} className="text-muted-foreground">{chatDateKey(createdAt)} {formatChatClock(createdAt)}</time>
+          </div>
           <p className="whitespace-pre-wrap break-words">{body}</p>
         </li>)}
       </ol>}

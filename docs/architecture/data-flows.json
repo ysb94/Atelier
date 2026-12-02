@@ -938,6 +938,22 @@
     ]
   },
   {
+    "id": "china-purchase-preview-comments",
+    "label": "중국 발주서 미리보기의 확인요청 댓글",
+    "origin": "댓글의 대상은 예시 발주 회차 ID로 확인하고, 작성자 이름은 현재 화면의 기존 직원 프로필 표시 이름을 사용한다.",
+    "write": "댓글 등록 시 작성자 이름과 브라우저의 등록 시각을 본문과 함께 해당 회차의 미리보기 상태에 추가한다. 서버에 저장하지 않는다.",
+    "propagation": "같은 회차의 확인요청 창에서 등록된 이름과 한국 시간 기준 작성일시를 댓글마다 표시한다.",
+    "copies": "미리보기 댓글에 등록 당시 표시 이름과 ISO 시각을 보관한다.",
+    "reason": "열람 계정이나 현재 시각이 바뀌어도 이미 작성된 댓글의 작성 정보는 등록 당시 값으로 표시한다.",
+    "resources": [
+      "table:public.profiles"
+    ],
+    "evidence": [
+      "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx",
+      "src/features/china/purchase-orders/china-purchase-model.ts"
+    ]
+  },
+  {
     "id": "product-count-and-stock-summary",
     "label": "브랜드별 상품 개수, 상품 화면 재고 요약, 조회 중복 제거",
     "origin": "상품 개수는 권한을 확인한 브랜드의 styles에서 계산한다. 상품 재고 요약은 해당 브랜드의 기존 활성 재고에서 계산한다.",
