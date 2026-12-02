@@ -13,6 +13,7 @@ import { useAuth } from '@/lib/supabase/auth'
 import { cn } from '@/lib/utils'
 import { ChinaWorkSettingsButton, type ChinaPurchaseSettings } from '../ChinaWorkHeader'
 import { ChinaPurchaseDeliveryForm } from './ChinaPurchaseDeliveryForm'
+import { ChinaPurchaseOutboundView } from './ChinaPurchaseOutboundView'
 import { ChinaPurchaseHistoryDialog, ChinaPurchasePhotoDialog } from './ChinaPurchaseHistoryDialog'
 import { ChinaPurchaseOrdersView } from './ChinaPurchaseOrdersView'
 import {
@@ -220,12 +221,14 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
 
   if (!CHINA_PURCHASE_PREVIEW_AVAILABLE || !tab) return null
 
+  const previewNotice = preview && <div className="mb-2 flex min-h-5 items-center gap-2">
+    <Badge variant="muted">예시 데이터</Badge>
+    {previewError && <span role="status" className="text-sm text-danger">예시 발주서를 불러오지 못했습니다.</span>}
+  </div>
+
   return (
     <div className="min-w-0">
-      {preview && <div className="mb-2 flex min-h-5 items-center gap-2">
-        <Badge variant="muted">예시 데이터</Badge>
-        {previewError && <span role="status" className="text-sm text-danger">예시 발주서를 불러오지 못했습니다.</span>}
-      </div>}
+      {tab !== 'outbound' && previewNotice}
       {tab === 'purchase' && (!preview || previewState) && <ChinaPurchaseOrdersView data={data} today={today} audience={audience}
         unreadFolderIds={unreadFolderIds} onUnreadFolderDisplayed={markPreviewFolderRead}
         settingsControl={canChangeSettings && <ChinaWorkSettingsButton actorId={actorId} settings={settings} onSave={setSettings} />}
@@ -233,9 +236,11 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
         onOpenPhoto={product => select('photo', product)}
         onRequest={canManage ? (product, round) => select('request', product, round) : undefined}
         onComplete={canPreviewActions && canComplete ? (product, round) => select('complete', product, round) : undefined} />}
-      {tab === 'outbound' && <ChinaPurchaseDeliveryForm data={data} draft={delivery}
-        referenceNumber={canPreviewActions ? 'DN-' + delivery.shippedOn.slice(2).replaceAll('-', '') + '-' + String(deliveryNumber).padStart(2, '0') : undefined}
-        onChange={changeDelivery} onRegister={canPreviewActions ? registerDelivery : undefined} message={deliveryMessage} />}
+      {tab === 'outbound' && <ChinaPurchaseOutboundView products={data.products} loading={preview && !previewState && !previewError} notice={previewNotice}>
+        <ChinaPurchaseDeliveryForm data={data} draft={delivery}
+          referenceNumber={canPreviewActions ? 'DN-' + delivery.shippedOn.slice(2).replaceAll('-', '') + '-' + String(deliveryNumber).padStart(2, '0') : undefined}
+          onChange={changeDelivery} onRegister={canPreviewActions ? registerDelivery : undefined} message={deliveryMessage} />
+      </ChinaPurchaseOutboundView>}
       {tab === 'purchaseRequests' && <ChinaPurchaseRequests brands={data.brands} requests={openRequests} today={today}
         onSelect={canPreviewActions ? (product, round) => select('request', product, round) : undefined} />}
       {selection && selectedProduct && <WorkspaceTabOverlay>
