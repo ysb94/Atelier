@@ -289,7 +289,7 @@ const checks = String.raw`
  await banner.getByText('요청자 결과 확인 대기',{exact:true}).waitFor()
  await page.goto(personal('banner'),{waitUntil:'domcontentloaded'})
  await banner.getByRole('region',{name:'검수 통과 결과물',exact:true}).getByText('배너 요청 반영본',{exact:true}).waitFor()
- await banner.getByRole('button',{name:'이 분류 결과 확인',exact:true}).click()
+ await banner.getByRole('button',{name:'이대로 완료',exact:true}).click()
  await banner.getByText('분류 완료 1/2',{exact:true}).waitFor()
  const record=()=>command(requester,'get_department_work',{p_id:requestId}).then(snapshot=>snapshot.requests[0])
  assert.equal((await record()).status,'inProgress')
@@ -321,7 +321,7 @@ const checks = String.raw`
  await browserNotice.getByRole('button',{name:/분류별 배정 브라우저 검증 · 영상/}).click()
  await video.getByRole('region',{name:'검수 통과 결과물',exact:true})
    .getByRole('button',{name:'영상 결과물.txt 미리보기',exact:true}).waitFor()
- await video.getByRole('button',{name:'이 분류 결과 확인',exact:true}).click()
+ await video.getByRole('button',{name:'이대로 완료',exact:true}).click()
  await video.getByText('분류 완료 2/2',{exact:true}).waitFor()
  assert.equal((await record()).status,'completed')
 

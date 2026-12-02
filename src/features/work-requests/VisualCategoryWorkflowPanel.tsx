@@ -93,7 +93,7 @@ export function VisualCategoryWorkflowPanel({
   const review = !workReady ? null
     : state === 'middle_review' && isMiddle ? { approve: 'middle_approve', return: 'middle_return', label: '중간 검수 통과' } as const
     : state === 'supervisor_review' && canSupervise ? { approve: 'supervisor_approve', return: 'supervisor_return', label: '총괄 검수 통과' } as const
-    : state === 'requester_review' && isRequester ? { approve: 'requester_confirm', return: 'requester_return', label: '이 분류 결과 확인' } as const
+    : state === 'requester_review' && isRequester ? { approve: 'requester_confirm', return: 'requester_return', label: '이대로 완료' } as const
     : null
   const workState = step.workState ?? 'working'
   const canSubmit = workReady && state === 'working' && workState === 'working' && isWorker
