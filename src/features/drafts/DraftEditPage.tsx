@@ -596,6 +596,7 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
   }
 
   const saveMutation = useMutation({
+    onMutate: () => queryClient.getQueryState<ProductDraft>(['product-draft', draftId]),
     mutationFn: async (next?: ProductDraftInput) => {
       if (!editable) throw new Error('기획안을 수정할 권한이 없습니다.')
       const source = next ?? form
@@ -616,11 +617,21 @@ function DraftEditor({ initialBrandId, initialFolder, initialListPath }: {
       if (!draftId) throw new Error('기획안을 찾을 수 없습니다.')
       return updateProductDraft(draftId, { ...payload, expectedUpdatedAt: payload.expectedUpdatedAt ?? loaded?.updatedAt })
     },
-    onSuccess: async () => {
+    onSuccess: async (saved, _input, detailBeforeSave) => {
       setError(null)
       setSavedAt(new Date().toLocaleTimeString('ko-KR'))
-      await queryClient.invalidateQueries({ queryKey: ['product-drafts'] })
-      await queryClient.invalidateQueries({ queryKey: ['product-draft'] })
+      const detailKey = ['product-draft', saved.id]
+      const detail = queryClient.getQueryState<ProductDraft>(detailKey)
+      // Reuse the stored result only while the detail still shows the state read before saving.
+      if (detail?.data && detail.fetchStatus === 'idle' && detail === detailBeforeSave) {
+        queryClient.setQueryData(detailKey, saved)
+        await queryClient.invalidateQueries({ queryKey: ['product-drafts'] })
+      } else {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['product-drafts'] }),
+          queryClient.invalidateQueries({ queryKey: detailKey, exact: true }),
+        ])
+      }
     },
     onError: (err) => {
       setError(err instanceof Error ? err.message : '저장에 실패했습니다.')

@@ -3,6 +3,9 @@ import { readPollInterval, sharedReadPolicy } from '@/lib/query/shared-read-poli
 import { useAuth } from '@/lib/supabase/auth'
 import { listCompanyMeetings, listMeetingNoticeContext } from '@/lib/supabase/meetings'
 
+export const meetingNoticeContextKey = (personId?: string, companyId?: string | null) =>
+  ['meeting-invitations', personId, companyId, 'context'] as const
+
 export function useMeetingNoticeContext(enabled: boolean, poll = false, background = false) {
   const { profile } = useAuth()
   const cache = useQueryClient()
@@ -10,7 +13,7 @@ export function useMeetingNoticeContext(enabled: boolean, poll = false, backgrou
   const companyId = profile?.companyId
   const allowed = Boolean(enabled && personId && companyId && profile?.status === 'active')
   return useQuery({
-    queryKey: ['meeting-invitations', personId, companyId, 'context'],
+    queryKey: meetingNoticeContextKey(personId, companyId),
     queryFn: () => listMeetingNoticeContext(personId!, () => cache.fetchQuery({
       queryKey: ['company-meetings', personId, companyId], queryFn: listCompanyMeetings, ...sharedReadPolicy,
     })),

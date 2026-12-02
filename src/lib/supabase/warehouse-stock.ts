@@ -24,6 +24,7 @@ import {
   summarizeWarehouseStockByStyle,
   toWarehouseImportRpcRows,
   warehousePositionQty,
+  type LatestReceivedStockPosition,
   type PreparedWarehouseImportRow,
 } from '@/lib/warehouse/stock'
 import { getSupabase } from '@/lib/supabase/client'
@@ -580,13 +581,14 @@ export async function listWarehouseLocations(
 async function readPositionRows<T = PositionRow>(
   brandId: string,
   setId: string,
-  { zone, columns = POSITION_COLUMNS, context, locationCode, signal, lookup, withoutStyleNo }: {
+  { zone, columns = POSITION_COLUMNS, context, locationCode, signal, lookup, withoutStyleNo, receivedOnly }: {
     zone?: WarehouseZone
     columns?: string
     context?: DiagnosticContext
     locationCode?: string
     signal?: AbortSignal
     withoutStyleNo?: boolean
+    receivedOnly?: boolean
     lookup?: { column: 'normalized_style_no' | 'source_style_no' | 'source_product_name'; values: string[] }
   } = {},
 ): Promise<T[]> {
@@ -605,6 +607,7 @@ async function readPositionRows<T = PositionRow>(
     if (locationCode !== undefined) query = query.eq('warehouse_locations.code', locationCode)
     if (lookup) query = query.in(lookup.column, lookup.values)
     if (withoutStyleNo) query = query.eq('normalized_style_no', '')
+    if (receivedOnly) query = query.not('received_on', 'is', null)
     if (signal) query = query.abortSignal(signal)
     const { data, error } = await tracedQuery(query, context)
     if (error) {
@@ -618,6 +621,45 @@ async function readPositionRows<T = PositionRow>(
     if (rows.length < PAGE_SIZE) break
   }
   return raw
+}
+
+export async function listWarehouseLatestReceivedStockPositions(
+  brandId: string, setId: string, signal?: AbortSignal,
+): Promise<LatestReceivedStockPosition[]> {
+  type LocationCode = { code: string }
+  type Row = Pick<PositionRow, 'normalized_style_no' | 'received_on' | 'remaining_boxes'> & {
+    warehouse_locations: LocationCode | LocationCode[] | null
+  }
+  // The browser's SKU normalization also folds separators in older stored values.
+  // Keep all dated candidates in the active set so an exact SQL match cannot drop those rows.
+  const rows = await readPositionRows<Row>(brandId, setId, {
+    columns: 'normalized_style_no, received_on, remaining_boxes, warehouse_locations!inner(code)',
+    receivedOnly: true,
+    signal,
+  })
+  return rows.map(row => ({
+    styleNo: row.normalized_style_no,
+    locationCode: firstEmbed(row.warehouse_locations)?.code ?? '',
+    receivedOn: row.received_on,
+    remainingBoxes: row.remaining_boxes,
+  }))
+}
+
+export async function listWarehouseTidyPreviewStockPositions(
+  brandId: string, setId: string, signal?: AbortSignal,
+): Promise<Pick<WarehouseStockPosition, 'styleNo' | 'remainingBoxes' | 'openedUnits' | 'quantityStatus'>[]> {
+  type Row = Pick<PositionRow, 'normalized_style_no' | 'remaining_boxes' | 'opened_units' | 'quantity_status' | 'units_per_box'>
+  // Keep undated rows: remaining boxes, opened units or an unknown quantity still affect the preview.
+  const rows = await readPositionRows<Row>(brandId, setId, {
+    columns: 'normalized_style_no, remaining_boxes, opened_units, quantity_status, units_per_box, warehouse_locations!inner(code)',
+    signal,
+  })
+  return rows.map(row => ({
+    styleNo: row.normalized_style_no,
+    remainingBoxes: row.remaining_boxes,
+    openedUnits: row.opened_units,
+    quantityStatus: row.quantity_status === 'unknown' || row.units_per_box == null || row.remaining_boxes == null ? 'unknown' : 'known',
+  }))
 }
 
 /** Same RLS, set/order and inner location join; omit fields unused by totals. */

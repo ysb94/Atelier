@@ -15,6 +15,7 @@ import { leaveNoticeItems } from '@/features/operations-support/leave-usage-noti
 import { leaveAdvanceReviewHref } from '@/features/operations-support/operations-support-sections'
 import type { InboxNotification } from '@/lib/inbox/types'
 import { emptyList } from '@/lib/utils'
+import { createNotificationRefresh } from '@/lib/query/notification-refresh'
 import { sharedReadPolicy, readPollInterval } from '@/lib/query/shared-read-policy'
 import { requestLabel, type RequestKind } from './personal-requests'
 import { useNotificationDetailVisibility } from '@/lib/inbox/use-notification-visibility'
@@ -79,6 +80,8 @@ export function useMyHomeNotifications({ coordinator = false, background = false
   const lateAppeals = useLateAppeals(appealsEnabled, undefined, coordinator ? 30_000 : false, background && coordinator)
   const work = useQuery({ queryKey: ['my-home-work-notices', profile?.id], queryFn: () => workNotices(), ...sharedReadPolicy, enabled: enabled && workEnabled, refetchInterval: poll, refetchIntervalInBackground: background && coordinator })
   const cache=useQueryClient()
+  const backgroundEnabled = useRef(background)
+  backgroundEnabled.current = background
   const attendanceReminders=useAttendanceStartReminders(coordinator,background)
   const visual = useVisualWorkflowNotices(coordinator, background)
   const draftInformation = useDraftInformationNotices(coordinator, background)
@@ -88,39 +91,53 @@ export function useMyHomeNotifications({ coordinator = false, background = false
   // Old servers have no holiday signal table. Keep their existing subscriptions
   // intact; the first holiday event is discovered by the shared 30-second poll.
   const holidaySignals = Boolean(work.data?.some(item=>item.event_type.startsWith('holiday-')))
+  const workRefresh = useRef<ReturnType<typeof createNotificationRefresh> | null>(null)
+  useEffect(() => {
+    if (!coordinator || !enabled || !profile?.id || !workEnabled) return
+    const refresh = createNotificationRefresh(cache, () => backgroundEnabled.current)
+    workRefresh.current = refresh
+    return () => { workRefresh.current = null; refresh.dispose() }
+  }, [cache, coordinator, enabled, profile?.id, profile?.companyId, workEnabled])
   useEffect(()=>{
-    if(!coordinator||!enabled||!profile?.id||!workEnabled)return
+    const refresh = workRefresh.current
+    if(!refresh||!profile?.id)return
     const db=getSupabase()
     const userId=profile.id
     let disposed=false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let refreshHolidayTotals=false
-    const refresh=()=>{
-      clearTimeout(timer)
-      timer=setTimeout(()=>{
-        const keys: unknown[][]=[['my-home-work-notices'],['holiday-work'],...lateAppealsQueryKey.map(key=>[key])]
-        if(refreshHolidayTotals)keys.push(['holiday-overtime-credits'],['my-extra-leave',userId],['my-attendance-basis',userId],['employee-extra-leave'])
-        refreshHolidayTotals=false
-        void Promise.all(keys.map(queryKey=>cache.invalidateQueries({queryKey})))
-      },150)
+    let subscribed=false
+    const refreshWork = (reason: 'initial' | 'change') => {
+      if (disposed) return
+      refresh.request(['my-home-work-notices', userId], reason, true)
+      refresh.request(['holiday-work'], reason)
+      refresh.request([...lateAppealsQueryKey, userId], reason)
     }
     const channel=db.channel(`my-home-work:${profile.id}`)
       .on('postgres_changes',{event:'*',schema:'public',table:'my_home_request_events',filter:`employee_id=eq.${userId}`},()=>{
-        refresh()
-        void Promise.all([
+        if (disposed) return
+        refreshWork('change')
+        for (const key of [
           ['employee-leave-advances',userId,false],
           ['my-attendance-basis',userId],
           ['company-leave-requests',userId,'mine'],
           ['home-my-leave',userId],
-        ].map(queryKey=>cache.invalidateQueries({queryKey})))
+        ]) refresh.request(key, 'change')
       })
-      .on('postgres_changes',{event:'*',schema:'public',table:'my_home_notification_reads',filter:`reader_id=eq.${profile.id}`},refresh)
+      .on('postgres_changes',{event:'*',schema:'public',table:'my_home_notification_reads',filter:`reader_id=eq.${profile.id}`},()=>refreshWork('change'))
     if(holidaySignals&&profile.companyId)channel.on('postgres_changes',{event:'*',schema:'public',table:'holiday_work_signals',filter:`company_id=eq.${profile.companyId}`},()=>{
-      refreshHolidayTotals=true
-      refresh()
+      if (disposed) return
+      refreshWork('change')
+      for (const key of [['holiday-overtime-credits'], ['my-extra-leave', userId],
+        ['my-attendance-basis', userId], ['employee-extra-leave']]) refresh.request(key, 'change')
     })
-    channel.subscribe(status=>{if(disposed)return;diagnosticRealtime('notification','work_notice_channel',status);if(status==='SUBSCRIBED')refresh()})
-    return()=>{disposed=true;clearTimeout(timer);void db.removeChannel(channel).catch(error=>startWorkflow('notification','unsubscribe').fail(error))}
+    channel.subscribe(status=>{
+      if(disposed)return
+      diagnosticRealtime('notification','work_notice_channel',status)
+      if(status==='SUBSCRIBED') {
+        refreshWork(subscribed ? 'change' : 'initial')
+        subscribed=true
+      }
+    })
+    return()=>{disposed=true;void db.removeChannel(channel).catch(error=>startWorkflow('notification','unsubscribe').fail(error))}
   },[coordinator,enabled,profile?.id,profile?.companyId,cache,holidaySignals,workEnabled])
   const workRows = useMemo(() => {
     if (!workEnabled) return emptyList<WorkNotice>()

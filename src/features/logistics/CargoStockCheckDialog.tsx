@@ -8,14 +8,14 @@ import { Button } from '@/components/ui/button'
 import type { CargoDraftRow } from '@/features/logistics/CargoInboundAddPanel'
 import {
   getActiveWarehouseInventorySet,
-  getWarehouseStockPositions,
+  listWarehouseLatestReceivedStockPositions,
   listStyleRefsByStyleNos,
 } from '@/lib/api'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { normalizeStyleNo } from '@/lib/import/transform'
-import type { StyleRef, WarehouseStockPosition } from '@/lib/types'
+import type { StyleRef } from '@/lib/types'
 import { emptyList, formatNumber } from '@/lib/utils'
-import { resolveLatestReceivedStockByStyle } from '@/lib/warehouse/stock'
+import { createLatestReceivedStockLookup, type LatestReceivedStockPosition } from '@/lib/warehouse/stock'
 
 type CargoStockCheckDialogProps = {
   title: string
@@ -177,27 +177,28 @@ export function CargoStockCheckDialog({
   })
   const stockQuery = useQuery({
     queryKey: ['cargo-inbound-stock-check', brandId, openedAt],
-    queryFn: async (): Promise<WarehouseStockPosition[]> => {
+    queryFn: async ({ signal }) => {
       const activeSet = await getActiveWarehouseInventorySet(brandId)
       if (!activeSet) return []
-      return getWarehouseStockPositions(brandId, activeSet.id)
+      return listWarehouseLatestReceivedStockPositions(brandId, activeSet.id, signal)
     },
-    enabled: Boolean(brandId),
+    enabled: Boolean(brandId) && styleNos.length > 0,
   })
   const styleRefs = styleRefsQuery.data ?? EMPTY_STYLE_REFS
-  const positions = stockQuery.data ?? emptyList<WarehouseStockPosition>()
+  const positions = stockQuery.data ?? emptyList<LatestReceivedStockPosition>()
   const waitingStyles =
     Boolean(brandId) && styleNos.length > 0 && styleRefsQuery.isLoading
   const waitingStock = Boolean(brandId) && stockQuery.isLoading
   const loading = waitingStyles || waitingStock
 
   const rows = useMemo(() => {
+    const latestStock = createLatestReceivedStockLookup(positions, styleNos)
     return lines
       .map((line, index) => {
         const styleNo = line.styleNo.trim()
         const normalizedStyleNo = normalizeStyleNo(styleNo)
         const styleRef = styleRefs.get(normalizedStyleNo)
-        const stock = resolveLatestReceivedStockByStyle(positions, styleNo)
+        const stock = latestStock(styleNo)
         return {
           key: `${styleNo || 'empty'}-${index}`,
           no: line.no || String(index + 1),
@@ -220,7 +221,7 @@ export function CargoStockCheckDialog({
         if (byLocation !== 0) return byLocation
         return left.styleNo.localeCompare(right.styleNo, 'ko-KR')
       })
-  }, [lines, positions, styleRefs])
+  }, [lines, positions, styleNos, styleRefs])
 
   const printRows = useMemo(
     () => rows.filter((row) => row.stock.found),

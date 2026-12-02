@@ -1,20 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { useAttendanceEntry } from '@/features/home/attendance-entry-context'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { useAuth } from '@/lib/supabase/auth'
+import { createNotificationRefresh } from '@/lib/query/notification-refresh'
 import { listMeetingRooms } from '@/lib/supabase/meetings'
 import { emptyList } from '@/lib/utils'
 import type { MeetingRoom } from './meeting-schedule'
 import { MEETING_REMINDER_LEAD_MS, meetingNoticeDue, meetingNoticeStorageKey, startNoticesFromSchedule, type MeetingStartNotice } from './meeting-start-reminders'
-import { useMeetingNoticeContext } from './use-meeting-notice-context'
+import { meetingNoticeContextKey, useMeetingNoticeContext } from './use-meeting-notice-context'
 
 /** 라우트·KeepAlive 탭 밖에서 한 번만 실행한다. 실제 로그인 계정의 기존 조회 권한을 사용한다. */
 export function MeetingStartReminder() {
   useRenderWatch('MeetingStartReminder')
   const { profile } = useAuth()
+  const cache = useQueryClient()
+  const { id: personId, companyId } = profile ?? {}
   const entry = useAttendanceEntry()
   const enabled = profile?.status === 'active'
   const meetings = useMeetingNoticeContext(enabled, true)
@@ -31,20 +34,18 @@ export function MeetingStartReminder() {
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(10, delay))
     return () => window.clearTimeout(timer)
   }, [enabled, notices, now])
-  const refresh = meetings.refetch
   useEffect(() => {
-    if (!enabled) return
-    let timer: number | undefined
+    if (!enabled || !personId || !companyId) return
+    const refresh = createNotificationRefresh(cache)
     const visible = () => {
       if (document.visibilityState !== 'visible') return
       setNow(Date.now())
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => { void refresh({ cancelRefetch: false }) }, 150)
+      refresh.request(meetingNoticeContextKey(personId, companyId), 'resume', true)
     }
     document.addEventListener('visibilitychange', visible)
     window.addEventListener('focus', visible)
-    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', visible); window.removeEventListener('focus', visible) }
-  }, [enabled, refresh])
+    return () => { refresh.dispose(); document.removeEventListener('visibilitychange', visible); window.removeEventListener('focus', visible) }
+  }, [cache, enabled, personId, companyId])
   useEffect(() => {
     if (meetings.error) console.warn('[meetings] 시작 알림 일정 조회 실패', { error: meetings.error })
     if (rooms.error) console.warn('[meetings] 시작 알림 회의실 조회 실패', { error: rooms.error })

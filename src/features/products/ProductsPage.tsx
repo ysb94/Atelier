@@ -502,6 +502,7 @@ export function ProductsPage({
   const brandContext = useOptionalBrand()
   const scopedBrand = brandContext?.brand
   const isCompany = Boolean(companyBrands)
+  const showProductList = !contentOverride
   const { profile } = useAuth()
   const workAccess = useBasicWorkAccess()
   const navigate = useNavigate()
@@ -559,28 +560,29 @@ export function ProductsPage({
       : []
   const workSet = useDepartmentWorkSet(profile?.id, workBrandIds, lockedOwner)
   const { indexes: categoryIndexes, loading: categoryLoading, failed: categoryFailed } =
-    useStyleCategoryIndexes(workBrandIds)
+    useStyleCategoryIndexes(showProductList ? workBrandIds : [])
+  const catalogBrands = showProductList ? selectedBrands : []
 
   const fieldsQuery = useQuery({
     queryKey: ['brand-fields', scopedBrand?.id],
     queryFn: () => getBrandFields(scopedBrand!.id),
-    enabled: !isCompany && Boolean(scopedBrand?.id),
+    enabled: showProductList && !isCompany && Boolean(scopedBrand?.id),
   })
 
   const seasonsQuery = useQuery({
     queryKey: ['seasons', scopedBrand?.id],
     queryFn: () => getSeasonsByBrand(scopedBrand!.id),
-    enabled: !isCompany && Boolean(scopedBrand?.id),
+    enabled: showProductList && !isCompany && Boolean(scopedBrand?.id),
   })
 
   const stylesQuery = useQuery({
     queryKey: ['styles', scopedBrand?.id, 'products'],
     queryFn: () => getStylesByBrand(scopedBrand!.id),
-    enabled: !isCompany && Boolean(scopedBrand?.id),
+    enabled: showProductList && !isCompany && Boolean(scopedBrand?.id),
   })
 
   const companyFieldQueries = useQueries({
-    queries: selectedBrands.map((item) => ({
+    queries: catalogBrands.map((item) => ({
       queryKey: ['brand-fields', item.id] as const,
       queryFn: () => getBrandFields(item.id),
     })),
@@ -588,14 +590,14 @@ export function ProductsPage({
     combine: combineListQueries<BrandField>,
   })
   const companySeasonQueries = useQueries({
-    queries: selectedBrands.map((item) => ({
+    queries: catalogBrands.map((item) => ({
       queryKey: ['seasons', item.id] as const,
       queryFn: () => getSeasonsByBrand(item.id),
     })),
     combine: combineListQueries<Season>,
   })
   const companyStyleQueries = useQueries({
-    queries: selectedBrands.map((item) => ({
+    queries: catalogBrands.map((item) => ({
       queryKey: ['styles', item.id, 'products'] as const,
       queryFn: () => getStylesByBrand(item.id),
     })),
@@ -605,7 +607,7 @@ export function ProductsPage({
   const stockBrandId = isCompany
     ? (singleCompanyBrand?.id ?? '')
     : (scopedBrand?.id ?? '')
-  const needsWarehouseStock = columnPreset === 'logistics' && Boolean(stockBrandId)
+  const needsWarehouseStock = showProductList && columnPreset === 'logistics' && Boolean(stockBrandId)
   const warehouseSetQuery = useQuery({
     queryKey: ['warehouse-inventory-set', stockBrandId],
     queryFn: () => getActiveWarehouseInventorySet(stockBrandId),
@@ -864,12 +866,12 @@ export function ProductsPage({
   // 숨겨진 KeepAlive 탭이 주소를 고치면 보고 있던 탭이 바뀐다. 보이는 탭만 주소를 고친다.
   const tabActive = useWorkspaceTabActivity()
   useEffect(() => {
-    if (!tabActive || page === safePage) return
+    if (!showProductList || !tabActive || listLoading || page === safePage) return
     const next = new URLSearchParams(searchParams)
     if (safePage <= 1) next.delete('page')
     else next.set('page', String(safePage))
     setSearchParams(next, { replace: true })
-  }, [page, safePage, searchParams, setSearchParams, tabActive])
+  }, [listLoading, page, safePage, searchParams, setSearchParams, showProductList, tabActive])
 
   const patchParams = useCallback(
     (
@@ -908,12 +910,12 @@ export function ProductsPage({
 
   // IME 조합 중에는 URL/라우팅 갱신을 멈춘 뒤 조합 완료 후 검색한다.
   useEffect(() => {
-    if (isSearchComposing || searchDraft === search) return
+    if (!showProductList || isSearchComposing || searchDraft === search) return
     const timer = window.setTimeout(() => {
       patchParams({ q: searchDraft || null })
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [isSearchComposing, patchParams, search, searchDraft])
+  }, [isSearchComposing, patchParams, search, searchDraft, showProductList])
 
   function resetFilters() {
     setSearchParams(

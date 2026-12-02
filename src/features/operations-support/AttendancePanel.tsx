@@ -92,7 +92,7 @@ export function AttendancePanel() {
   ]
   return <div className="space-y-5">
     <FilterTabs tabs={tabs} value={part} onChange={setPart} ariaLabel="근태 업무" variant="underline" size="large" />
-    <div hidden={part !== 'all'}><AttendanceWorkspace directory={directory} canEdit={hasPermission(profile, 'attendance.manage')} savedSettings={saved.settings} settingsLoading={saved.loading} settingsError={Boolean(saved.error)} settingsInitialError={saved.initialError} refreshSettings={saved.refresh} feedbackVisible={part === 'all'} onEditStart={(id,month) => navigate(settingsStartHref(id, month))} onOpenCheck={() => setCheckView('late')}/></div>
+    <div hidden={part !== 'all'}><AttendanceWorkspace directory={directory} canEdit={hasPermission(profile, 'attendance.manage')} savedSettings={saved.settings} settingsLoading={saved.loading} settingsError={Boolean(saved.error)} settingsInitialError={saved.initialError} refreshSettings={saved.refresh} monthlyViewVisible={part === 'all'} onEditStart={(id,month) => navigate(settingsStartHref(id, month))} onOpenCheck={() => setCheckView('late')}/></div>
     {part === 'check' && <AttendanceCheckPanel view={checkView} onViewChange={setCheckView} directory={directory} schedules={saved} />}
     {part === 'overtime' && <AttendanceOvertimePanel directory={source} schedules={saved} />}
     {part === 'offsite' && <AttendanceOffsitePanel directory={source} schedules={saved} />}
@@ -117,16 +117,19 @@ function settingsStartHref(employeeId: string, month: string) {
   return `${operationsSectionHref('settings')}?${params}`
 }
 
-export function AttendanceWorkspace({ directory, canEdit, today = localDateKey(new Date()), initialMonth, initialRecords = {}, initialSchedules = {}, savedSettings, settingsLoading = false, settingsError = false, settingsInitialError, refreshSettings, feedbackVisible = true, onEditStart, onOpenCheck }: {
+export function AttendanceWorkspace({ directory, canEdit, today = localDateKey(new Date()), initialMonth, initialRecords = {}, initialSchedules = {}, savedSettings, settingsLoading = false, settingsError = false, settingsInitialError, refreshSettings, monthlyViewVisible = true, onEditStart, onOpenCheck }: {
   directory: ReturnType<typeof useOpsDirectory>; canEdit: boolean; today?: string; initialMonth?: string
   initialRecords?: AttendanceRecords; initialSchedules?: Record<string, AttendanceSchedule>
   savedSettings?: AttendanceStartSetting[]; settingsLoading?: boolean; settingsError?: boolean; settingsInitialError?: unknown
-  refreshSettings?: ReturnType<typeof useAttendanceStartSettings>['refresh']; feedbackVisible?: boolean; onEditStart?: (id: string,month: string) => void
+  refreshSettings?: ReturnType<typeof useAttendanceStartSettings>['refresh']; monthlyViewVisible?: boolean; onEditStart?: (id: string,month: string) => void
   /** 개인 달력의 확인 필요 날짜를 누르면 근태 > 확인 필요 탭을 연다. */
   onOpenCheck?: () => void
 }) {
   useRenderWatch('AttendanceWorkspace')
-  const { options: startOptions } = useAttendanceStartOptions()
+  const tabActive = useWorkspaceTabActivity()
+  // Keep the monthly editor mounted for its local input and filters, but pause its reads off-screen.
+  const workspaceVisible = monthlyViewVisible && tabActive
+  const { options: startOptions } = useAttendanceStartOptions(workspaceVisible)
   const { members, departmentName } = directory
   const [month, setMonth] = useState(initialMonth ?? today.slice(0, 7))
   const [departmentId, setDepartmentId] = useState('all')
@@ -138,18 +141,19 @@ export function AttendanceWorkspace({ directory, canEdit, today = localDateKey(n
   const monthOk = /^\d{4}-(0[1-9]|1[0-2])$/.test(month)
   const dates = useMemo(() => monthOk ? monthDates(month) : emptyList<string>(), [month, monthOk])
   const presetRecords = Object.keys(initialRecords).length > 0 ? initialRecords : null
+  const readRecords = workspaceVisible && monthOk && !presetRecords
   const clocks = useQuery({
     queryKey: ['company-attendance-clocks', month],
     queryFn: () => listCompanyAttendanceClocks(month),
-    enabled: monthOk && !presetRecords,
+    enabled: readRecords,
   })
   const leaves = useQuery({
     queryKey: ['company-leave-cover', month],
     queryFn: () => listLeaveRequests(undefined, false, { from: dates[0], to: dates[dates.length - 1] }),
-    enabled: monthOk && !presetRecords && dates.length > 0,
+    enabled: readRecords && dates.length > 0,
   })
-  const lunch = useQuery({ queryKey: ['company-work-hours'], queryFn: loadCompanyLunch, enabled: monthOk && !presetRecords })
-  const incidentAdjustments = useAttendanceIncidentAdjustments(dates[0], dates[dates.length - 1], undefined, monthOk && !presetRecords)
+  const lunch = useQuery({ queryKey: ['company-work-hours'], queryFn: loadCompanyLunch, enabled: readRecords })
+  const incidentAdjustments = useAttendanceIncidentAdjustments(dates[0], dates[dates.length - 1], undefined, readRecords)
   const clockRows = clocks.data ?? emptyList<CompanyAttendanceClock>()
   const leaveRows = leaves.data ?? emptyList<LeaveRequest>()
   const records = useMemo(() => presetRecords ?? timeAttendanceWork(() => buildAttendanceRecords(dates, clockRows, leaveRows, lunch.data, incidentAdjustments.data?.rows)), [presetRecords, dates, clockRows, leaveRows, lunch.data, incidentAdjustments.data])
@@ -194,6 +198,7 @@ export function AttendanceWorkspace({ directory, canEdit, today = localDateKey(n
     || (lunch.isLoadingError && lunch.error) || (incidentAdjustments.isLoadingError && incidentAdjustments.error)
   )), !unavailable, month)
   function refreshAttendance() {
+    if (!workspaceVisible) return
     return refresh(() => Promise.all([
       directory.refetch(), clocks.refetch(), leaves.refetch(), lunch.refetch(),
       settingsError ? refreshSettings?.() : undefined,
@@ -232,7 +237,7 @@ export function AttendanceWorkspace({ directory, canEdit, today = localDateKey(n
   }
 
   return <OpsPanelFrame className="monthly-attendance">
-    {feedbackVisible && <WorkspaceFeedback
+    {monthlyViewVisible && <WorkspaceFeedback
       loading={exporting ? '근태 엑셀을 만드는 중…' : refreshing ? '월별 근태를 다시 불러오는 중…'
         : (!initialError && !directory.error && !settingsError && !recordsError && (directory.loading || settingsLoading || recordsLoading) && '월별 근태를 불러오는 중…')}
       error={!refreshing && !exporting && (exportError || refreshError || (Boolean(initialError) && workspaceReadError(initialError, '월별 근태를 불러오지 못했습니다.')))}
