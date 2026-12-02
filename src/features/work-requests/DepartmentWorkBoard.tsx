@@ -99,8 +99,12 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
   const unassignedLabel = visual ? '미지정' : '미정'
   const hasAssignmentSummary = !visual || rows.some(row => row.visualMiddleManagerIds != null)
   const names = useMemo(() => new Map(directoryMembers.map(member => [member.id, member.displayName?.trim() || '기존 직원'])), [directoryMembers])
-  const columnWidths = visual ? [24, 10, 11, 11, 8, 11, 8, 8, 9] : [34, 11, 12, 11, 10, 10, 12]
   const scope = (!visual && selectedScope === 'deleted') || (!supervisor && (selectedScope === 'receipt' || selectedScope === 'final')) ? 'team' : selectedScope
+  const showSupervisorColumn = visual && scope !== 'team'
+  const columnWidths = visual
+    ? showSupervisorColumn ? [24, 10, 11, 11, 8, 11, 8, 8, 9] : [28, 11, 12, 9, 12, 9, 9, 10]
+    : [34, 11, 12, 11, 10, 10, 12]
+  const tableWidth = showSupervisorColumn ? 'min-w-[1180px]' : visual ? 'min-w-[1050px]' : 'min-w-[1000px]'
   const active = rows.filter(row => inDepartmentWorkStage(row.status, 'all'))
   const supervisorRows = supervisor ? active.filter(row => {
     const approver = visualSummaryApprover(row, activeSupervisorIds)
@@ -196,13 +200,13 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
       {query.isError ? <Card className="p-5"><p role="alert">{query.error.message}</p><p className="mt-2 text-sm text-muted-foreground">부서 업무 조회 연결을 확인해 주세요.</p><Button onClick={retryList}>다시 조회</Button></Card> : query.isPending ? <p role="status">업무를 불러오는 중...</p> : <>
         {!visible.length ? <p role="status" className="text-sm text-muted-foreground">조건에 맞는 업무가 없습니다.</p> : null}
         <Card className="overflow-x-auto rounded-none border-0 bg-transparent shadow-none">
-          <table aria-label="부서별 팀 업무 목록" className={`w-full table-fixed text-left text-sm ${visual ? 'min-w-[1180px]' : 'min-w-[1000px]'}`}>
+          <table aria-label="부서별 팀 업무 목록" className={`w-full table-fixed text-left text-sm ${tableWidth}`}>
             <colgroup>{columnWidths.map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
             <thead className="border-b border-border bg-transparent text-xs font-normal text-muted-foreground">
               <tr>
                 <th scope="col" className="py-5 pr-4 font-normal">업무명</th>
                 <th scope="col" className="px-3 py-5 font-normal"><ColumnFilter label="요청자" options={options.requester} selected={filters.requester} onApply={requester => setFilters(current => ({ ...current, requester }))} /></th>
-                {visual && <th scope="col" className="px-3 py-5 font-normal">총괄 관리자</th>}
+                {showSupervisorColumn && <th scope="col" className="px-3 py-5 font-normal">총괄 관리자</th>}
                 <th scope="col" className="px-3 py-5 font-normal">{hasAssignmentSummary
                   ? <ColumnFilter label={visual ? '중간 관리자' : '담당자'} options={options.assignee} selected={filters.assignee} onApply={assignee => setFilters(current => ({ ...current, assignee }))} />
                   : '중간 관리자'}</th>
@@ -215,7 +219,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
             {[...ordered].filter(([, items]) => items.length > 0).map(([department, items]) => <tbody key={department} aria-label={`${department} 요청 업무`}>
               <tr className="hover:bg-transparent"><th scope="rowgroup" colSpan={columnWidths.length} className="border-b border-border pb-3 pt-14 text-base font-semibold">{department}</th></tr>
               {items.map(row => {
-                const approverId = visual ? visualSummaryApprover(row, activeSupervisorIds) : undefined
+                const approverId = showSupervisorColumn ? visualSummaryApprover(row, activeSupervisorIds) : undefined
                 const showApproval = Boolean(row.visualFinalApproval) || (finalApprovalEnabled && !isClosedStatus(row.status))
                 const assignees = visual ? row.visualMiddleManagerIds?.map(id => names.get(id) || '기존 직원') : row.assigneeNames
                 const assigneeLabel = assignees == null ? '—' : assignees.join(', ') || unassignedLabel
@@ -229,7 +233,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
                   } : undefined}>
                   <td className="py-6 pr-4"><Link className="break-words hover:underline focus-visible:underline" to={detail}>{row.title}</Link>{row.kind === 'internal' ? <Badge className="ml-2" variant="muted">자체 업무</Badge> : null}</td>
                   <td className="break-words px-3 py-6">{row.requesterName}</td>
-                  {visual && <td className="break-words px-3 py-6">{approverId ? names.get(approverId) || '기존 직원' : showApproval ? '미지정' : '—'}</td>}
+                  {showSupervisorColumn && <td className="break-words px-3 py-6">{approverId ? names.get(approverId) || '기존 직원' : showApproval ? '미지정' : '—'}</td>}
                   <td className={`break-words px-3 py-6 ${assignees?.length === 0 ? 'text-danger' : ''}`}>{assigneeLabel}</td>
                   {visual && <td className="px-3 py-6 text-muted-foreground">—</td>}
                   <td className="px-3 py-6"><div className="flex flex-wrap items-center gap-1">{scope === 'deleted' ? <StatusPill tone="muted">삭제</StatusPill>

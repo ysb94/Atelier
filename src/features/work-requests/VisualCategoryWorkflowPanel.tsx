@@ -26,7 +26,7 @@ const workerCompleteStates = ['supervisor_review', 'middle_revision', 'requester
 
 export function VisualCategoryWorkflowPanel({
   request, workflow, category, step, viewerId, canManage, supervisors, members, memberName, confirmationHost, requesterOnly,
-  feedbackHost, workerHost, statusHost,
+  feedbackHost, workerHost, statusHost, supervisorAssignmentView,
 }: {
   request: Pick<WorkRequestRecord, 'id' | 'requesterId' | 'revision' | 'status'>
   workflow: VisualCategoryWorkflow
@@ -42,6 +42,7 @@ export function VisualCategoryWorkflowPanel({
   feedbackHost: HTMLDivElement | null
   workerHost?: HTMLDivElement | null
   statusHost?: HTMLDivElement | null
+  supervisorAssignmentView: boolean
 }) {
   const cache = useQueryClient()
   const active = useWorkspaceTabActivity()
@@ -57,12 +58,16 @@ export function VisualCategoryWorkflowPanel({
   const received = Boolean(workflow.receivedAt)
   const { state } = step
   const historyAllowed = canManage || canSupervise || isMiddle || isWorker || isRequester
+  const supervisorAssignmentCandidate = valid && supervisorAssignmentView && !closed && supervisors.includes(viewerId)
+    && (state === 'assignment' || state === 'working')
   const history = useQuery({
     ...sharedReadPolicy,
     queryKey: ['visual-workflow-history', viewerId, request.id, category.id, request.revision],
     queryFn: () => getVisualWorkflowReview(request.id, category.id),
-    enabled: active && valid && historyAllowed,
+    enabled: active && valid && (historyAllowed || supervisorAssignmentCandidate),
   })
+  const canAssignAsSupervisor = supervisorAssignmentCandidate && history.data?.canAssignWorker === true
+  const canViewHistory = historyAllowed && history.data?.role !== 'assignment'
   const reviewRounds = history.data?.reviewRounds === true
   const workReady = received || reviewRounds
   const [note, setNote] = useState('')
@@ -97,7 +102,9 @@ export function VisualCategoryWorkflowPanel({
   const showSupervisorConfirmation = !received && !closed && canSupervise
   const showMiddleConfirmation = !closed && isMiddle && state === 'assignment'
   const canReassignWorker = workReady && isMiddle && state === 'working'
-  const inlineWorker = Boolean(workerHost && !closed && (canReassignWorker || showMiddleConfirmation && workReady))
+  const canAssignWorker = canAssignAsSupervisor || canReassignWorker || (showMiddleConfirmation && workReady)
+  const showWorkerHandoff = state === 'working' && canAssignWorker && workerChoice && workerChoice !== step.workerId
+  const inlineWorker = Boolean(workerHost && !closed && canAssignWorker)
   const workTransition = workReady && state === 'working' && step.workerId
     && profile?.departmentId === WORK_REQUEST_DEPARTMENT_IDS.design && (isWorker || isMiddle || canSupervise)
     ? workState === 'working' ? 'paused' : 'working' : null
@@ -109,7 +116,7 @@ export function VisualCategoryWorkflowPanel({
     ? publicResult?.id === step.resultId && publicResult
     : history.data?.entries.find(item => item.id === step.resultId)
   const seen = useReadVisualWorkflowNotices(request.id, category.id, request.revision,
-    valid && historyAllowed && (history.isSuccess || (!received && state === 'assignment'))
+    valid && canViewHistory && (history.isSuccess || (!received && state === 'assignment'))
       && (!isRequester || state !== 'requester_review' || Boolean(currentResult)))
   const confirmed = Object.values(workflow.categories).filter(item => item.state === 'confirmed').length
   const total = Object.keys(workflow.categories).length
@@ -210,7 +217,7 @@ export function VisualCategoryWorkflowPanel({
   </label>
   const workerForm = <div className="mt-1 grid min-w-0 gap-1.5">
     {workerSelect}
-    {canReassignWorker && workerChoice && workerChoice !== step.workerId && <label className="grid min-w-0 gap-1 text-xs">인계할 지시 (선택)
+    {showWorkerHandoff && <label className="grid min-w-0 gap-1 text-xs">인계할 지시 (선택)
       <Textarea className="min-w-0" rows={2} maxLength={2000} value={note} disabled={!changeable} onChange={event => setNote(event.target.value)} />
     </label>}
     <div className="flex flex-wrap justify-center gap-1">
@@ -251,12 +258,15 @@ export function VisualCategoryWorkflowPanel({
             onClick={() => void change('assign_supervisor', supervisorChoice || approver || null)}>총괄 배정 저장</Button>
         </div>
       </details>}
-      {!requesterOnly && canManage && workReady && !closed && !category.assignment?.assigneeId && <p className="text-sm text-muted-foreground">이 분류의 중간 관리자를 먼저 지정해 주세요.</p>}
-      {!closed && ((canReassignWorker && !inlineWorker) || canForwardToWorker) && <div className="flex flex-wrap items-end gap-2">
+      {!requesterOnly && (canManage || canAssignAsSupervisor) && !closed && !members.some(member => member.id === category.assignment?.assigneeId)
+        && (workReady || canAssignAsSupervisor) && <p className="text-sm text-muted-foreground">{canManage
+          ? '검수 전에 이 분류의 ‘중간 관리자 지정’에서 담당자를 선택해 주세요.'
+          : '검수를 진행하려면 업무 관리 담당자가 이 분류의 중간 관리자를 지정해야 합니다.'}</p>}
+      {!closed && (((canReassignWorker || canAssignAsSupervisor) && !inlineWorker) || canForwardToWorker) && <div className="flex flex-wrap items-end gap-2">
         {workerSelect}
-        {canReassignWorker && <Button type="button" disabled={!changeable || !workerChoice || workerChoice === step.workerId}
+        {(canReassignWorker || canAssignAsSupervisor) && <Button type="button" disabled={!changeable || !workerChoice || workerChoice === step.workerId}
           onClick={() => void change('assign_worker', workerChoice)}>작업자 지정</Button>}
-        {canReassignWorker && workerChoice && workerChoice !== step.workerId && <label className="grid w-full gap-1 text-sm">인계할 지시 (선택)
+        {showWorkerHandoff && <label className="grid w-full gap-1 text-sm">인계할 지시 (선택)
           <Textarea rows={2} maxLength={2000} value={note} disabled={!changeable} onChange={event => setNote(event.target.value)} />
         </label>}
       </div>}
@@ -264,7 +274,7 @@ export function VisualCategoryWorkflowPanel({
       {historyAllowed && history.isError && (received || (history.error as Error & { cause?: { code?: string } }).cause?.code !== '42501') && <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">분류 기록을 불러오지 못했습니다.
         <Button type="button" variant="outline" size="sm" onClick={() => void history.refetch()}>기록 다시 조회</Button>
       </p>}
-      {historyAllowed && history.data && <VisualWorkflowHistory step={step} feedbackHost={feedbackHost} review={requesterOnly
+      {canViewHistory && history.data && <VisualWorkflowHistory step={step} feedbackHost={feedbackHost} review={requesterOnly
         ? { role: 'requester', result: publicResult, entries: [], assignments: [] } : history.data} />}
       {!closed && (visibleNote || requesterReview) && <div className="space-y-2">
         {visibleNote && <label className="grid gap-1 text-sm">{canSubmit ? '결과 내용' : '수정 의견'}

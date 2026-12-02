@@ -46,7 +46,7 @@ export function VisualQuestionAnswer({ field, categoryId, value, media, BodyEdit
       <h3 className="wrap-anywhere text-sm font-semibold">
         {field.label}{field.required && <span aria-hidden="true" className="ml-1 text-danger">*</span>}
       </h3>
-      {descriptionId && <p id={descriptionId} className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-muted-foreground">{field.placeholder}</p>}
+      {descriptionId && <p id={descriptionId} className="whitespace-pre-wrap wrap-anywhere text-xs leading-5 text-danger">{field.placeholder}</p>}
       <BodyEditor
         blocks={blocks}
         placeholder="여기에 답변을 작성하세요."

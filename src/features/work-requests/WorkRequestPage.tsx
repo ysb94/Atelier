@@ -6,6 +6,7 @@ import { useFeedbackRead } from './use-feedback-read'
 import {
   Fragment,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -1387,7 +1388,6 @@ export function RequestBodyEditor({
   richPreview,
   leading,
   visualAnswer,
-  visualMain,
 }: {
   blocks: ContentBlock[]
   error?: string
@@ -1399,7 +1399,6 @@ export function RequestBodyEditor({
   richPreview?: boolean
   leading?: ReactNode
   visualAnswer?: VisualAnswerEditorOptions
-  visualMain?: boolean
 }) {
   const editorRef = useRef<HTMLDivElement>(null)
   const editableTail = useRef<TextContentBlock>(null)
@@ -1447,7 +1446,8 @@ export function RequestBodyEditor({
     if (files.length) onChangeRef.current(appendFilesToBlocks(blocksRef.current, files, endOffsetY))
   }
 
-  const expandedVisualText = Boolean(visualMain || (visualTitle && leading) || (visualAnswer && !visualAnswer.singleLine))
+  const compactAnswer = visualAnswer?.singleLine
+  const expandedVisualText = Boolean(visualTitle || (visualAnswer && !compactAnswer))
   if (expandedVisualText && !editableTail.current) editableTail.current = emptyTextBlock()
   const parts = currentParts()
   const onlyEmptyText =
@@ -1780,7 +1780,7 @@ export function RequestBodyEditor({
   return (
     <div role={visualTitle ? 'group' : undefined} aria-label={visualTitle}
       className={cn('space-y-2', visualTitle && 'rounded-xl border border-border bg-card p-5 shadow-sm sm:p-7',
-      visualAnswer && 'relative min-h-8 space-y-0 pr-9')}>
+      compactAnswer && 'relative min-h-8 space-y-0 pr-9')}>
       {visualAnswer ? visualAnswer.control : visualTitle ? <h2 className="text-sm font-semibold">{visualTitle}</h2> : (
       <span className="flex items-center gap-1 text-sm font-medium">
         요청 내용 <span className="text-danger">*</span>
@@ -1794,12 +1794,10 @@ export function RequestBodyEditor({
         data-visual-writing-surface={expandedVisualText || undefined}
         className={cn(
           'relative min-h-72 rounded-md border border-border bg-card px-4 py-4',
-          visualTitle && 'min-h-80 border-0 px-0 sm:min-h-96',
-          visualTitle && leading && 'min-h-24 py-1 sm:min-h-24',
-          visualAnswer && 'min-h-7 border-0 bg-transparent p-0',
-          visualAnswer && expandedVisualText && 'min-h-24',
+          expandedVisualText && 'min-h-80 cursor-text border-0 px-0 sm:min-h-96',
+          visualAnswer && 'border-0 bg-transparent',
+          compactAnswer && 'min-h-7 p-0',
           mediaOnly && 'min-h-0',
-          expandedVisualText && 'cursor-text',
           isDraggingFiles && 'border-primary bg-primary/5',
           moving?.active && 'select-none',
           error && 'border-danger',
@@ -1819,12 +1817,6 @@ export function RequestBodyEditor({
         onDrop={handleDrop}
       >
         {guide?.length ? <ul className="mb-3 list-inside list-disc text-xs leading-6 text-muted-foreground">{guide.map((item) => <li key={item}>{item} :</li>)}</ul> : null}
-        {visualTitle && !visualMain && !leading && onlyEmptyText ? (
-          <button type="button" className="absolute left-1/2 top-1/2 z-10 flex w-max max-w-full -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2 rounded-md p-3 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary" onClick={() => visualFileRef.current?.click()} aria-label={`${visualTitle} 파일 추가`}>
-            <Paperclip className="size-5" />
-            파일을 끌어 놓거나 버튼을 눌러 첨부하세요.
-          </button>
-        ) : null}
         {parts.map((part, index) => {
           if (part.type === 'file') {
             return (
@@ -1921,11 +1913,11 @@ export function RequestBodyEditor({
         ) : null}
       </div>
       {fileLabel ? (
-        <div className={cn('flex justify-end', visualAnswer && 'absolute right-0 top-0')}>
+        <div className={cn('flex justify-end', compactAnswer && 'absolute right-0 top-0')}>
           <input ref={visualFileRef} type="file" multiple tabIndex={-1} className="sr-only" aria-label={`${fileLabel} 첨부 파일`} onChange={(event) => { appendFilesRef.current(Array.from(event.target.files ?? [])); event.target.value = '' }} />
-          <Button type="button" variant="ghost" size={visualAnswer ? 'icon' : 'sm'}
+          <Button type="button" variant="ghost" size={compactAnswer ? 'icon' : 'sm'}
             aria-label={visualAnswer ? `${fileLabel} 파일 추가` : undefined} title={visualAnswer ? `${fileLabel} 파일 추가` : undefined}
-            onClick={() => visualFileRef.current?.click()}><Paperclip className="size-3.5" />{!visualAnswer && '파일 추가'}</Button>
+            onClick={() => visualFileRef.current?.click()}><Paperclip className="size-3.5" />{!compactAnswer && '파일 추가'}</Button>
         </div>
       ) : (
       <p className="text-xs text-muted-foreground">
@@ -1938,19 +1930,18 @@ export function RequestBodyEditor({
   )
 }
 
-function VisualRequestSection({ title, blocks, onChange, guide, error, leading, main }: {
+function VisualRequestSection({ title, blocks, onChange, guide, error, leading }: {
   title: string
   blocks: ContentBlock[]
   onChange: (blocks: ContentBlock[]) => void
   guide?: readonly string[]
   error?: string
   leading?: ReactNode
-  main?: boolean
 }) {
   const appendFilesRef = useRef<(files: File[]) => void>(() => {
     console.warn('[work-request] Visual 요청 편집기가 연결되지 않았습니다.', { title })
   })
-  return <RequestBodyEditor blocks={blocks} onChange={onChange} placeholder="내용을 입력하세요." visualTitle={title} visualMain={main} guide={guide} error={error} leading={leading} appendFilesRef={appendFilesRef} />
+  return <RequestBodyEditor blocks={blocks} onChange={onChange} placeholder="내용을 입력하세요." visualTitle={title} guide={guide} error={error} leading={leading} appendFilesRef={appendFilesRef} />
 }
 
 function RequestTitleAndDue({
@@ -2006,7 +1997,7 @@ function RequestTitleAndDue({
   )
 }
 
-function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error, requestKey, categories, lockCategories = false, visualValues, onVisualChange }: {
+function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error, requestKey, categories, categoriesRequired, categoryError, lockCategories = false, visualValues, onVisualChange }: {
   blocks: ContentBlock[]
   onChange: (blocks: ContentBlock[]) => void
   brandPicker: ReactNode
@@ -2014,10 +2005,13 @@ function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error,
   error?: string
   requestKey: string
   categories: VisualCategory[]
+  categoriesRequired: boolean
+  categoryError?: string
   lockCategories?: boolean
   visualValues?: VisualRequestValues
   onVisualChange: (values: VisualRequestValues) => void
 }) {
+  const categoryErrorId = useId()
   const sections = splitVisualSections(blocks)
   for (const category of visualValues?.categories ?? []) {
     if (!sections.has(category.id)) sections.set(category.id, [])
@@ -2040,8 +2034,11 @@ function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error,
     <div className="space-y-6">
       <div className="space-y-5 border-t border-border pt-6">
         {brandPicker}
-        <fieldset className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
-          <legend className="float-left mr-5 py-0.5 text-xs text-muted-foreground">분류</legend>
+        <fieldset aria-invalid={categoryError ? true : undefined} aria-describedby={categoryError ? categoryErrorId : undefined}
+          className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
+          <legend className="float-left mr-5 py-0.5 text-xs text-muted-foreground">
+            분류{categoriesRequired && <><span aria-hidden="true" className="ml-1 text-danger">*</span><span className="sr-only"> 필수</span></>}
+          </legend>
           {visibleCategories.filter(category => !lockCategories || sections.has(category.id)).map((category) => (
             <label key={category.id} className="flex cursor-pointer items-center gap-1.5 text-xs">
               <input type="checkbox" className="size-3.5 accent-primary" disabled={lockCategories} checked={sections.has(category.id)} onChange={(event) => {
@@ -2055,10 +2052,11 @@ function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error,
               {category.label}
             </label>
           ))}
+          {categoryError && <p id={categoryErrorId} role="alert" className="w-full text-xs text-danger">{categoryError}</p>}
         </fieldset>
       </div>
       {beforeMain}
-      <VisualRequestSection key={`${requestKey}:main`} main title="메인 내용" blocks={sections.get('main') ?? []} onChange={(next) => updateSection('main', next)} error={error} />
+      <VisualRequestSection key={`${requestKey}:main`} title="메인 내용" blocks={sections.get('main') ?? []} onChange={(next) => updateSection('main', next)} error={error} />
       {visibleCategories.filter(category => sections.has(category.id)).map(category => {
         const section = sections.get(category.id)!
         const content = splitVisualQuestionContent(section, category.fields.map(field => field.id))
@@ -2095,10 +2093,12 @@ function VisualRequestFields({ blocks, onChange, brandPicker, beforeMain, error,
   )
 }
 
+type RequestFormErrors = FormErrors & { categories?: string }
+
 type FormDraft = {
   values: FormValues
   formBrandId: string
-  errors: FormErrors
+  errors: RequestFormErrors
   hasEdited: boolean
   baseRevision?: number
 }
@@ -2223,7 +2223,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
   const [completedFrom, setCompletedFrom] = useState(() => dateFromToday(-30))
   const [completedTo, setCompletedTo] = useState(() => dateFromToday(0))
   const [values, setValues] = useState<FormValues>(createEmptyValues)
-  const [errors, setErrors] = useState<FormErrors>({})
+  const [errors, setErrors] = useState<RequestFormErrors>({})
   const [hasEdited, setHasEdited] = useState(false)
   const [flashMessage, setFlashMessage] = useState<string | null>(null)
   const finalApproval = useMutation({
@@ -2496,8 +2496,8 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
     goToView({ type: 'cancelForm' })
   }
 
-  function validate(): FormErrors {
-    const nextErrors: FormErrors = {}
+  function validate(): RequestFormErrors {
+    const nextErrors: RequestFormErrors = {}
     if (!values.title.trim()) nextErrors.title = '요청 제목을 입력하세요.'
     if (!values.dueDate) nextErrors.dueDate = '희망 마감일을 선택하세요.'
     const hasVisualFields = values.visualRequest?.categories.some(category => Object.values(category.fields).some(value => value.trim()))
@@ -2505,8 +2505,14 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
       nextErrors.blocks = '요청 내용을 입력하거나 이미지를 넣어 주세요.'
     }
     if (owner === 'design') {
-      if (visualSettings.isPending || visualSettings.isError || !visualSettings.data?.available) nextErrors.blocks = '분류 설정의 서버 연결을 확인한 뒤 다시 등록해 주세요.'
+      if (visualSettings.isPending || visualSettings.isError || !visualSettings.data?.available) {
+        nextErrors.blocks = '분류 설정의 서버 연결을 확인한 뒤 다시 등록해 주세요.'
+        return nextErrors
+      }
       const sections = splitVisualSections(values.blocks)
+      if (!editingRequest && !visualCategories.some(category => category.enabled && sections.has(category.id))) {
+        nextErrors.categories = '분류를 하나 이상 선택해 주세요.'
+      }
       for (const category of visualCategories.filter(item => sections.has(item.id))) {
         const answers = values.visualRequest?.categories.find(item => item.id === category.id)?.fields ?? {}
         const fields = editingRequest?.categoryAssignments?.find(item => item.categoryId === category.id)?.formFields ?? category.fields
@@ -4513,8 +4519,15 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
               ...(editingRequest?.categoryAssignments ?? []).filter(saved => !visualCategories.some(category => category.id === saved.categoryId)).map(saved => ({ id: saved.categoryId, label: saved.label, enabled: false, assigneeId: saved.assigneeId, fields: saved.formFields ?? [] })),
             ]}
             visualValues={values.visualRequest}
+            categoriesRequired={!editingRequest}
+            categoryError={errors.categories}
             lockCategories={Boolean(editingRequest && editingRequest.status !== 'requested')}
-            onVisualChange={(visual) => updateValue('visualRequest', visual)}
+            onVisualChange={(visual) => {
+              updateValue('visualRequest', visual)
+              if (errors.categories && visual.categories.some(selected => visualCategories.some(category => category.enabled && category.id === selected.id))) {
+                setErrors(({ categories: _categoryError, ...remaining }) => remaining)
+              }
+            }}
             blocks={values.blocks}
             onChange={(blocks) => updateValue('blocks', blocks)}
             error={errors.blocks}
@@ -4620,7 +4633,7 @@ export function WorkRequestForm({ owner, surface = 'department' }: {
             </Button>
             <Button type="submit" disabled={storage.saving || (owner === 'design' && (visualSettings.isPending || visualSettings.isError || !visualSettings.data?.available))}>
               {editingRequest ? '수정 내용 저장' : internal
-                ? owner === 'design' && values.visualRequest?.categories.length ? '업무 등록' : '업무 등록 · 바로 시작'
+                ? owner === 'design' ? '업무 등록' : '업무 등록 · 바로 시작'
                 : '작업 요청 등록'}
             </Button>
           </div>

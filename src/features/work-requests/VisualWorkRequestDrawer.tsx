@@ -140,7 +140,7 @@ export function VisualWorkRequestDrawer({
     request={workflow.request} workflow={workflow.data} category={current} step={step}
     viewerId={viewerId} canManage={canManage} supervisors={workflow.supervisors}
     members={workflow.members} memberName={memberName} confirmationHost={confirmationHost} requesterOnly={requesterOnly}
-    feedbackHost={feedbackHost} workerHost={workerHost} statusHost={statusHost}
+    feedbackHost={feedbackHost} workerHost={workerHost} statusHost={statusHost} supervisorAssignmentView={!requesterView}
   />
   const date = <SummaryDate value={summary.dueDate} />
   const main = detail.main.length ? renderBody(detail.main) : !mainReferences && <p className="text-sm text-muted-foreground">등록된 메인 내용이 없습니다.</p>

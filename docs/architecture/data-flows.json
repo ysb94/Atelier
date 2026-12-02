@@ -480,8 +480,8 @@
     "id": "work-requests",
     "label": "부서 업무 요청, 자체 업무, 배정, 댓글, 처리 시간",
     "origin": "work_requests가 요청·자체 업무와 진행 상태의 기준이다. Visual 분류의 기본 중간 관리자는 같은 회사 work_request_settings의 활성 분류에 지정된 직원이다. 댓글·첨부·타이머는 같은 업무 ID에 연결된다.",
-    "write": "부서와 내 업무의 저장·배정·확인·취소 RPC를 사용한다. Visual 분류가 있는 신규 자체 업무는 publish_visual_category_work에서 분류의 초기 상태와 중간 관리자 배정을 저장한다. set_visual_category_work_state가 권한과 분류 버전을 검증한 뒤 작업 시작·보류를 기록한다. Visual 삭제는 취소 절차를 사용한다. 댓글과 답글은 기존 분류 댓글 RPC로 게시하고 같은 업무·분류 내 열람 가능한 부모 댓글의 공개 범위를 따른다. 결과가 불확실하면 목록 또는 상세를 다시 조회한다.",
-    "propagation": "부서 목록과 담당자 내 업무·상세는 공동 상태를 조회한다. Visual 상세는 분류 상태를, 목록은 모든 분류 완료 여부를 표시한다. Visual 삭제 업무는 삭제 이력에서 연다. My home 내 업무 하단은 list_my_home_related_work로 개인 카드와 4개 부서의 현재 검토·결과 확인 대기 및 본인이 요청·배정한 업무를 업무 ID별로 모은다. 지시한 업무는 완료·취소·반려도 포함하며 본인만 수행하는 개인 할 일과 초안·삭제는 제외한다. 활성 화면의 30초 조회와 기존 업무·알림 캐시 변경으로 갱신하고, 최근 활동 시각과 출처별 ID 커서로 20건씩 조회한다. 2026-11-30 공유 DB 적용과 기존 권한 범위 검증을 완료했다(20261130040428).",
+    "write": "부서와 내 업무의 저장·배정·확인·취소 RPC를 사용한다. Visual 분류가 있는 신규 자체 업무는 publish_visual_category_work에서 분류의 초기 상태와 중간 관리자 배정을 저장한다. change_visual_category_work는 해당 분류의 중간 관리자와 같은 회사의 설정된 재직 Visual 총괄이 배정·작업 단계에서 재직 Visual 작업자를 지정하도록 허용한다. 중간 관리자가 비어 있어도 작업자를 배정할 수 있으며 중간 배정·총괄 접수·검수 권한은 각각 기존 경로를 따른다. set_visual_category_work_state가 권한과 분류 버전을 검증한 뒤 작업 시작·보류를 기록한다. Visual 삭제는 취소 절차를 사용한다. 댓글과 답글은 기존 분류 댓글 RPC로 게시하고 같은 업무·분류 내 열람 가능한 부모 댓글의 공개 범위를 따른다. 결과가 불확실하면 목록 또는 상세를 다시 조회한다.",
+    "propagation": "부서 목록과 담당자 내 업무·상세는 공동 상태를 조회한다. Visual 상세는 분류 상태를, 목록은 모든 분류 완료 여부를 표시한다. get_visual_workflow_review는 기존 기록과 독립적으로 서버의 총괄 배정 허용 여부를 반환하며 배정 권한만 있는 총괄에게 비공개 검수 기록을 보내지 않는다. 작업자 변경은 기존 업무 상세·목록과 알림 경로를 갱신한다. Visual 삭제 업무는 삭제 이력에서 연다. My home 내 업무 하단은 list_my_home_related_work로 개인 카드와 4개 부서의 현재 검토·결과 확인 대기 및 본인이 요청·배정한 업무를 업무 ID별로 모은다. 지시한 업무는 완료·취소·반려도 포함하며 본인만 수행하는 개인 할 일과 초안·삭제는 제외한다. 활성 화면의 30초 조회와 기존 업무·알림 캐시 변경으로 갱신하고, 최근 활동 시각과 출처별 ID 커서로 20건씩 조회한다. 2026-11-30 공유 DB 적용과 기존 권한 범위 검증을 완료했다(20261130040428).",
     "copies": "댓글·첨부·작업 시간과 상태·분류 진행 이력을 업무와 연결해 저장한다. 게시할 때 분류 담당을 저장하고 기존 업무의 빈 중간 관리자만 승인 범위에서 보정한다. 첨부 이미지의 인식 결과는 미리보기 창에만 표시한다.",
     "reason": "한 요청에 여러 사람과 분류가 참여하며 진행과 과거 처리 내용의 조회 권한을 유지하기 위해서다.",
     "resources": [
@@ -495,6 +495,8 @@
       "rpc:app.visual_workflow_targets",
       "rpc:public.publish_visual_category_work",
       "rpc:public.set_visual_category_work_state",
+      "rpc:public.change_visual_category_work",
+      "rpc:public.get_visual_workflow_review",
       "rpc:public.list_my_home_related_work"
     ],
     "evidence": [
@@ -511,6 +513,7 @@
       "src/features/work-requests/VisualCategoryWorkflowPanel.tsx",
       "supabase/migrations/20261201134847_visual_comment_nested_replies.sql",
       "supabase/migrations/20261201134928_visual_category_work_lifecycle.sql",
+      "supabase/migrations/20261202123000_visual_supervisor_assign_workers.sql",
       "supabase/migrations/20261126115127_my_home_related_work.sql"
     ]
   },

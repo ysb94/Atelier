@@ -595,6 +595,84 @@ try {
   assert.equal((await rpc(middle, 'list_my_visual_workflow_notices')).some(row => row.requestId === legacyInternalIds[0]), false)
   await rejected(() => db.query('select * from app.backfill_visual_internal_middle_managers(true)'))
 
+  await db.exec('reset role')
+  const assignmentAccess = async () => (await db.query(`select oid,proowner,proacl,prosecdef,proconfig
+    from pg_proc where oid in (
+      'app.get_visual_workflow_review(uuid,text)'::regprocedure,
+      'app.change_visual_category_work(uuid,text,bigint,text,uuid,text,text,uuid)'::regprocedure
+    ) order by oid`)).rows
+  const beforeAssignmentAccess = await assignmentAccess()
+  await db.exec(await readSql('supabase/migrations/20261202123000_visual_supervisor_assign_workers.sql'))
+  assert.deepEqual(await assignmentAccess(), beforeAssignmentAccess)
+
+  const assignmentRequest = crypto.randomUUID()
+  const assignmentDraft = await rpc(ids.planner, 'begin_work_request', [assignmentRequest, 'design'])
+  let assignmentRevision = await rpc(ids.planner, 'publish_visual_category_work',
+    [assignmentRequest, assignmentDraft, { values, status: 'requested' }, crypto.randomUUID()])
+  const assignmentAction = (id, action, person = null, expected = assignmentRevision, note = '', category = 'banner') =>
+    rpc(id, 'change_visual_category_work', [assignmentRequest, category, expected, action, person, note, '', crypto.randomUUID()])
+  const assignmentDetail = async () => (await rpc(ids.planner, 'get_department_work', [assignmentRequest])).requests[0]
+  assignmentRevision = await assignmentAction(ids.manager, 'assign_supervisor', supervisor, assignmentRevision, '', '')
+  assignmentRevision = await rpc(ids.manager, 'assign_work_request_category', [assignmentRequest, 'banner', null, assignmentRevision])
+  const missingMiddle = await assignmentDetail()
+  assert.equal(missingMiddle.categoryAssignments.find(row => row.categoryId === 'banner').assigneeId, '')
+  const otherSupervisorDetail = (await rpc(otherSupervisor, 'get_department_work', [assignmentRequest])).requests[0]
+  assert.equal(otherSupervisorDetail.revision, assignmentRevision)
+  assert.equal(otherSupervisorDetail.visualCategoryWorkflow.approverId, supervisor)
+  assert.equal(otherSupervisorDetail.visualCategoryWorkflow.categories.banner.state, 'assignment')
+  assert.equal(otherSupervisorDetail.categoryAssignments.find(row => row.categoryId === 'banner').assigneeId, '')
+  const assignmentOnly = { role: 'assignment', result: null, entries: [], assignments: [], canAssignWorker: true }
+  assert.deepEqual(await review(otherSupervisor, 'banner', assignmentRequest), assignmentOnly)
+  assert.equal((await review(supervisor, 'banner', assignmentRequest)).canAssignWorker, true)
+  assert.equal((await review(ids.manager, 'banner', assignmentRequest)).canAssignWorker, false)
+  assert.equal((await review(ids.planner, 'banner', assignmentRequest)).canAssignWorker, false)
+  await rejected(() => review(otherSupervisor, 'missing', assignmentRequest))
+  for (const unauthorized of [ids.planner, ids.ordinary, ids.outsider, middle, ids.manager]) {
+    await rejected(() => assignmentAction(unauthorized, 'assign_worker', worker))
+  }
+  await rejected(() => review(ids.outsider, 'banner', assignmentRequest))
+  await rejected(() => assignmentAction(otherSupervisor, 'receipt', null, assignmentRevision, '', ''))
+  await assert.rejects(() => assignmentAction(otherSupervisor, 'assign_worker', ids.planner), { code: '22023' })
+  await assert.rejects(() => assignmentAction(otherSupervisor, 'assign_worker', ids.outsider), { code: '22023' })
+  await assert.rejects(() => assignmentAction(otherSupervisor, 'assign_worker', worker, assignmentRevision - 1), { code: '40001' })
+  await db.exec('reset role')
+  await db.query("update public.profiles set status='inactive' where id=any($1::uuid[])", [[supervisor, otherWorker]])
+  await rejected(() => assignmentAction(supervisor, 'assign_worker', worker))
+  await assert.rejects(() => assignmentAction(otherSupervisor, 'assign_worker', otherWorker), { code: '22023' })
+  await db.exec('reset role')
+  await db.query("update public.profiles set status='active' where id=any($1::uuid[])", [[supervisor, otherWorker]])
+
+  assignmentRevision = await assignmentAction(otherSupervisor, 'assign_worker', worker)
+  const assignedWithoutMiddle = await assignmentDetail()
+  assert.equal(assignedWithoutMiddle.visualCategoryWorkflow.approverId, supervisor)
+  assert.equal(assignedWithoutMiddle.visualCategoryWorkflow.receivedAt, undefined)
+  assert.equal(assignedWithoutMiddle.visualCategoryWorkflow.categories.banner.workerId, worker)
+  assert.deepEqual(assignedWithoutMiddle.categoryAssignments, missingMiddle.categoryAssignments)
+  assert.deepEqual(await review(otherSupervisor, 'banner', assignmentRequest), assignmentOnly)
+  assert.deepEqual(await rpc(otherSupervisor, 'list_visual_workflow_entries', [assignmentRequest, 'banner']), [])
+  const assignedNotices = await rpc(worker, 'list_my_visual_workflow_notices')
+  assert.ok(assignedNotices.some(row => row.requestId === assignmentRequest && row.categoryId === 'banner' && row.current))
+  const designatedNotices = await rpc(supervisor, 'list_my_visual_workflow_notices')
+  assert.ok(designatedNotices.some(row => row.requestId === assignmentRequest && row.kind === 'receipt' && row.current))
+
+  // Replacing the worker still works before a middle manager is assigned.
+  assignmentRevision = await assignmentAction(otherSupervisor, 'assign_worker', otherWorker)
+  assignmentRevision = await assignmentAction(supervisor, 'receipt', null, assignmentRevision, '', '')
+  assignmentRevision = await assignmentAction(otherWorker, 'submit', null, assignmentRevision, '검수할 결과')
+  assert.equal((await assignmentDetail()).visualCategoryWorkflow.categories.banner.state, 'middle_review')
+  await rejected(() => assignmentAction(otherSupervisor, 'assign_worker', worker))
+  await rejected(() => assignmentAction(otherSupervisor, 'middle_approve'))
+  await rejected(() => review(otherSupervisor, 'banner', assignmentRequest))
+  assignmentRevision = await rpc(ids.manager, 'assign_work_request_category', [assignmentRequest, 'banner', middle, assignmentRevision])
+  assert.equal((await assignmentDetail()).categoryAssignments.find(row => row.categoryId === 'banner').assigneeId, middle)
+  assignmentRevision = await assignmentAction(middle, 'middle_approve')
+  await rejected(() => assignmentAction(otherSupervisor, 'supervisor_approve'))
+  assignmentRevision = await assignmentAction(supervisor, 'supervisor_approve')
+  assert.equal((await assignmentDetail()).visualCategoryWorkflow.categories.banner.state, 'requester_review')
+  assignmentRevision = await assignmentAction(otherSupervisor, 'assign_worker', worker, assignmentRevision, '', 'video')
+  assignmentRevision = await assignmentAction(otherMiddle, 'assign_worker', otherWorker, assignmentRevision, '', 'video')
+  assert.equal((await assignmentDetail()).visualCategoryWorkflow.categories.video.workerId, otherWorker)
+
   await actor(ids.outsider)
   assert.equal((await db.query('select id from public.visual_workflow_notices')).rows.length, 0)
   await db.exec('reset role; set role anon')
@@ -603,7 +681,7 @@ try {
   await assert.rejects(() => db.query('select public.list_my_visual_workflow_notices()'), { code: '42501' })
   await assert.rejects(() => db.query('select public.set_visual_category_work_state($1,$2,$3,$4,$5)',
     [internal, 'banner', 'working', 1, crypto.randomUUID()]), { code: '42501' })
-  console.log('PASS Visual workflow: external and internal publishing, review and completion, worker activity, preserved notices, and scoped middle-manager backfill')
+  console.log('PASS Visual workflow: external and internal publishing, review and completion, worker activity, preserved notices, scoped middle-manager backfill, and supervisor assignment without expanded review access')
 } catch (error) {
   console.error({ message: error.message, code: error.code, detail: error.detail, where: error.where, stack: error.stack?.split('\n').slice(0, 7).join('\n') })
   process.exitCode = 1
