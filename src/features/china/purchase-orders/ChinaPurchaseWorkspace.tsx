@@ -268,7 +268,8 @@ function ChinaPurchaseActionDialog({ kind, audience, product, round, request, on
   return <dialog ref={dialog} aria-labelledby={titleId} onClose={onClose}
     className={cn(
       'rounded-xl border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/35',
-      complete ? 'w-[min(26rem,calc(100%-2rem))]' : 'fixed inset-0 m-auto max-h-[calc(100dvh_-_2rem)] w-[min(42rem,calc(100%_-_2rem))] flex-col open:flex',
+      complete ? 'fixed inset-0 m-auto h-fit max-h-[calc(100dvh_-_2rem)] w-[min(26rem,calc(100%_-_2rem))] overflow-y-auto'
+        : 'fixed inset-0 m-auto max-h-[calc(100dvh_-_2rem)] w-[min(42rem,calc(100%_-_2rem))] flex-col open:flex',
     )}>
     <div className={cn('flex shrink-0 items-center justify-between bg-primary px-4 text-primary-foreground', complete ? 'py-2' : 'py-3 sm:px-5')}>
       <h2 id={titleId} className="flex items-center gap-2 text-sm font-semibold">
