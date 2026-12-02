@@ -24,14 +24,14 @@ import { ChinaSampleOrderDetail, type ChinaSampleNoticeDetail } from './ChinaSam
 import { chinaSampleNoticesKey } from './use-china-sample-notices'
 import { chinaSampleRoundKey, type ChinaAssignedSampleOrder } from './work-order-types'
 import { ChinaPurchaseWorkspace } from './purchase-orders/ChinaPurchaseWorkspace'
-import { CHINA_PURCHASE_PREVIEW_AVAILABLE, CHINA_PURCHASE_PREVIEW_TABS, type ChinaPurchaseTab } from './purchase-orders/china-purchase-model'
+import { CHINA_PURCHASE_PREVIEW_AVAILABLE, CHINA_PURCHASE_TABS, type ChinaPurchaseTab } from './purchase-orders/china-purchase-model'
 
 type WorkTab = 'orders' | 'materials' | ChinaPurchaseTab
 
 const workTabs: FilterTab<WorkTab>[] = [
   { value: 'orders', label: '작업 지시서' },
   { value: 'materials', label: '자재요청' },
-  ...(CHINA_PURCHASE_PREVIEW_AVAILABLE ? CHINA_PURCHASE_PREVIEW_TABS : []),
+  ...CHINA_PURCHASE_TABS,
 ]
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
@@ -238,7 +238,7 @@ export function ChinaAssignedWorkOrders({ orders, brandById, accountId, sampleWo
       </table>
     </Card> : tab === 'materials' ? <ChinaMaterialRequests accountId={accountId} />
       : null}
-    {CHINA_PURCHASE_PREVIEW_AVAILABLE && <ChinaPurchaseWorkspace tab={tab === 'orders' || tab === 'materials' ? undefined : tab}
+    {(tab === 'outbound' || CHINA_PURCHASE_PREVIEW_AVAILABLE) && <ChinaPurchaseWorkspace tab={tab === 'orders' || tab === 'materials' ? undefined : tab}
       audience="worker" onRequestCountChange={setPurchaseRequestCount} onUnreadPurchaseCountChange={setUnreadPurchaseCount} />}
     {showDetail && <ChinaSampleOrderDetail key={noticeDetail?.id ?? selectedRound} notice={notice}
       loading={noticeDetail?.loading} loadError={noticeDetail?.loadError} retry={() => { void refreshOrders(); noticeDetail?.retry() }}

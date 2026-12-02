@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/input'
+import { usePagePreview } from '@/lib/company/page-preview-context'
 import { CHINA_DEPARTMENT_ID, verifiedDepartmentWorkParents, workDepartmentId } from '@/lib/company/workforce-management'
 import { chatDateKey, formatChatClock } from '@/lib/inbox/format'
 import { useAuth } from '@/lib/supabase/auth'
@@ -32,6 +33,7 @@ import {
   type ChinaPurchaseRound,
   type ChinaPurchaseTab,
 } from './china-purchase-model'
+import { useChinaOutboundCatalog, useChinaOutboundEditor } from './use-china-outbound-catalog'
 
 const emptyData: ChinaPurchaseData = { brands: [], folders: [], products: [], requests: [] }
 const emptyUnreadFolders: readonly string[] = []
@@ -66,6 +68,7 @@ type WorkspaceProps = {
 export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, onUnreadPurchaseCountChange }: WorkspaceProps) {
   const { profile, session } = useAuth()
   const workspaceActive = useWorkspaceTabActivity()
+  const pagePreview = usePagePreview()
   const [params] = useSearchParams()
   const preview = CHINA_PURCHASE_PREVIEW_AVAILABLE && params.get('purchasePreview') === '1'
   const today = preview ? previewDate : seoulDateFormat.format(new Date())
@@ -81,6 +84,10 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const data = preview ? previewState ?? emptyData : emptyData
   const unreadFolderIds = preview ? previewUnreadFolders ?? emptyUnreadFolders : emptyUnreadFolders
   const actorId = profile?.status === 'active' && session?.user.id === profile.id ? profile.id : undefined
+  const companyId = profile?.companyId ?? undefined
+  const liveOutbound = workspaceActive && tab === 'outbound' && !preview && !pagePreview?.active
+  const outboundCatalog = useChinaOutboundCatalog(companyId, actorId, liveOutbound)
+  const outboundEditor = useChinaOutboundEditor(companyId, actorId, liveOutbound)
   const departmentId = workDepartmentId(profile?.departmentId, verifiedDepartmentWorkParents(profile))
   const canChangeSettings = actorId && audience === 'manager' && departmentId !== CHINA_DEPARTMENT_ID
   const canComplete = actorId && audience === 'manager' && settings.completionHandlerIds.includes(actorId)
@@ -219,7 +226,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const canManage = canPreviewActions && audience === 'manager'
   const activeRequest = data.requests.find(request => request.roundId === selectedRound?.id)
 
-  if (!CHINA_PURCHASE_PREVIEW_AVAILABLE || !tab) return null
+  if (!tab || (tab !== 'outbound' && !CHINA_PURCHASE_PREVIEW_AVAILABLE)) return null
 
   const previewNotice = preview && <div className="mb-2 flex min-h-5 items-center gap-2">
     <Badge variant="muted">예시 데이터</Badge>
@@ -236,10 +243,12 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
         onOpenPhoto={product => select('photo', product)}
         onRequest={canManage ? (product, round) => select('request', product, round) : undefined}
         onComplete={canPreviewActions && canComplete ? (product, round) => select('complete', product, round) : undefined} />}
-      {tab === 'outbound' && <ChinaPurchaseOutboundView data={data} preview={preview} loading={preview && !previewState && !previewError} notice={previewNotice}>
-        <ChinaPurchaseDeliveryForm data={data} draft={delivery}
+      {tab === 'outbound' && <ChinaPurchaseOutboundView data={preview ? data : outboundCatalog.data ?? emptyData} preview={preview}
+        loading={preview ? !previewState && !previewError : outboundCatalog.loading} notice={previewNotice}
+        catalogError={outboundCatalog.error} editor={outboundEditor}>
+        {CHINA_PURCHASE_PREVIEW_AVAILABLE && <ChinaPurchaseDeliveryForm data={data} draft={delivery}
           referenceNumber={canPreviewActions ? 'DN-' + delivery.shippedOn.slice(2).replaceAll('-', '') + '-' + String(deliveryNumber).padStart(2, '0') : undefined}
-          onChange={changeDelivery} onRegister={canPreviewActions ? registerDelivery : undefined} message={deliveryMessage} />
+          onChange={changeDelivery} onRegister={canPreviewActions ? registerDelivery : undefined} message={deliveryMessage} />}
       </ChinaPurchaseOutboundView>}
       {tab === 'purchaseRequests' && <ChinaPurchaseRequests brands={data.brands} requests={openRequests} today={today}
         onSelect={canPreviewActions ? (product, round) => select('request', product, round) : undefined} />}

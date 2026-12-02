@@ -21,7 +21,7 @@ import { chinaAssigneeSampleCounts } from './china-assignee-sample-counts'
 import { classifyChinaSampleGroup } from './china-sample-overview'
 import type { WorkOrderGroup } from './work-order-types'
 import { ChinaPurchaseWorkspace } from './purchase-orders/ChinaPurchaseWorkspace'
-import { CHINA_PURCHASE_PREVIEW_AVAILABLE, CHINA_PURCHASE_PREVIEW_TABS, type ChinaPurchaseTab } from './purchase-orders/china-purchase-model'
+import { CHINA_PURCHASE_PREVIEW_AVAILABLE, CHINA_PURCHASE_TABS, type ChinaPurchaseTab } from './purchase-orders/china-purchase-model'
 
 type WorkTab = 'orders' | 'materials' | 'prices' | ChinaPurchaseTab
 const NEW_ASSIGNEE = 'new'
@@ -36,7 +36,7 @@ const workTabs: FilterTab<WorkTab>[] = [
   { value: 'orders', label: '작업 지시서' },
   { value: 'materials', label: '자재요청' },
   { value: 'prices', label: '단가요청' },
-  ...(CHINA_PURCHASE_PREVIEW_AVAILABLE ? CHINA_PURCHASE_PREVIEW_TABS : []),
+  ...CHINA_PURCHASE_TABS,
 ]
 
 export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived, sampleWorkflow, workOrderGroups, pendingAssignmentDraftIds, legacyPendingDraftIds, sampleNoticeId, priceDrafts, brandById }: {
@@ -267,7 +267,7 @@ export function ChinaWorkOrderTabs({ children, workloads, unchecked, unreceived,
         onRetry={retryPrices} onReply={replyPrice}
         onEdit={(requestId, colorId, value) => setPriceInputs(current => ({ ...current, [requestId]: { ...current[requestId], [colorId]: value } }))} /></>
       : null}
-    {CHINA_PURCHASE_PREVIEW_AVAILABLE && <ChinaPurchaseWorkspace tab={workTab === 'orders' || workTab === 'materials' || workTab === 'prices' ? undefined : workTab}
+    {(workTab === 'outbound' || CHINA_PURCHASE_PREVIEW_AVAILABLE) && <ChinaPurchaseWorkspace tab={workTab === 'orders' || workTab === 'materials' || workTab === 'prices' ? undefined : workTab}
       audience="manager" onRequestCountChange={setPurchaseRequestCount} onUnreadPurchaseCountChange={setUnreadPurchaseCount} />}
   </>
 }

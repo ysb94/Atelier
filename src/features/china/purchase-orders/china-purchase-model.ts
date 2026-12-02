@@ -1,12 +1,15 @@
+import type { ChinaOutboundBoxQuantities } from '@/lib/supabase/china-outbound-purchases'
+
 export type ChinaPurchaseTab = 'purchase' | 'outbound' | 'purchaseRequests'
 export type ChinaPurchaseAudience = 'manager' | 'worker'
 
 export const CHINA_PURCHASE_PREVIEW_AVAILABLE = import.meta.env?.DEV === true
-export const CHINA_PURCHASE_PREVIEW_TABS: readonly { value: ChinaPurchaseTab; label: string }[] = [
+export const CHINA_PURCHASE_TABS = ([
   { value: 'purchase', label: '발주서' },
   { value: 'outbound', label: '출고작업' },
   { value: 'purchaseRequests', label: '확인요청' },
-]
+] satisfies { value: ChinaPurchaseTab; label: string }[])
+  .filter(tab => CHINA_PURCHASE_PREVIEW_AVAILABLE || tab.value === 'outbound')
 
 export type ChinaPurchaseBrand = {
   id: string
@@ -48,6 +51,10 @@ export type ChinaPurchaseProduct = {
   sku: string
   name: string
   imageUrl?: string
+  chineseName?: string
+  boxQuantities?: ChinaOutboundBoxQuantities
+  factoryIds?: readonly string[]
+  settingsRevision?: string | null
   rounds: readonly ChinaPurchaseRound[]
 }
 
