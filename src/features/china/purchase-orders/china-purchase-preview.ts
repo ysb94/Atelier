@@ -18,8 +18,8 @@ export const purchasePreviewData: ChinaPurchaseData = {
   brands: [
     { id: 'mas', code: 'MAS', name: 'Masmarulez', tone: 'mas' },
     { id: 'nee', code: 'NEE', name: 'Neeoru', tone: 'nee' },
-    { id: 'voy', code: 'VOY', name: 'VOY', tone: 'voy' },
-    { id: 'kb', code: 'KB', name: 'Kind black', tone: 'kb' },
+    { id: 'voy', code: 'VOY', name: 'Voyatton', tone: 'voy' },
+    { id: 'kb', code: 'KB', name: 'KinkBlack', tone: 'kb' },
   ],
   folders: [
     { id: 'season-27', name: '27 SS', brandId: 'voy', openedOn: '2027-02-10', plannedProductCount: 20 },
@@ -39,13 +39,13 @@ export const purchasePreviewData: ChinaPurchaseData = {
       round('mas-0522-3', 3, '2026-11-08', 2000, 'mas-26'),
       round('mas-0522-4', 4, '2026-11-27', 3300, 'mas-26'),
     ] },
-    { id: 'nee-0834', brandId: 'nee', sku: 'M0834', name: '데일리 스트링 파우치 [블랙]', rounds: [
+    { id: 'nee-0834', brandId: 'nee', sku: 'N0834', name: '데일리 스트링 파우치 [블랙]', rounds: [
       round('nee-0834-1', 1, '2026-09-29', 3000, 'nee-25', [
         { id: 'nee-delivery-1', shippedOn: '2026-11-25', quantity: 2000 },
       ]),
       round('nee-0834-2', 2, '2026-10-15', 3000, 'nee-25'),
     ] },
-    { id: 'voy-1046', brandId: 'voy', sku: 'M1046', name: '라이트 트래블 토트 [샌드]', rounds: [
+    { id: 'voy-1046', brandId: 'voy', sku: 'V1046', name: '라이트 트래블 토트 [샌드]', rounds: [
       round('voy-1046-1', 1, '2026-10-04', 3300, 'season-27', [], 'planning'),
       round('voy-1046-2', 2, '2026-11-08', 3000, 'season-26'),
     ] },

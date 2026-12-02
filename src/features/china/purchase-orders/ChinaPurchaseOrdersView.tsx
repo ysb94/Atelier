@@ -176,7 +176,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, 
               <Button key={brand.id} type="button" variant="ghost" className="china-po-brand" data-tone={brand.tone} aria-label={brand.name} title={brand.name} aria-pressed={activeBrand?.id === brand.id} onClick={() => setBrandId(brand.id)}>{brand.code}</Button>
             ))}
           </div>
-          <Input type="search" aria-label="M번호 또는 상품명 검색" placeholder="M번호 · 상품명 검색" value={search} onChange={event => setSearch(event.target.value)} />
+          <Input type="search" aria-label="품번 또는 상품명 검색" placeholder="품번 · 상품명 검색" value={search} onChange={event => setSearch(event.target.value)} />
         </div>
       )}
 
@@ -197,7 +197,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, onOpenHistory, 
                 </>}
                 <span role="columnheader">Photo</span>
                 <div role="columnheader" aria-sort={sort.key === 'sku' ? (sort.descending ? 'descending' : 'ascending') : 'none'}>
-                  <Button type="button" variant="ghost" aria-label="M번호 정렬" onClick={() => { setNewFirst(false); setSort(previous => ({ key: 'sku', descending: previous.key === 'sku' && !previous.descending })) }}><Menu size={11} /></Button>
+                  <Button type="button" variant="ghost" aria-label="품번 정렬" onClick={() => { setNewFirst(false); setSort(previous => ({ key: 'sku', descending: previous.key === 'sku' && !previous.descending })) }}><Menu size={11} /></Button>
                 </div>
                 <span role="columnheader">Product Name</span>
                 <span role="columnheader">남은 수량</span>
