@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { EmployeeDirectoryColumns } from '@/components/ui/employee-directory-columns'
 import { Input } from '@/components/ui/input'
 import { useChatDirectory } from '@/features/chat/use-chat'
+import { useDepartmentDisplayNameResolver } from '@/lib/company/use-department-display-name'
+import { useAuth } from '@/lib/supabase/auth'
 
 export function ChinaWorkHeader() {
   return <PageHeader title="중국 업무" description="같은 상품의 샘플 회차를 한 묶음으로 표시합니다. 발송하면 기획안 회차에 발송일이 남습니다." />
@@ -40,16 +42,28 @@ export function ChinaWorkSettingsButton(props: SettingsProps) {
 }
 
 function ChinaWorkSettingsDialog({ actorId, settings, onSave, onClose }: SettingsProps & { onClose: () => void }) {
+  const { profile, session } = useAuth()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const [scope, setScope] = useState<keyof ChinaPurchaseSettings>('recipientIds')
   const [selection, setSelection] = useState(settings)
   const [search, setSearch] = useState('')
   const directory = useChatDirectory(true, { actorId, retry: false })
-  const people = directory.data ?? []
+  const resolveDepartmentName = useDepartmentDisplayNameResolver(false)
+  const self = profile?.status === 'active' && profile.id === actorId && session?.user.id === actorId ? profile : null
+  const directoryPeople = directory.data ?? []
+  const people = self && !directoryPeople.some(person => person.profileId === self.id)
+    ? [{
+      profileId: self.id,
+      displayName: self.displayName?.trim() || '이름 없음',
+      departmentName: resolveDepartmentName(self.departmentName || self.departmentId),
+      position: self.position,
+    }, ...directoryPeople]
+    : directoryPeople
   const selected = people.filter(person => selection[scope].includes(person.profileId))
   const searchTerm = search.trim().toLocaleLowerCase()
-  const filtered = people.filter(person => [person.displayName, person.departmentName, person.position]
+  const personName = (person: (typeof people)[number]) => person.profileId === self?.id ? `${person.displayName} (본인)` : person.displayName
+  const filtered = people.filter(person => [personName(person), person.departmentName, person.position]
     .some(value => value?.toLocaleLowerCase().includes(searchTerm)))
 
   function togglePerson(id: string) {
@@ -111,9 +125,9 @@ function ChinaWorkSettingsDialog({ actorId, settings, onSave, onClose }: Setting
               {selected.length ? <ul className="flex flex-wrap gap-2">
                 {selected.map(person => <li key={person.profileId}>
                   <Badge className="gap-1 pr-1">
-                    {person.displayName}
+                    {personName(person)}
                     <Button type="button" variant="ghost" size="icon" className="size-5 rounded-full text-current"
-                      aria-label={`${person.displayName} 선택 해제`} onClick={() => togglePerson(person.profileId)}><X className="size-3" aria-hidden="true" /></Button>
+                      aria-label={`${personName(person)} 선택 해제`} onClick={() => togglePerson(person.profileId)}><X className="size-3" aria-hidden="true" /></Button>
                   </Badge>
                 </li>)}
               </ul> : <p className="text-sm text-muted-foreground">선택한 직원이 없습니다.</p>}
@@ -121,7 +135,7 @@ function ChinaWorkSettingsDialog({ actorId, settings, onSave, onClose }: Setting
             <Input type="search" aria-label="직원 검색" placeholder="직원 이름 또는 부서 검색" value={search} onChange={event => setSearch(event.target.value)} />
             <div className="rounded-md border border-border p-2">
               {filtered.length ? <EmployeeDirectoryColumns
-                people={filtered.map(person => ({ id: person.profileId, name: person.displayName, department: person.departmentName, position: person.position }))}
+                people={filtered.map(person => ({ id: person.profileId, name: personName(person), department: person.departmentName, position: person.position }))}
                 isSelected={id => selection[scope].includes(id)} onSelect={togglePerson} className="max-h-[35dvh] overflow-y-auto" />
                 : <p className="py-3 text-center text-sm text-muted-foreground">일치하는 직원이 없습니다.</p>}
             </div>
