@@ -43,7 +43,7 @@ export function inVisualDepartmentWorkStage(row: Pick<DepartmentWork, 'status' |
   return stage === 'all' ? inDepartmentWorkStage(row.status, stage) : visualWorkStatusesForRequest(row.status, row.visualCategoryStates).some(status => status === stage)
 }
 export function needsVisualReceipt(row: Pick<DepartmentWork, 'status' | 'visualReceiptPending' | 'visualCategoryReview'>) {
-  // The first version of the workflow summary omitted receipt state. A new workflow stays requested until receipt.
+  // A missing flag is possible on older servers. An explicit false takes precedence over the request status.
   return row.visualReceiptPending ?? (row.visualCategoryReview != null && row.status === 'requested')
 }
 export function filterDepartmentWork(rows: DepartmentWork[], filters: WorkFilters, search: string, assignmentKey: 'assigneeIds' | 'visualMiddleManagerIds' = 'assigneeIds', deleted = false, stage: DepartmentWorkStage = 'all') {

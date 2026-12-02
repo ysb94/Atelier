@@ -55,7 +55,7 @@ export function VisualCategoryWorkflowPanel({
   const isMiddle = !requesterOnly && Boolean(viewerId && category.assignment?.assigneeId === viewerId && members.some(member => member.id === viewerId))
   const isWorker = !requesterOnly && Boolean(viewerId && step.workerId === viewerId && members.some(member => member.id === viewerId))
   const isRequester = request.requesterId === viewerId
-  const received = Boolean(workflow.receivedAt)
+  const receiptPending = workflow.receiptRequired !== false && !workflow.receivedAt
   const { state } = step
   const historyAllowed = canManage || canSupervise || isMiddle || isWorker || isRequester
   const supervisorAssignmentCandidate = valid && supervisorAssignmentView && !closed && supervisors.includes(viewerId)
@@ -69,7 +69,7 @@ export function VisualCategoryWorkflowPanel({
   const canAssignAsSupervisor = supervisorAssignmentCandidate && history.data?.canAssignWorker === true
   const canViewHistory = historyAllowed && history.data?.role !== 'assignment'
   const reviewRounds = history.data?.reviewRounds === true
-  const workReady = received || reviewRounds
+  const workReady = !receiptPending || reviewRounds
   const [note, setNote] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const hasResultFiles = reviewRounds && files.length > 0
@@ -99,7 +99,7 @@ export function VisualCategoryWorkflowPanel({
   const canSubmit = workReady && state === 'working' && workState === 'working' && isWorker
   const canForwardToMiddle = workReady && state === 'supervisor_revision' && canSupervise
   const canForwardToWorker = workReady && state === 'middle_revision' && isMiddle
-  const showSupervisorConfirmation = !received && !closed && canSupervise
+  const showSupervisorConfirmation = receiptPending && !closed && canSupervise
   const showMiddleConfirmation = !closed && isMiddle && state === 'assignment'
   const canReassignWorker = workReady && isMiddle && state === 'working'
   const canAssignWorker = canAssignAsSupervisor || canReassignWorker || (showMiddleConfirmation && workReady)
@@ -116,7 +116,7 @@ export function VisualCategoryWorkflowPanel({
     ? publicResult?.id === step.resultId && publicResult
     : history.data?.entries.find(item => item.id === step.resultId)
   const seen = useReadVisualWorkflowNotices(request.id, category.id, request.revision,
-    valid && canViewHistory && (history.isSuccess || (!received && state === 'assignment'))
+    valid && canViewHistory && (history.isSuccess || (receiptPending && state === 'assignment'))
       && (!isRequester || state !== 'requester_review' || Boolean(currentResult)))
   const confirmed = Object.values(workflow.categories).filter(item => item.state === 'confirmed').length
   const total = Object.keys(workflow.categories).length
@@ -271,8 +271,8 @@ export function VisualCategoryWorkflowPanel({
           <Textarea rows={2} maxLength={2000} value={note} disabled={!changeable} onChange={event => setNote(event.target.value)} />
         </label>}
       </div>}
-      {historyAllowed && history.isPending && received && <p role="status" className="text-sm text-muted-foreground">분류 기록을 불러오는 중입니다.</p>}
-      {historyAllowed && history.isError && (received || (history.error as Error & { cause?: { code?: string } }).cause?.code !== '42501') && <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">분류 기록을 불러오지 못했습니다.
+      {historyAllowed && history.isPending && !receiptPending && <p role="status" className="text-sm text-muted-foreground">분류 기록을 불러오는 중입니다.</p>}
+      {historyAllowed && history.isError && (!receiptPending || (history.error as Error & { cause?: { code?: string } }).cause?.code !== '42501') && <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger">분류 기록을 불러오지 못했습니다.
         <Button type="button" variant="outline" size="sm" onClick={() => void history.refetch()}>기록 다시 조회</Button>
       </p>}
       {canViewHistory && history.data && <VisualWorkflowHistory step={step} feedbackHost={feedbackHost} review={requesterOnly
@@ -316,8 +316,8 @@ export function VisualCategoryWorkflowPanel({
   </Card>
   return <>
     <WorkspaceFeedback
-      loading={saving ? '분류 업무를 저장하는 중입니다.' : historyAllowed && received && history.isLoading && '분류 기록을 불러오는 중입니다.'}
-      error={saveError || (historyAllowed && received && history.isLoadingError && '분류 기록을 불러오지 못했습니다. 다시 조회해 주세요.')}
+      loading={saving ? '분류 업무를 저장하는 중입니다.' : historyAllowed && !receiptPending && history.isLoading && '분류 기록을 불러오는 중입니다.'}
+      error={saveError || (historyAllowed && !receiptPending && history.isLoadingError && '분류 기록을 불러오지 못했습니다. 다시 조회해 주세요.')}
       onRetry={saveError ? () => { setSaveError(''); void refresh() } : () => { void history.refetch() }}
     />
     {progress}

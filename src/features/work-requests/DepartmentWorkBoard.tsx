@@ -139,18 +139,28 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
   const unassignedLabel = visual ? '미지정' : '미정'
   const hasAssignmentSummary = !visual || rows.some(row => row.visualMiddleManagerIds != null)
   const names = useMemo(() => new Map(directoryMembers.map(member => [member.id, member.displayName?.trim() || '기존 직원'])), [directoryMembers])
-  const scope = (!visual && selectedScope === 'deleted') || (!supervisor && (selectedScope === 'receipt' || selectedScope === 'final')) ? 'team' : selectedScope
-  const showSupervisorColumn = visual && scope !== 'team'
-  const columnWidths = visual
-    ? showSupervisorColumn ? [24, 10, 11, 11, 8, 11, 8, 8, 9] : [28, 11, 12, 9, 12, 9, 9, 10]
-    : [34, 11, 12, 11, 10, 10, 12]
-  const tableWidth = showSupervisorColumn ? 'min-w-[1180px]' : visual ? 'min-w-[1050px]' : 'min-w-[1000px]'
   const active = rows.filter(row => inDepartmentWorkStage(row.status, 'all'))
   const supervisorRows = supervisor ? active.filter(row => {
     const approver = visualSummaryApprover(row, activeSupervisorIds)
     return !approver || approver === actor
   }) : emptyList<DepartmentWork>()
   const receiptQueue = supervisorRows.filter(needsVisualReceipt)
+  const receiptQueueEmpty = query.data != null && receiptQueue.length === 0
+  const scopeUnavailable = (!visual && selectedScope === 'deleted') ||
+    (selectedScope === 'receipt' && (!supervisor || receiptQueueEmpty)) ||
+    (selectedScope === 'final' && !supervisor)
+  const scope = scopeUnavailable ? 'team' : selectedScope
+  useEffect(() => {
+    if (selectedScope !== 'receipt' || !receiptQueueEmpty) return
+    setScope('team')
+    setStage('all')
+    setFilters(current => ({ ...current, status: [] }))
+  }, [selectedScope, receiptQueueEmpty])
+  const showSupervisorColumn = visual && scope !== 'team'
+  const columnWidths = visual
+    ? showSupervisorColumn ? [24, 10, 11, 11, 8, 11, 8, 8, 9] : [28, 11, 12, 9, 12, 9, 9, 10]
+    : [34, 11, 12, 11, 10, 10, 12]
+  const tableWidth = showSupervisorColumn ? 'min-w-[1180px]' : visual ? 'min-w-[1050px]' : 'min-w-[1000px]'
   const finalQueue = supervisorRows.filter(row => row.visualCategoryReview?.pending ?? visualFinalPending(row))
   const pendingSupervisorIds = new Set([...receiptQueue, ...finalQueue].map(row => row.id))
   const myRows = regularRows.filter(row => inDepartmentWorkScope(row, 'mine', actor) || pendingSupervisorIds.has(row.id))
@@ -220,7 +230,7 @@ export function DepartmentWorkBoard({ owner, activeSupervisorIds, finalApprovalE
         { value: 'mine', label: '내 업무', count: myRows.filter(row => inDepartmentWorkStage(row.status, 'all')).length },
         { value: 'team', label: '팀 업무', count: active.length },
         ...(supervisor ? [
-          { value: 'receipt' as const, label: '총괄 확인 대기', count: receiptQueue.length },
+          ...(receiptQueue.length ? [{ value: 'receipt' as const, label: '총괄 확인 대기', count: receiptQueue.length }] : []),
           { value: 'final' as const, label: '최종 승인 대기', count: finalQueue.length },
         ] : []),
         ...(visual ? [{ value: 'deleted' as const, label: '삭제 이력', count: deletedRows.length }] : []),

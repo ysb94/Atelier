@@ -718,6 +718,15 @@ try {
   assert.equal(oldPendingDetail.visualCategoryWorkflow.categories.banner.state, 'requester_review')
   assert.ok((await requestNotices(worker, oldPending.id)).some(row => row.current && row.kind === 'requester_review'))
 
+  const oldReceipt = await publishVisual(ids.planner, 'request')
+  const oldReceiptDetail = await oldReceipt.detail()
+  const oldReceiptNotices = await requestNotices(supervisor, oldReceipt.id)
+  assert.ok(oldReceiptNotices.some(row => row.kind === 'receipt' && row.current))
+  const classicReceiptId = crypto.randomUUID()
+  const classicDraft = await rpc(ids.planner, 'begin_work_request', [classicReceiptId, 'design'])
+  const classicRevision = await rpc(ids.planner, 'save_work_request',
+    [classicReceiptId, classicDraft, { values, status: 'requested' }, crypto.randomUUID()])
+
   const boardBefore = await rpc(supervisor, 'list_department_work', ['design'])
   const createOtherDepartmentWork = async () => {
     const id = crypto.randomUUID()
@@ -728,11 +737,39 @@ try {
   const mdWork = await createOtherDepartmentWork()
   const mdBoardBefore = await rpc(ids.md, 'list_department_work', ['md'])
   await db.exec('reset role')
+  const skipReceiptMigration = await readSql('supabase/migrations/20261202133000_visual_skip_initial_receipt.sql')
+  const receiptSignatures = [
+    ...statusCompletionSignatures, 'app.publish_visual_category_work(uuid,bigint,jsonb,uuid)', 'app.visual_workflow_targets(public.work_requests)',
+  ]
+  const receiptFunctionGrants = async () => (await db.query(`select oid,proowner,proacl,prosecdef,proconfig
+    from pg_proc where oid in (select signature::regprocedure from unnest($1::text[]) signatures(signature)) order by oid`,
+  [receiptSignatures])).rows
+  const priorReceiptGrants = await receiptFunctionGrants()
+  await db.exec('begin')
+  await db.exec(skipReceiptMigration)
+  assert.deepEqual(await receiptFunctionGrants(), priorReceiptGrants)
+  const preCompletionPublication = await publishVisual(ids.planner, 'request')
+  assert.equal((await preCompletionPublication.detail()).visualCategoryWorkflow.receiptRequired, false)
+  await db.exec('savepoint prior_approval_receipt_guard')
+  await rejected(() => preCompletionPublication.apply(supervisor, '', 'receipt'))
+  await db.exec('rollback to savepoint prior_approval_receipt_guard; release savepoint prior_approval_receipt_guard')
+  await preCompletionPublication.apply(middle, 'banner', 'assign_worker', { person: worker })
+  await preCompletionPublication.apply(worker, 'banner', 'submit', { note: '공유 DB 기존 최종 승인 경로' })
+  await preCompletionPublication.apply(middle, 'banner', 'middle_approve')
+  await preCompletionPublication.apply(supervisor, 'banner', 'supervisor_approve')
+  const preCompletionFlow = (await preCompletionPublication.detail()).visualCategoryWorkflow
+  assert.equal(preCompletionFlow.categories.banner.state, 'requester_review')
+  assert.equal(preCompletionFlow.receivedAt, undefined)
+  assert.equal(preCompletionFlow.approverId, supervisor)
+  await db.exec('reset role')
+  await db.exec('rollback')
   const beforeCompletionWithAssignment = await statusCompletionFunctions()
   await db.exec(statusCompletionMigration)
   const afterCompletionWithAssignment = await statusCompletionFunctions()
   assert.deepEqual(statusCompletionGrants(afterCompletionWithAssignment), statusCompletionGrants(beforeCompletionWithAssignment))
   assert.ok(afterCompletionWithAssignment.some(row => row.definition.includes('not coalesce(actor=any(supervisors),false)')))
+  await db.exec(skipReceiptMigration)
+  assert.deepEqual(await receiptFunctionGrants(), priorReceiptGrants)
 
   const boardRows = () => rpc(supervisor, 'list_department_work', ['design'])
   const withoutCategoryStates = rows => rows.map(({ visualCategoryStates: _states, ...existing }) => existing)
@@ -742,6 +779,20 @@ try {
   const mdBoardAfter = await rpc(ids.md, 'list_department_work', ['md'])
   assert.equal(mdBoardAfter.find(row => row.id === mdWork).visualCategoryStates, null)
   assert.deepEqual(withoutCategoryStates(mdBoardAfter), mdBoardBefore)
+  assert.equal((await boardRows()).find(row => row.id === oldReceipt.id).visualReceiptPending, true)
+  assert.equal((await boardRows()).find(row => row.id === classicReceiptId).visualReceiptPending, true)
+  assert.deepEqual(await oldReceipt.detail(), oldReceiptDetail)
+  assert.deepEqual(await requestNotices(supervisor, oldReceipt.id), oldReceiptNotices)
+  await oldReceipt.apply(supervisor, '', 'receipt')
+  const receivedOldFlow = (await oldReceipt.detail()).visualCategoryWorkflow
+  assert.ok(receivedOldFlow.receivedAt)
+  assert.equal(receivedOldFlow.receiptRequired, undefined)
+  await rpc(supervisor, 'change_visual_category_work', [
+    classicReceiptId, '', classicRevision, 'receipt', null, '', '', crypto.randomUUID(),
+  ])
+  const receivedClassic = (await rpc(ids.planner, 'get_department_work', [classicReceiptId])).requests[0]
+  assert.ok(receivedClassic.visualCategoryWorkflow.receivedAt)
+  assert.equal(receivedClassic.visualCategoryWorkflow.receiptRequired, undefined)
   for (const unauthorized of [ids.ordinary, ids.outsider, ids.md]) {
     await rejected(() => rpc(unauthorized, 'list_department_work', ['design']))
   }
@@ -751,9 +802,19 @@ try {
   assert.equal((await requestNotices(worker, oldPending.id)).some(row => row.current && row.kind === 'requester_review'), false)
 
   const direct = await publishVisual(worker, 'internal')
+  assert.equal((await direct.detail()).visualCategoryWorkflow.receiptRequired, false)
+  assert.equal((await direct.detail()).visualCategoryWorkflow.receivedAt, undefined)
+  assert.equal((await boardRows()).find(row => row.id === direct.id).visualReceiptPending, false)
+  for (const candidate of [supervisor, otherSupervisor]) {
+    assert.equal((await requestNotices(candidate, direct.id)).some(row => row.kind === 'receipt'), false)
+    await rejected(() => direct.apply(candidate, '', 'receipt'))
+  }
+  assert.ok((await requestNotices(middle, direct.id)).some(row => row.categoryId === 'banner' && row.current && row.kind === 'registered'))
   assert.deepEqual(await rowState(direct.id), [{ state: 'assignment' }, { state: 'assignment' }])
-  await direct.apply(supervisor, '', 'receipt')
+  await direct.apply(ids.manager, '', 'assign_supervisor', { person: supervisor })
+  assert.equal((await requestNotices(supervisor, direct.id)).some(row => row.kind === 'receipt'), false)
   await direct.apply(middle, 'banner', 'assign_worker', { person: otherWorker })
+  assert.ok((await requestNotices(otherWorker, direct.id)).some(row => row.categoryId === 'banner' && row.current && row.kind === 'working'))
   assert.deepEqual(await rowState(direct.id), [{ state: 'working', workState: 'queued' }, { state: 'assignment' }])
   await direct.activity(otherWorker, 'banner', 'working')
   await direct.activity(middle, 'banner', 'paused')
@@ -773,6 +834,7 @@ try {
   await upload(otherWorker, finalFile)
   await direct.apply(otherWorker, 'banner', 'submit', { command: finalResult })
   await direct.apply(middle, 'banner', 'middle_approve')
+  assert.ok((await requestNotices(supervisor, direct.id)).some(row => row.categoryId === 'banner' && row.current && row.kind === 'supervisor_review'))
   await rejected(() => direct.apply(otherSupervisor, 'banner', 'supervisor_approve'))
   await db.exec('reset role')
   await db.query("insert into public.work_request_time_entries(request_id,profile_id,accumulated_ms,mounted_at) values($1,$2,100,clock_timestamp()-interval '2 seconds')", [direct.id, otherWorker])
@@ -801,6 +863,9 @@ try {
   assert.equal(completedInternal.status, 'completed')
   assert.ok(completedInternal.completedAt)
   assert.ok(Object.values(completedInternal.visualCategoryWorkflow.categories).every(step => step.state === 'confirmed'))
+  assert.equal(completedInternal.visualCategoryWorkflow.receiptRequired, false)
+  assert.equal(completedInternal.visualCategoryWorkflow.receivedAt, undefined)
+  assert.equal(completedInternal.visualCategoryWorkflow.approverId, supervisor)
   const closedTimer = await timer()
   assert.equal(closedTimer.mounted_at, null)
   assert.ok(Number(closedTimer.accumulated_ms) >= 2100)
@@ -832,7 +897,9 @@ try {
   assert.equal((await requestNotices(ids.planner, assignmentRequest)).some(row => row.current), false)
 
   const externalDirect = await publishVisual(ids.planner, 'request')
-  await externalDirect.apply(supervisor, '', 'receipt')
+  assert.equal((await externalDirect.detail()).visualCategoryWorkflow.receiptRequired, false)
+  assert.equal((await boardRows()).find(row => row.id === externalDirect.id).visualReceiptPending, false)
+  await rejected(() => externalDirect.apply(supervisor, '', 'receipt'))
   await externalDirect.apply(middle, 'banner', 'assign_worker', { person: worker })
   const externalResult = crypto.randomUUID()
   const externalFile = (await rpc(worker, 'reserve_visual_work_result_files', [externalDirect.id, 'banner', externalResult, fileSpec])).files[0].path
@@ -858,6 +925,10 @@ try {
   const completedExternal = await externalDirect.detail()
   assert.equal(completedExternal.status, 'completed')
   assert.ok(completedExternal.completedAt)
+  assert.equal(completedExternal.visualCategoryWorkflow.receiptRequired, false)
+  assert.equal(completedExternal.visualCategoryWorkflow.receivedAt, undefined)
+  assert.equal(completedExternal.visualCategoryWorkflow.approverId, supervisor)
+  assert.equal((await requestNotices(supervisor, externalDirect.id)).some(row => row.kind === 'receipt'), false)
   assert.equal((await requestNotices(ids.planner, externalDirect.id)).some(row => row.kind === 'requester_review'), false)
   assert.equal(await canReadFile(ids.planner, externalFile), true)
 
@@ -870,7 +941,7 @@ try {
   await assert.rejects(() => db.query("select public.list_department_work('design')"), { code: '42501' })
   await assert.rejects(() => db.query('select public.set_visual_category_work_state($1,$2,$3,$4,$5)',
     [internal, 'banner', 'working', 1, crypto.randomUUID()]), { code: '42501' })
-  console.log('PASS Visual workflow: scoped assignments, direct internal and external completion, preserved legacy review, notifications, attachments, timers and minimal department status')
+  console.log('PASS Visual workflow: new publications skip receipt, prior receipt and review preserved, scoped assignments, final completion, notifications, attachments, timers and department status')
 } catch (error) {
   console.error({ message: error.message, code: error.code, detail: error.detail, where: error.where, stack: error.stack?.split('\n').slice(0, 7).join('\n') })
   process.exitCode = 1

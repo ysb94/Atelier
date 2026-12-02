@@ -25,6 +25,7 @@ export type VisualCategoryStep = {
 export type VisualCategoryWorkflow = {
   approverId?: string
   receivedAt?: string
+  receiptRequired?: boolean
   legacyReceiptPending?: true
   categories: Record<string, VisualCategoryStep>
 }
