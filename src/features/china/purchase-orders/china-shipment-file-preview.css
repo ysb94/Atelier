@@ -63,8 +63,8 @@
 .shipment-file-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--shipment-table-font); }
 .shipment-file-catalog-table { min-width: 430px; }
 .shipment-file-lines-sheet {
-  --shipment-quantity-width: 48%;
-  min-width: 600px;
+  --shipment-quantity-width: 54%;
+  min-width: 670px;
   min-height: calc(var(--shipment-sheet-height) - 2px);
   background: linear-gradient(to left,
     transparent calc(var(--shipment-quantity-width) - 7px),
@@ -110,10 +110,12 @@
 .shipment-file-catalog-table th:nth-child(6) { width: clamp(63px, 4.4cqi, 98px); }
 .shipment-file-catalog-table thead th:nth-child(6) { padding-inline: 2px; white-space: nowrap; }
 .shipment-file-catalog-table th:nth-child(7) { width: clamp(52px, 3.5cqi, 82px); }
-.shipment-file-lines th:nth-child(5) { width: 12%; }
-.shipment-file-lines th:nth-child(6), .shipment-file-lines th:nth-child(7), .shipment-file-lines th:nth-child(8) { width: 10%; }
-.shipment-file-lines th:nth-child(9) { width: 6%; }
-.shipment-file-lines thead .shipment-file-divider { border-left: 7px solid var(--color-background); }
+.shipment-file-lines th:nth-child(5), .shipment-file-lines th:nth-child(8) { width: 10%; }
+.shipment-file-lines th:nth-child(6) { width: 8%; }
+.shipment-file-lines th:nth-child(7) { width: 7%; }
+.shipment-file-lines th:nth-child(9) { width: 13%; }
+.shipment-file-lines th:nth-child(10) { width: 6%; }
+.shipment-file-lines thead .shipment-file-divider { padding-inline: 2px; border-left: 7px solid var(--color-background); white-space: nowrap; }
 .shipment-file-lines tfoot td { height: 49px; }
 .shipment-file-manual-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px; max-width: 340px; margin-inline: auto; }
 .shipment-file-manual-entry input { min-width: 0; height: var(--shipment-control-height); font-size: var(--shipment-control-font); }
@@ -122,6 +124,7 @@
 .shipment-file-lines .shipment-file-status-cell { padding-inline: 2px; }
 .shipment-file-quantity-status { display: grid; justify-items: center; gap: 2px; font-size: var(--shipment-control-font); line-height: 1.15; overflow-wrap: anywhere; }
 .shipment-file-lines tbody .shipment-file-quantity-total { padding-inline: 2px; border-right: 1px solid var(--color-border); color: var(--color-foreground); }
+.shipment-file-lines tbody .shipment-file-sd { padding-inline: 2px; border-right: 1px solid var(--color-border); font-size: var(--shipment-control-font); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .shipment-file-quantity-result { display: flex; align-items: center; justify-content: center; gap: 3px; overflow-wrap: anywhere; }
 .shipment-file-quantity-result strong { min-width: 0; }
 .shipment-file-quantity-result .shipment-file-add-pack { width: 20px; height: 20px; padding: 0; flex: none; }

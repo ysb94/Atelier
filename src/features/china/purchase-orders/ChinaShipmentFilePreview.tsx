@@ -24,11 +24,10 @@ function positiveSafeInteger(value: string) {
 }
 
 function packTotals(pack: Pack) {
-  const unitsPerBox = positiveSafeInteger(pack.perBox)
+  const perBox = positiveSafeInteger(pack.perBox)
   const boxes = positiveSafeInteger(pack.boxCount)
-  if (unitsPerBox === null || boxes === null) return null
-  const units = unitsPerBox * boxes
-  return Number.isSafeInteger(units) ? { units, boxes } : null
+  const units = perBox === null || boxes === null ? null : perBox * boxes
+  return { perBox, boxes, units: units !== null && Number.isSafeInteger(units) ? units : null }
 }
 
 function additionalPacksFor({ additionalPacks, secondPack }: Line) {
@@ -42,7 +41,7 @@ function lineTotals(line: Line) {
   let boxes = 0n
   let valid = true
   for (const { pack, totals } of packs) {
-    if (totals) {
+    if (totals.units !== null && totals.boxes !== null) {
       units += BigInt(totals.units)
       boxes += BigInt(totals.boxes)
     } else if (pack.perBox || pack.boxCount) {
@@ -81,10 +80,11 @@ function ShipmentQuantityStatus({ remaining, complete }: { remaining: bigint | n
   </div>
 }
 
-function ShipmentPackCells({ itemLabel, pack, units, rowNumber, onEdit, onAdd }: {
+function ShipmentPackCells({ itemLabel, pack, units, sdRange, rowNumber, onEdit, onAdd }: {
   itemLabel: string
   pack: Pack
-  units?: number
+  units: number | null
+  sdRange?: string
   rowNumber: number
   onEdit: (field: keyof Pack, value: string) => void
   onAdd?: () => void
@@ -100,11 +100,12 @@ function ShipmentPackCells({ itemLabel, pack, units, rowNumber, onEdit, onAdd }:
     </td>)}
     <td className="shipment-file-quantity-total">
       <div className="shipment-file-quantity-result">
-        {units !== undefined && <strong>{formatPurchaseQuantity(units)}개</strong>}
+        {units !== null && <strong>{formatPurchaseQuantity(units)}개</strong>}
         {onAdd && <Button type="button" variant="outline" className="shipment-file-add-pack"
           aria-label={`${itemLabel} 포장 수량 한 줄 추가`} title="포장 수량 한 줄 추가" onClick={onAdd}><Plus aria-hidden="true" /></Button>}
       </div>
     </td>
+    <td className="shipment-file-sd">{sdRange}</td>
   </>
 }
 
@@ -138,16 +139,25 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const visible = orders.filter(({ product }) => (brand === 'all' || product.brandId === brand)
     && (!factory || product.factoryIds?.includes(factory))
     && (!query || [product.sku, product.name].some(value => value.toLocaleLowerCase().includes(query))))
-  const totals = lines.map(line => ({ line, ...lineTotals(line) }))
-  const preparedBoxes = totals.reduce((sum, row) => sum + row.preparedBoxes, 0n)
-  const outputItems = outputOpen ? totals.flatMap(({ line, packs }): ChinaShipmentOutputItem[] => {
-    const product = products.get(line.productId)
+  let numberedBoxes = 0n
+  const totals = lines.flatMap(line => {
+    const product = line.manualName === undefined ? products.get(line.productId) : undefined
     const name = line.manualName ?? product?.name
     if (name === undefined) return []
-    return [{ sku: product?.sku, name, packs: packs.map(({ pack }) => ({
-      boxes: positiveSafeInteger(pack.boxCount), perBox: positiveSafeInteger(pack.perBox),
-    })) }]
-  }) : []
+    const { packs, ...summary } = lineTotals(line)
+    return [{ line, product, name, ...summary, packs: packs.map(entry => {
+      const { boxes } = entry.totals
+      if (boxes === null) return { ...entry, sdRange: undefined }
+      const first = numberedBoxes + 1n
+      numberedBoxes += BigInt(boxes)
+      const sdRange = first === numberedBoxes ? `SD ${first}` : `SD ${first}~${numberedBoxes}`
+      return { ...entry, sdRange }
+    }) }]
+  })
+  const preparedBoxes = totals.reduce((sum, row) => sum + row.preparedBoxes, 0n)
+  const outputItems: ChinaShipmentOutputItem[] = outputOpen ? totals.map(({ product, name, packs }) => ({
+    sku: product?.sku, name, packs: packs.map(({ totals: { boxes, perBox } }) => ({ boxes, perBox })),
+  })) : []
 
   function toggle(productId: string) {
     setLines(current => current.some(line => line.productId === productId)
@@ -241,11 +251,11 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             [...current].sort((left, right) => productSortKey(left).localeCompare(productSortKey(right), 'ko', { numeric: true })))}>
             <ArrowDownUp aria-hidden="true" />정렬
           </Button>
-          <Button type="button" size="sm" variant="outline" disabled={lines.length === 0} aria-haspopup="dialog" onClick={event => {
+          <Button type="button" size="sm" variant="outline" disabled={totals.length === 0} aria-haspopup="dialog" onClick={event => {
             event.currentTarget.focus({ preventScroll: true })
             setOutputOpen(true)
           }}><FileDown aria-hidden="true" />출력파일 생성</Button>
-          <p className="shipment-file-preparing"><strong>{lines.length}</strong> style <strong>{preparedBoxes.toString()}</strong> box <em>준비중</em></p>
+          <p className="shipment-file-preparing"><strong>{totals.length}</strong> style <strong>{preparedBoxes.toString()}</strong> box <em>준비중</em></p>
           <p className="shipment-file-complete"><strong>0</strong> style <strong>0</strong> box 출력완료</p>
         </div>
         <div className="shipment-file-scroll" role="region" aria-label="담은 상품 표 가로 스크롤" tabIndex={0}>
@@ -256,18 +266,15 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               <th scope="col"><span className="sr-only">삭제</span></th><th scope="col">BR</th>
               <th scope="col">Photo</th><th scope="col">Product</th><th scope="col" className="shipment-file-divider">납품수량</th>
               <th scope="col">/ BOX</th><th scope="col">BOX</th>
-              <th scope="col">총수량</th><th scope="col">상태</th>
+              <th scope="col">총수량</th><th scope="col">SD</th><th scope="col">상태</th>
             </tr></thead>
-            <tbody>{totals.map(({ line, packs, remaining, complete }) => {
+            <tbody>{totals.map(({ line, product, name, packs, remaining, complete }) => {
               const { productId } = line
-              const product = line.manualName === undefined ? products.get(productId) : undefined
-              const name = line.manualName ?? product?.name
-              if (name === undefined) return null
               const itemLabel = product?.sku ?? name
               const rowSpan = packs.length
               const addPack = () => updateLine(productId, current => ({ ...current, additionalPacks: [...additionalPacksFor(current), emptyPack] }))
-              const renderPack = ({ pack, totals: packingTotals }: (typeof packs)[number], index: number) => <ShipmentPackCells
-                itemLabel={itemLabel} pack={pack} units={packingTotals?.units} rowNumber={index + 1}
+              const renderPack = ({ pack, totals: packingTotals, sdRange }: (typeof packs)[number], index: number) => <ShipmentPackCells
+                itemLabel={itemLabel} pack={pack} units={packingTotals.units} sdRange={sdRange} rowNumber={index + 1}
                 onEdit={(field, value) => editPack(productId, index, field, value)}
                 onAdd={index === rowSpan - 1 ? addPack : undefined} />
               return <Fragment key={productId}>
@@ -297,8 +304,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                 {packs.slice(1).map((pack, index) => <tr key={index}>{renderPack(pack, index + 1)}</tr>)}
               </Fragment>
             })}
-            {lines.length === 0 && <tr><td colSpan={4}>왼쪽 목록에서 상품을 담아 주세요.</td>
-              <td className="shipment-file-divider" colSpan={5} /></tr>}</tbody>
+            {totals.length === 0 && <tr><td colSpan={4}>왼쪽 목록에서 상품을 담아 주세요.</td>
+              <td className="shipment-file-divider" colSpan={6} /></tr>}</tbody>
             <tfoot><tr><td ref={manualEntryCell} colSpan={4}>
               {manualName === null
                 ? <Button data-manual-entry-trigger type="button" size="sm" variant="outline" onClick={() => setManualName('')}>제품 직접등록</Button>
@@ -315,7 +322,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                   <Button type="button" size="sm" variant="outline" onClick={closeManualEntry}>취소</Button>
                 </form>}
             </td>
-              <td className="shipment-file-divider" colSpan={5} /></tr></tfoot>
+              <td className="shipment-file-divider" colSpan={6} /></tr></tfoot>
           </table>
           </div>
         </div>
