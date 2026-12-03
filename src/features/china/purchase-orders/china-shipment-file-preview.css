@@ -115,6 +115,8 @@
 .shipment-file-lines th:nth-child(9) { width: 6%; }
 .shipment-file-lines thead .shipment-file-divider { border-left: 7px solid var(--color-background); }
 .shipment-file-lines tfoot td { height: 49px; }
+.shipment-file-manual-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px; max-width: 340px; margin-inline: auto; }
+.shipment-file-manual-entry input { min-width: 0; height: var(--shipment-control-height); font-size: var(--shipment-control-font); }
 .shipment-file-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--po-red); }
 .shipment-file-dot[data-complete='true'] { background: var(--po-new); }
 .shipment-file-lines .shipment-file-status-cell { padding-inline: 2px; }

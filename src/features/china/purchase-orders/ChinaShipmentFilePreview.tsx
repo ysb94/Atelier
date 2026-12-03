@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import { ArrowDownUp, FileDown, ImageOff, Plus, Save, Search, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
@@ -13,7 +13,7 @@ const factories = readOutboundFactories()
 const emptyPack = { perBox: '', boxCount: '' }
 const badNumberInput = 'invalid'
 type Pack = typeof emptyPack
-type Line = Pack & { productId: string; quantity: string; additionalPacks?: readonly Pack[]; secondPack?: Pack }
+type Line = Pack & { productId: string; quantity: string; manualName?: string; additionalPacks?: readonly Pack[]; secondPack?: Pack }
 const packFields = [['perBox', '박스당 수량'], ['boxCount', '박스수']] as const
 
 function positiveSafeInteger(value: string) {
@@ -79,8 +79,8 @@ function ShipmentQuantityStatus({ remaining, complete }: { remaining: bigint | n
   </div>
 }
 
-function ShipmentPackCells({ sku, pack, units, rowNumber, onEdit, onAdd }: {
-  sku: string
+function ShipmentPackCells({ itemLabel, pack, units, rowNumber, onEdit, onAdd }: {
+  itemLabel: string
   pack: Pack
   units?: number
   rowNumber: number
@@ -89,7 +89,7 @@ function ShipmentPackCells({ sku, pack, units, rowNumber, onEdit, onAdd }: {
 }) {
   return <>
     {packFields.map(([field, label]) => <td key={field}>
-      <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${sku}${rowNumber > 1 ? ` ${rowNumber}행` : ''} ${label}`}
+      <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${itemLabel}${rowNumber > 1 ? ` ${rowNumber}행` : ''} ${label}`}
         autoFocus={rowNumber > 1 && field === 'perBox'} value={pack[field] === badNumberInput ? '' : pack[field]}
         onInput={event => {
           const input = event.currentTarget
@@ -100,7 +100,7 @@ function ShipmentPackCells({ sku, pack, units, rowNumber, onEdit, onAdd }: {
       <div className="shipment-file-quantity-result">
         {units !== undefined && <strong>{formatPurchaseQuantity(units)}개</strong>}
         {onAdd && <Button type="button" variant="outline" className="shipment-file-add-pack"
-          aria-label={`${sku} 포장 수량 한 줄 추가`} title="포장 수량 한 줄 추가" onClick={onAdd}><Plus aria-hidden="true" /></Button>}
+          aria-label={`${itemLabel} 포장 수량 한 줄 추가`} title="포장 수량 한 줄 추가" onClick={onAdd}><Plus aria-hidden="true" /></Button>}
       </div>
     </td>
   </>
@@ -116,6 +116,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const [factory, setFactory] = useState('')
   const [search, setSearch] = useState('')
   const [lines, setLines] = useState<Line[]>([])
+  const [manualName, setManualName] = useState<string | null>(null)
+  const manualEntryCell = useRef<HTMLTableCellElement>(null)
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
   const products = useMemo(() => new Map(data.products.map(product => [product.id, product])), [data.products])
   const orders = useMemo(() => data.products.flatMap(product => {
@@ -139,6 +141,23 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   function toggle(productId: string) {
     setLines(current => current.some(line => line.productId === productId)
       ? current.filter(line => line.productId !== productId) : [...current, { productId, quantity: '', ...emptyPack }])
+  }
+
+  function closeManualEntry() {
+    setManualName(null)
+    requestAnimationFrame(() => manualEntryCell.current?.querySelector<HTMLButtonElement>('[data-manual-entry-trigger]')?.focus())
+  }
+
+  function addManualLine() {
+    const name = manualName?.trim()
+    if (!name) return
+    const productId = `manual:${crypto.randomUUID()}`
+    setLines(current => [...current, { productId, manualName: name, quantity: '', ...emptyPack }])
+    closeManualEntry()
+  }
+
+  function productSortKey(line: Line) {
+    return line.manualName ?? products.get(line.productId)?.sku ?? ''
   }
 
   function updateLine(productId: string, update: (line: Line) => Line) {
@@ -208,8 +227,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
       <section className="shipment-file-selected" aria-label="담은 상품과 박스 수량">
         <div className="shipment-file-tools shipment-file-output-tools">
           <Button type="button" size="sm" variant="outline" onClick={() => setLines(current =>
-            [...current].sort((left, right) => (products.get(left.productId)?.sku ?? '')
-              .localeCompare(products.get(right.productId)?.sku ?? '', 'ko', { numeric: true })))}>
+            [...current].sort((left, right) => productSortKey(left).localeCompare(productSortKey(right), 'ko', { numeric: true })))}>
             <ArrowDownUp aria-hidden="true" />정렬
           </Button>
           <Button type="button" size="sm" variant="outline" disabled><FileDown aria-hidden="true" />출력파일 생성</Button>
@@ -227,25 +245,34 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               <th scope="col">총수량</th><th scope="col">상태</th>
             </tr></thead>
             <tbody>{totals.map(({ line, packs, remaining, complete }) => {
-              const product = products.get(line.productId)
-              if (!product) return null
+              const { productId } = line
+              const product = line.manualName === undefined ? products.get(productId) : undefined
+              const name = line.manualName ?? product?.name
+              if (name === undefined) return null
+              const itemLabel = product?.sku ?? name
               const rowSpan = packs.length
-              const addPack = () => updateLine(product.id, current => ({ ...current, additionalPacks: [...additionalPacksFor(current), emptyPack] }))
+              const addPack = () => updateLine(productId, current => ({ ...current, additionalPacks: [...additionalPacksFor(current), emptyPack] }))
               const renderPack = ({ pack, totals: packingTotals }: (typeof packs)[number], index: number) => <ShipmentPackCells
-                sku={product.sku} pack={pack} units={packingTotals?.units} rowNumber={index + 1}
-                onEdit={(field, value) => editPack(product.id, index, field, value)}
+                itemLabel={itemLabel} pack={pack} units={packingTotals?.units} rowNumber={index + 1}
+                onEdit={(field, value) => editPack(productId, index, field, value)}
                 onAdd={index === rowSpan - 1 ? addPack : undefined} />
-              return <Fragment key={product.id}>
+              return <Fragment key={productId}>
                 <tr>
-                  <td rowSpan={rowSpan}><button type="button" aria-label={`${product.sku} 빼기`} onClick={() => toggle(product.id)}><Trash2 size={12} aria-hidden="true" /></button></td>
-                  <td rowSpan={rowSpan}><BrandMark brand={brands.get(product.brandId)} /></td>
-                  <th scope="row" rowSpan={rowSpan}><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th>
-                  <td className="shipment-file-name" rowSpan={rowSpan}>{product.name}</td>
+                  <td rowSpan={rowSpan}><button type="button" aria-label={`${itemLabel} 빼기`}
+                    onClick={() => setLines(current => current.filter(item => item.productId !== productId))}><Trash2 size={12} aria-hidden="true" /></button></td>
+                  <td rowSpan={rowSpan}>{product && <BrandMark brand={brands.get(product.brandId)} />}</td>
+                  {product ? <>
+                    <th scope="row" rowSpan={rowSpan}><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th>
+                    <td className="shipment-file-name" rowSpan={rowSpan}>{name}</td>
+                  </> : <>
+                    <td rowSpan={rowSpan} />
+                    <th scope="row" className="shipment-file-name" rowSpan={rowSpan}>{name}</th>
+                  </>}
                   <td className="shipment-file-divider" rowSpan={rowSpan}>
-                    <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${product.sku} 납품수량`} value={line.quantity}
+                    <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${itemLabel} 납품수량`} value={line.quantity}
                       onChange={event => {
                         const quantity = event.currentTarget.value
-                        updateLine(product.id, current => ({ ...current, quantity }))
+                        updateLine(productId, current => ({ ...current, quantity }))
                       }} />
                   </td>
                   {renderPack(packs[0], 0)}
@@ -258,7 +285,22 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             })}
             {lines.length === 0 && <tr><td colSpan={4}>왼쪽 목록에서 상품을 담아 주세요.</td>
               <td className="shipment-file-divider" colSpan={5} /></tr>}</tbody>
-            <tfoot><tr><td colSpan={4}><Button type="button" size="sm" variant="outline" disabled>제품 직접등록</Button></td>
+            <tfoot><tr><td ref={manualEntryCell} colSpan={4}>
+              {manualName === null
+                ? <Button data-manual-entry-trigger type="button" size="sm" variant="outline" onClick={() => setManualName('')}>제품 직접등록</Button>
+                : <form className="shipment-file-manual-entry" aria-label="제품 직접등록" onSubmit={event => {
+                  event.preventDefault()
+                  addManualLine()
+                }} onKeyDown={event => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                  event.stopPropagation()
+                  closeManualEntry()
+                }}>
+                  <Input aria-label="상품명" autoFocus required placeholder="상품명" value={manualName} onChange={event => setManualName(event.currentTarget.value)} />
+                  <Button type="submit" size="sm" disabled={!manualName.trim()}>등록</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={closeManualEntry}>취소</Button>
+                </form>}
+            </td>
               <td className="shipment-file-divider" colSpan={5} /></tr></tfoot>
           </table>
           </div>
