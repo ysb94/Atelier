@@ -382,9 +382,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             <div className="shipment-file-output-summary">
               <p className="shipment-file-preparing" title={`${totals.length} style ${outputModel.preparedBoxes} box 준비중`}><strong>{totals.length}</strong> style <strong>{outputModel.preparedBoxes.toString()}</strong> box <em>준비중</em></p>
               {outputModel.boxCount > 0n && <p className="shipment-file-physical-count" title={`총 ${outputModel.boxCount.toLocaleString('ko-KR')}박스`}>총 {outputModel.boxCount.toLocaleString('ko-KR')}박스</p>}
-              <p className="shipment-file-complete"><strong>0</strong> style <strong>0</strong> box 출력완료</p>
-              <span className="shipment-file-selection-count" aria-live="polite">{selectedBoxes.size}박스 선택</span>
             </div>
+            <span className="sr-only" aria-live="polite">{selectedBoxes.size}박스 선택</span>
           </div>
             <div className="shipment-file-sd-toolbar-controls">
               <Button type="button" size="sm" variant="outline" disabled={selectedBoxes.size < 2} onClick={mergeBoxes}>한 박스로 묶기</Button>
