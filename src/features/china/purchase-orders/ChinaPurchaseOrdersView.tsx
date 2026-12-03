@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import {
-  formatPurchaseQuantity, purchaseElapsedDays, purchaseIsOverdue, purchaseRemaining, purchaseShortDate,
+  formatPurchaseQuantity, purchaseElapsedDays, purchaseIsOverdue, purchaseOpenQuantity as openQuantity, purchaseShortDate,
   type ChinaPurchaseAudience, type ChinaPurchaseBrand, type ChinaPurchaseData,
   type ChinaPurchaseProduct, type ChinaPurchaseRound,
 } from './china-purchase-model'
@@ -38,10 +38,6 @@ function addRound(totals: Totals, round: ChinaPurchaseRound, today: string) {
   totals.ordered += round.orderedQuantity
   totals.remaining += remaining
   if (purchaseIsOverdue(round, today)) totals.overdue += remaining
-}
-
-function openQuantity(round: ChinaPurchaseRound) {
-  return round.closed ? 0 : purchaseRemaining(round)
 }
 
 function openDateLabel(date: string) {

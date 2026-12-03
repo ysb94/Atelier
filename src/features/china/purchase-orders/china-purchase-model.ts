@@ -90,6 +90,15 @@ export function purchaseRemaining(round: ChinaPurchaseRound) {
   return Math.max(0, round.orderedQuantity - purchaseReceived(round))
 }
 
+export function purchaseOpenQuantity(round: ChinaPurchaseRound) {
+  return round.closed ? 0 : purchaseRemaining(round)
+}
+
+export function purchaseHasOpenFirstPlanningRound(product: ChinaPurchaseProduct) {
+  return product.rounds.some(round =>
+    round.number === 1 && round.source === 'planning' && purchaseOpenQuantity(round) > 0)
+}
+
 export function purchaseElapsedDays(startDate: string, endDate: string) {
   if (!isoDate.test(startDate) || !isoDate.test(endDate)) return 0
   const ms = Date.parse(endDate) - Date.parse(startDate)

@@ -10,7 +10,8 @@ import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type Chin
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
 import { outboundFactoryDirectoryKey, readOutboundFactories, saveOutboundFactories, type OutboundFactory } from './china-outbound-local-factories'
 import { outboundLocalImportKey, readOutboundLocalImport, saveOutboundLocalImport } from './china-outbound-local-import'
-import type { ChinaPurchaseBrand, ChinaPurchaseData, ChinaPurchaseProduct } from './china-purchase-model'
+import { purchaseHasOpenFirstPlanningRound, type ChinaPurchaseBrand, type ChinaPurchaseData, type ChinaPurchaseProduct } from './china-purchase-model'
+import './china-purchase-orders.css'
 import { useChinaOutboundPurchasePhoto } from './use-china-outbound-catalog'
 
 const exampleBoxQuantities = [['150', '130'], ['100', ''], ['50', '48']] as const
@@ -373,8 +374,10 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
                 const conflict = status?.kind === 'conflict' || differentRevision
                 const canEdit = (preview || Boolean(editor)) && !saving
                 return <tr key={product.id} className={`border-t border-border${missingRequired ? ' bg-warning/15' : ''}`}>
-                  <td className="px-3 py-2"><span className="china-po"><span className="china-po-mark"
-                    data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code ?? '—'}</span></span></td>
+                  <td className="px-3 py-2"><span className="china-po china-po-outbound-brand">
+                    {purchaseHasOpenFirstPlanningRound(product) && <span className="china-po-new" role="img" aria-label="신규발주">N</span>}
+                    <span className="china-po-mark" data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code ?? '—'}</span>
+                  </span></td>
                   <th scope="row" className="px-3 py-2 text-left">
                     <div className="flex items-center gap-2">
                       <OutboundProductPhoto productId={product.id} imageUrl={product.imageUrl}
