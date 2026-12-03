@@ -164,7 +164,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                 <td className="shipment-file-box-total">{boxes !== null && <><strong>{boxes}</strong> BOX</>}</td>
               </tr>
             })}
-            {lines.length === 0 && <tr><td colSpan={9}>왼쪽 목록에서 상품을 담아 주세요.</td></tr>}</tbody>
+            {lines.length === 0 && <tr><td colSpan={4}>왼쪽 목록에서 상품을 담아 주세요.</td>
+              <td className="shipment-file-divider" colSpan={5} /></tr>}</tbody>
             <tfoot><tr><td colSpan={4}><Button type="button" size="sm" variant="outline" disabled>제품 직접등록</Button></td>
               <td className="shipment-file-divider" colSpan={5} /></tr></tfoot>
           </table>
