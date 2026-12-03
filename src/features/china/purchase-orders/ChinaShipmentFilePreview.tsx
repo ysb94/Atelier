@@ -1,10 +1,12 @@
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { ArrowDownUp, FileDown, ImageOff, Plus, Save, Search, Trash2 } from 'lucide-react'
+import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { readOutboundFactories } from './china-outbound-local-factories'
 import { formatPurchaseQuantity, purchaseIsOverdue, purchaseOpenQuantity, purchaseShortDate, type ChinaPurchaseBrand, type ChinaPurchaseData } from './china-purchase-model'
 import { purchasePreviewDate } from './china-purchase-preview-state'
+import { ChinaShipmentOutputPreviewDialog, type ChinaShipmentOutputItem } from './ChinaShipmentOutputPreviewDialog'
 import './china-purchase-orders.css'
 import './china-shipment-file-preview.css'
 
@@ -116,6 +118,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const [factory, setFactory] = useState('')
   const [search, setSearch] = useState('')
   const [lines, setLines] = useState<Line[]>([])
+  const [outputOpen, setOutputOpen] = useState(false)
   const [manualName, setManualName] = useState<string | null>(null)
   const manualEntryCell = useRef<HTMLTableCellElement>(null)
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
@@ -137,6 +140,14 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     && (!query || [product.sku, product.name].some(value => value.toLocaleLowerCase().includes(query))))
   const totals = lines.map(line => ({ line, ...lineTotals(line) }))
   const preparedBoxes = totals.reduce((sum, row) => sum + row.preparedBoxes, 0n)
+  const outputItems = outputOpen ? totals.flatMap(({ line, packs }): ChinaShipmentOutputItem[] => {
+    const product = products.get(line.productId)
+    const name = line.manualName ?? product?.name
+    if (name === undefined) return []
+    return [{ sku: product?.sku, name, packs: packs.map(({ pack }) => ({
+      boxes: positiveSafeInteger(pack.boxCount), perBox: positiveSafeInteger(pack.perBox),
+    })) }]
+  }) : []
 
   function toggle(productId: string) {
     setLines(current => current.some(line => line.productId === productId)
@@ -230,7 +241,10 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             [...current].sort((left, right) => productSortKey(left).localeCompare(productSortKey(right), 'ko', { numeric: true })))}>
             <ArrowDownUp aria-hidden="true" />정렬
           </Button>
-          <Button type="button" size="sm" variant="outline" disabled><FileDown aria-hidden="true" />출력파일 생성</Button>
+          <Button type="button" size="sm" variant="outline" disabled={lines.length === 0} aria-haspopup="dialog" onClick={event => {
+            event.currentTarget.focus({ preventScroll: true })
+            setOutputOpen(true)
+          }}><FileDown aria-hidden="true" />출력파일 생성</Button>
           <p className="shipment-file-preparing"><strong>{lines.length}</strong> style <strong>{preparedBoxes.toString()}</strong> box <em>준비중</em></p>
           <p className="shipment-file-complete"><strong>0</strong> style <strong>0</strong> box 출력완료</p>
         </div>
@@ -308,5 +322,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         <p className="shipment-file-note">화면 미리보기 · 저장 및 출력 준비 중</p>
       </section>
     </div>
+    {outputOpen && <WorkspaceTabOverlay>
+      <ChinaShipmentOutputPreviewDialog items={outputItems} onClose={() => setOutputOpen(false)} />
+    </WorkspaceTabOverlay>}
   </section>
 }
