@@ -48,8 +48,9 @@ function lineTotals(line: Line) {
     }
   }
   const quantity = positiveSafeInteger(line.quantity)
-  const complete = valid && quantity !== null && BigInt(quantity) === units
-  return { packs, complete, preparedBoxes: complete ? boxes : 0n }
+  const remaining = quantity === null ? null : BigInt(quantity) - units
+  const complete = valid && remaining === 0n
+  return { packs, remaining, complete, preparedBoxes: complete ? boxes : 0n }
 }
 
 function BrandMark({ brand }: { brand?: ChinaPurchaseBrand }) {
@@ -63,6 +64,19 @@ function ProductPhoto({ sku, imageUrl }: { sku: string; imageUrl?: string }) {
     </span>
     <span>{sku}</span>
   </span>
+}
+
+function ShipmentQuantityStatus({ remaining, complete }: { remaining: bigint | null; complete: boolean }) {
+  const excess = remaining !== null && remaining < 0n
+  return <div className="shipment-file-quantity-status">
+    <span className="shipment-file-dot" data-complete={complete} role="img"
+      aria-label={complete ? '입력 완료' : '수량 확인 필요'} />
+    {remaining !== null && <span>
+      {excess ? `초과 ${(-remaining).toLocaleString('ko-KR')}개`
+        : remaining === 0n && !complete ? '수량 확인'
+          : <><span className="sr-only">남은 수량 </span>{remaining.toLocaleString('ko-KR')}개</>}
+    </span>}
+  </div>
 }
 
 function ShipmentPackCells({ sku, pack, units, rowNumber, onEdit, onAdd }: {
@@ -212,7 +226,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               <th scope="col">/ BOX</th><th scope="col">BOX</th>
               <th scope="col">총수량</th><th scope="col">상태</th>
             </tr></thead>
-            <tbody>{totals.map(({ line, packs, complete }) => {
+            <tbody>{totals.map(({ line, packs, remaining, complete }) => {
               const product = products.get(line.productId)
               if (!product) return null
               const rowSpan = packs.length
@@ -235,8 +249,9 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                       }} />
                   </td>
                   {renderPack(packs[0], 0)}
-                  <td rowSpan={rowSpan}><span className="shipment-file-dot" data-complete={complete} role="img"
-                    aria-label={complete ? '입력 완료' : '수량 확인 필요'} /></td>
+                  <td rowSpan={rowSpan} className="shipment-file-status-cell">
+                    <ShipmentQuantityStatus remaining={remaining} complete={complete} />
+                  </td>
                 </tr>
                 {packs.slice(1).map((pack, index) => <tr key={index}>{renderPack(pack, index + 1)}</tr>)}
               </Fragment>

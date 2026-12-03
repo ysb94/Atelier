@@ -117,6 +117,8 @@
 .shipment-file-lines tfoot td { height: 49px; }
 .shipment-file-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--po-red); }
 .shipment-file-dot[data-complete='true'] { background: var(--po-new); }
+.shipment-file-lines .shipment-file-status-cell { padding-inline: 2px; }
+.shipment-file-quantity-status { display: grid; justify-items: center; gap: 2px; font-size: var(--shipment-control-font); line-height: 1.15; overflow-wrap: anywhere; }
 .shipment-file-lines tbody .shipment-file-quantity-total { padding-inline: 2px; border-right: 1px solid var(--color-border); color: var(--color-foreground); }
 .shipment-file-quantity-result { display: flex; align-items: center; justify-content: center; gap: 3px; overflow-wrap: anywhere; }
 .shipment-file-quantity-result strong { min-width: 0; }
