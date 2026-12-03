@@ -295,7 +295,9 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
 
     <div className="shipment-file-workspace">
       <section className="shipment-file-catalog" aria-label="출고 상품 선택">
-        <div className="shipment-file-tools">
+        <div className="shipment-file-scroll" role="region" aria-label="상품 표 가로 스크롤" tabIndex={0}>
+        <div className="shipment-file-catalog-sheet">
+        <div className="shipment-file-tools shipment-file-catalog-tools">
           <label className="shipment-file-factory">생산공장 선택
             <Select value={factory} onChange={event => setFactory(event.currentTarget.value)}>
               <option value="">전체</option>
@@ -308,7 +310,6 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               onChange={event => setSearch(event.currentTarget.value)} />
           </div>
         </div>
-        <div className="shipment-file-scroll" role="region" aria-label="상품 표 가로 스크롤" tabIndex={0}>
           <table className="shipment-file-table shipment-file-catalog-table">
             <caption className="sr-only">출고 대상 상품</caption>
             <thead><tr>
@@ -328,10 +329,14 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             {visible.length === 0 && <tr><td colSpan={7}>조건에 맞는 상품이 없습니다.</td></tr>}</tbody>
           </table>
         </div>
+        </div>
       </section>
 
       <section className="shipment-file-selected" aria-label="담은 상품과 박스 수량">
+        <div className="shipment-file-scroll" role="region" aria-label="담은 상품 표 가로 스크롤" tabIndex={0}>
+          <div className="shipment-file-lines-sheet">
         <div className="shipment-file-tools shipment-file-output-tools">
+          <div className="shipment-file-output-actions">
           <Button type="button" size="sm" variant="outline" onClick={() => setLines(current =>
             [...current].sort((left, right) => productSortKey(left).localeCompare(productSortKey(right), 'ko', { numeric: true })))}>
             <ArrowDownUp aria-hidden="true" />정렬
@@ -340,16 +345,15 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             event.currentTarget.focus({ preventScroll: true })
             setOutputOpen(true)
           }}><FileDown aria-hidden="true" />출력파일 생성</Button>
-          <p className="shipment-file-preparing"><strong>{totals.length}</strong> style <strong>{outputModel.preparedBoxes.toString()}</strong> box <em>준비중</em></p>
-          {outputModel.boxCount > 0n && <p className="shipment-file-physical-count">총 {outputModel.boxCount.toLocaleString('ko-KR')}박스</p>}
-          <p className="shipment-file-complete"><strong>0</strong> style <strong>0</strong> box 출력완료</p>
-        </div>
-        <div className="shipment-file-scroll" role="region" aria-label="담은 상품 표 가로 스크롤" tabIndex={0}>
-          <div className="shipment-file-lines-sheet">
-          <div className="shipment-file-sd-toolbar">
+            <div className="shipment-file-output-summary">
+              <p className="shipment-file-preparing" title={`${totals.length} style ${outputModel.preparedBoxes} box 준비중`}><strong>{totals.length}</strong> style <strong>{outputModel.preparedBoxes.toString()}</strong> box <em>준비중</em></p>
+              {outputModel.boxCount > 0n && <p className="shipment-file-physical-count" title={`총 ${outputModel.boxCount.toLocaleString('ko-KR')}박스`}>총 {outputModel.boxCount.toLocaleString('ko-KR')}박스</p>}
+              <p className="shipment-file-complete"><strong>0</strong> style <strong>0</strong> box 출력완료</p>
+              <span className="shipment-file-selection-count" aria-live="polite">{selectedBoxes.size}박스 선택</span>
+            </div>
+          </div>
             <div className="shipment-file-sd-toolbar-controls">
               <Button type="button" size="sm" variant="outline" disabled={selectedBoxes.size < 2} onClick={mergeBoxes}>한 박스로 묶기</Button>
-              <span aria-live="polite">{selectedBoxes.size}박스 선택</span>
             </div>
           </div>
           <table className="shipment-file-table shipment-file-lines">
