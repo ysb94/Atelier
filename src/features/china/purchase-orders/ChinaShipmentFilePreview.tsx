@@ -1,12 +1,13 @@
 import { Fragment, useMemo, useRef, useState } from 'react'
-import { ArrowDownUp, FileDown, ImageOff, Plus, Save, Search, Trash2 } from 'lucide-react'
+import { ArrowDownUp, ChevronLeft, ChevronRight, FileDown, ImageOff, Plus, Save, Search, Trash2 } from 'lucide-react'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { readOutboundFactories } from './china-outbound-local-factories'
 import { formatPurchaseQuantity, purchaseIsOverdue, purchaseOpenQuantity, purchaseShortDate, type ChinaPurchaseBrand, type ChinaPurchaseData } from './china-purchase-model'
 import { purchasePreviewDate } from './china-purchase-preview-state'
-import { ChinaShipmentOutputPreviewDialog, type ChinaShipmentOutputItem } from './ChinaShipmentOutputPreviewDialog'
+import { ChinaShipmentOutputPreviewDialog } from './ChinaShipmentOutputPreviewDialog'
+import { indexOutputItems, packingPage, shipmentBoxKey, shipmentPackKey, SHIPMENT_PACKING_PAGE_SIZE, type ShipmentBoxMerges, type ShipmentBoxRef, type ShipmentOutputModel, type ShipmentSdRange } from './china-shipment-output-boxes'
 import './china-purchase-orders.css'
 import './china-shipment-file-preview.css'
 
@@ -38,12 +39,10 @@ function additionalPacksFor({ additionalPacks, secondPack }: Line) {
 function lineTotals(line: Line) {
   const packs = [line, ...additionalPacksFor(line)].map(pack => ({ pack, totals: packTotals(pack) }))
   let units = 0n
-  let boxes = 0n
   let valid = true
   for (const { pack, totals } of packs) {
     if (totals.units !== null && totals.boxes !== null) {
       units += BigInt(totals.units)
-      boxes += BigInt(totals.boxes)
     } else if (pack.perBox || pack.boxCount) {
       valid = false
     }
@@ -51,7 +50,7 @@ function lineTotals(line: Line) {
   const quantity = positiveSafeInteger(line.quantity)
   const remaining = quantity === null ? null : BigInt(quantity) - units
   const complete = valid && remaining === 0n
-  return { packs, remaining, complete, preparedBoxes: complete ? boxes : 0n }
+  return { packs, remaining, complete }
 }
 
 function BrandMark({ brand }: { brand?: ChinaPurchaseBrand }) {
@@ -80,19 +79,71 @@ function ShipmentQuantityStatus({ remaining, complete }: { remaining: bigint | n
   </div>
 }
 
-function ShipmentPackCells({ itemLabel, pack, units, sdRange, rowNumber, onEdit, onAdd }: {
+type PackingControls = {
+  numberedPacks: ShipmentOutputModel['numberedPacks']
+  selected: ReadonlyMap<string, ShipmentBoxRef>
+  onSelect: (ref: ShipmentBoxRef, checked: boolean) => void
+  onSplit: (members: readonly ShipmentBoxRef[]) => void
+}
+
+function ShipmentSdControls({ range, numberedPacks, selected, onSelect, onSplit }: PackingControls & { range: ShipmentSdRange }) {
+  const [expanded, setExpanded] = useState(false)
+  const [page, setPage] = useState(0n)
+  const { first, last, members } = range
+  const label = first === last ? `SD ${first}` : `SD ${first}~${last}`
+  const lastPage = (last - first) / SHIPMENT_PACKING_PAGE_SIZE
+  const currentPage = page > lastPage ? lastPage : page
+
+  if (members) return <div className="shipment-file-sd-merged">
+    <span>{label}</span>
+    <Button type="button" variant="outline" className="shipment-file-sd-control" aria-label={`${label} 묶기 해제`}
+      onClick={event => {
+        const cell = event.currentTarget.closest('td')
+        onSplit(members)
+        requestAnimationFrame(() => cell?.querySelector<HTMLElement>('button, input')?.focus({ preventScroll: true }))
+      }}>묶기 해제</Button>
+  </div>
+
+  const renderBox = ({ number, ref }: ReturnType<typeof packingPage>[number]) => <label key={shipmentBoxKey(ref)} className="shipment-file-sd-choice">
+    <input type="checkbox" aria-label={`SD ${number} 선택`} checked={selected.has(shipmentBoxKey(ref))}
+      onChange={event => onSelect(ref, event.currentTarget.checked)} />
+    <span>SD {number.toString()}</span>
+  </label>
+
+  if (first === last) return packingPage(numberedPacks, range, 0n).map(renderBox)
+
+  return <div className="shipment-file-sd-range">
+    <Button type="button" variant="ghost" className="shipment-file-sd-control shipment-file-sd-link" aria-expanded={expanded}
+      onClick={() => setExpanded(current => !current)}>{label}</Button>
+    {expanded && <div className="shipment-file-sd-choices">
+      {packingPage(numberedPacks, range, currentPage).map(renderBox)}
+      {lastPage > 0n && <div className="shipment-file-sd-pagination">
+        <Button type="button" variant="ghost" className="shipment-file-sd-control" aria-label="이전 박스" disabled={currentPage === 0n}
+          onClick={() => setPage(currentPage - 1n)}><ChevronLeft aria-hidden="true" /></Button>
+        <span aria-live="polite">{(currentPage + 1n).toString()} / {(lastPage + 1n).toString()}</span>
+        <Button type="button" variant="ghost" className="shipment-file-sd-control" aria-label="다음 박스" disabled={currentPage === lastPage}
+          onClick={() => setPage(currentPage + 1n)}><ChevronRight aria-hidden="true" /></Button>
+      </div>}
+    </div>}
+  </div>
+}
+
+function ShipmentPackCells({ itemLabel, pack, units, sdRanges, rowNumber, onEdit, onAdd, packing, onCommitBoxes }: {
   itemLabel: string
   pack: Pack
   units: number | null
-  sdRange?: string
+  sdRanges?: readonly ShipmentSdRange[]
   rowNumber: number
   onEdit: (field: keyof Pack, value: string) => void
   onAdd?: () => void
+  packing: PackingControls
+  onCommitBoxes: (value: string) => void
 }) {
   return <>
     {packFields.map(([field, label]) => <td key={field}>
       <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${itemLabel}${rowNumber > 1 ? ` ${rowNumber}행` : ''} ${label}`}
         autoFocus={rowNumber > 1 && field === 'perBox'} value={pack[field] === badNumberInput ? '' : pack[field]}
+        onBlur={field === 'boxCount' ? event => onCommitBoxes(event.currentTarget.value) : undefined}
         onInput={event => {
           const input = event.currentTarget
           onEdit(field, input.validity.badInput ? badNumberInput : input.value)
@@ -105,7 +156,7 @@ function ShipmentPackCells({ itemLabel, pack, units, sdRange, rowNumber, onEdit,
           aria-label={`${itemLabel} 포장 수량 한 줄 추가`} title="포장 수량 한 줄 추가" onClick={onAdd}><Plus aria-hidden="true" /></Button>}
       </div>
     </td>
-    <td className="shipment-file-sd">{sdRange}</td>
+    <td className="shipment-file-sd">{sdRanges?.map(range => <ShipmentSdControls key={range.first.toString()} range={range} {...packing} />)}</td>
   </>
 }
 
@@ -119,6 +170,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const [factory, setFactory] = useState('')
   const [search, setSearch] = useState('')
   const [lines, setLines] = useState<Line[]>([])
+  const [merges, setMerges] = useState<ShipmentBoxMerges>([])
+  const [selected, setSelected] = useState<ReadonlyMap<string, ShipmentBoxRef>>(() => new Map())
   const [outputOpen, setOutputOpen] = useState(false)
   const [manualName, setManualName] = useState<string | null>(null)
   const manualEntryCell = useRef<HTMLTableCellElement>(null)
@@ -139,29 +192,26 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const visible = orders.filter(({ product }) => (brand === 'all' || product.brandId === brand)
     && (!factory || product.factoryIds?.includes(factory))
     && (!query || [product.sku, product.name].some(value => value.toLocaleLowerCase().includes(query))))
-  let numberedBoxes = 0n
-  const totals = lines.flatMap(line => {
+  const totals = useMemo(() => lines.flatMap(line => {
     const product = line.manualName === undefined ? products.get(line.productId) : undefined
     const name = line.manualName ?? product?.name
     if (name === undefined) return []
-    const { packs, ...summary } = lineTotals(line)
-    return [{ line, product, name, ...summary, packs: packs.map(entry => {
-      const { boxes } = entry.totals
-      if (boxes === null) return { ...entry, sdRange: undefined }
-      const first = numberedBoxes + 1n
-      numberedBoxes += BigInt(boxes)
-      const sdRange = first === numberedBoxes ? `SD ${first}` : `SD ${first}~${numberedBoxes}`
-      return { ...entry, sdRange }
-    }) }]
-  })
-  const preparedBoxes = totals.reduce((sum, row) => sum + row.preparedBoxes, 0n)
-  const outputItems: ChinaShipmentOutputItem[] = outputOpen ? totals.map(({ product, name, packs }) => ({
-    sku: product?.sku, name, packs: packs.map(({ totals: { boxes, perBox } }) => ({ boxes, perBox })),
-  })) : []
+    return [{ line, product, name, ...lineTotals(line) }]
+  }), [lines, products])
+  const outputModel = useMemo(() => indexOutputItems(totals.map(({ line, product, name, packs, complete }) => ({
+    id: line.productId, sku: product?.sku, name, ready: complete,
+    packs: packs.map(({ totals: { boxes, perBox } }) => ({ boxes, perBox })),
+  })), merges), [totals, merges])
+  const selectedBoxes = useMemo(() => new Map([...selected].filter(([, ref]) => outputModel.canSelect(ref))), [outputModel, selected])
 
   function toggle(productId: string) {
-    setLines(current => current.some(line => line.productId === productId)
-      ? current.filter(line => line.productId !== productId) : [...current, { productId, quantity: '', ...emptyPack }])
+    if (lines.some(line => line.productId === productId)) removeLine(productId)
+    else setLines(current => [...current, { productId, quantity: '', ...emptyPack }])
+  }
+
+  function removeLine(productId: string) {
+    setLines(current => current.filter(line => line.productId !== productId))
+    removeBoxes(ref => ref.productId === productId)
   }
 
   function closeManualEntry() {
@@ -191,6 +241,41 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
       return { ...current, additionalPacks: additionalPacksFor(current).map((pack, packIndex) =>
         packIndex === index - 1 ? { ...pack, [field]: value } : pack) }
     })
+  }
+
+  function commitBoxCount(productId: string, packIndex: number, value: string) {
+    const count = BigInt(positiveSafeInteger(value) ?? 0)
+    removeBoxes(ref => ref.productId === productId && ref.packIndex === packIndex && ref.offset >= count)
+  }
+
+  function removeBoxes(shouldRemove: (ref: ShipmentBoxRef) => boolean) {
+    setMerges(current => current.some(group => group.some(shouldRemove))
+      ? current.map(group => group.filter(ref => !shouldRemove(ref))).filter(group => group.length >= 2) : current)
+    setSelected(current => [...current.values()].some(shouldRemove)
+      ? new Map([...current].filter(([, ref]) => !shouldRemove(ref))) : current)
+  }
+
+  function selectBox(ref: ShipmentBoxRef, checked: boolean) {
+    setSelected(current => {
+      const next = new Map(current)
+      const key = shipmentBoxKey(ref)
+      if (checked) next.set(key, ref)
+      else next.delete(key)
+      return next
+    })
+  }
+
+  function mergeBoxes() {
+    if (selectedBoxes.size < 2) return
+    setMerges([...outputModel.validMerges, [...selectedBoxes.values()]])
+    setSelected(new Map())
+  }
+
+  const packing: PackingControls = {
+    numberedPacks: outputModel.numberedPacks,
+    selected: selectedBoxes,
+    onSelect: selectBox,
+    onSplit: members => setMerges(outputModel.validMerges.filter(group => group !== members)),
   }
 
   return <section className="china-po shipment-file-preview" aria-label="출고 파일 미리보기">
@@ -251,11 +336,14 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             [...current].sort((left, right) => productSortKey(left).localeCompare(productSortKey(right), 'ko', { numeric: true })))}>
             <ArrowDownUp aria-hidden="true" />정렬
           </Button>
+          <Button type="button" size="sm" variant="outline" disabled={selectedBoxes.size < 2} onClick={mergeBoxes}>한 박스로 묶기</Button>
+          <span className="shipment-file-packing-count" aria-live="polite">{selectedBoxes.size}박스 선택</span>
           <Button type="button" size="sm" variant="outline" disabled={totals.length === 0} aria-haspopup="dialog" onClick={event => {
             event.currentTarget.focus({ preventScroll: true })
             setOutputOpen(true)
           }}><FileDown aria-hidden="true" />출력파일 생성</Button>
-          <p className="shipment-file-preparing"><strong>{totals.length}</strong> style <strong>{preparedBoxes.toString()}</strong> box <em>준비중</em></p>
+          <p className="shipment-file-preparing"><strong>{totals.length}</strong> style <strong>{outputModel.preparedBoxes.toString()}</strong> box <em>준비중</em></p>
+          {outputModel.boxCount > 0n && <p className="shipment-file-physical-count">총 {outputModel.boxCount.toLocaleString('ko-KR')}박스</p>}
           <p className="shipment-file-complete"><strong>0</strong> style <strong>0</strong> box 출력완료</p>
         </div>
         <div className="shipment-file-scroll" role="region" aria-label="담은 상품 표 가로 스크롤" tabIndex={0}>
@@ -273,14 +361,17 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               const itemLabel = product?.sku ?? name
               const rowSpan = packs.length
               const addPack = () => updateLine(productId, current => ({ ...current, additionalPacks: [...additionalPacksFor(current), emptyPack] }))
-              const renderPack = ({ pack, totals: packingTotals, sdRange }: (typeof packs)[number], index: number) => <ShipmentPackCells
-                itemLabel={itemLabel} pack={pack} units={packingTotals.units} sdRange={sdRange} rowNumber={index + 1}
+              const renderPack = ({ pack, totals: packingTotals }: (typeof packs)[number], index: number) => <ShipmentPackCells
+                itemLabel={itemLabel} pack={pack} units={packingTotals.units} rowNumber={index + 1}
+                sdRanges={outputModel.rangesByPack.get(shipmentPackKey(productId, index))}
+                packing={packing}
+                onCommitBoxes={value => commitBoxCount(productId, index, value)}
                 onEdit={(field, value) => editPack(productId, index, field, value)}
                 onAdd={index === rowSpan - 1 ? addPack : undefined} />
               return <Fragment key={productId}>
                 <tr>
                   <td rowSpan={rowSpan}><button type="button" aria-label={`${itemLabel} 빼기`}
-                    onClick={() => setLines(current => current.filter(item => item.productId !== productId))}><Trash2 size={12} aria-hidden="true" /></button></td>
+                    onClick={() => removeLine(productId)}><Trash2 size={12} aria-hidden="true" /></button></td>
                   <td rowSpan={rowSpan}>{product && <BrandMark brand={brands.get(product.brandId)} />}</td>
                   {product ? <>
                     <th scope="row" rowSpan={rowSpan}><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th>
@@ -330,7 +421,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
       </section>
     </div>
     {outputOpen && <WorkspaceTabOverlay>
-      <ChinaShipmentOutputPreviewDialog items={outputItems} onClose={() => setOutputOpen(false)} />
+      <ChinaShipmentOutputPreviewDialog model={outputModel} onClose={() => setOutputOpen(false)} />
     </WorkspaceTabOverlay>}
   </section>
 }

@@ -2,14 +2,12 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatPurchaseQuantity } from './china-purchase-model'
-import { indexOutputItems, outputPage, pageForOutputBox, SHIPMENT_OUTPUT_PAGE_SIZE, type ChinaShipmentOutputItem } from './china-shipment-output-boxes'
-
-export type { ChinaShipmentOutputItem } from './china-shipment-output-boxes'
+import { outputPage, SHIPMENT_OUTPUT_PAGE_SIZE, type ShipmentOutputModel } from './china-shipment-output-boxes'
 
 const countFormat = new Intl.NumberFormat('ko-KR')
 
-export function ChinaShipmentOutputPreviewDialog({ items, onClose }: {
-  items: readonly ChinaShipmentOutputItem[]
+export function ChinaShipmentOutputPreviewDialog({ model, onClose }: {
+  model: ShipmentOutputModel
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -17,9 +15,7 @@ export function ChinaShipmentOutputPreviewDialog({ items, onClose }: {
   const titleId = useId()
   const captionId = useId()
   const [page, setPage] = useState(0n)
-  const [selected, setSelected] = useState<ReadonlySet<bigint>>(() => new Set())
-  const [merges, setMerges] = useState<readonly (readonly bigint[])[]>([])
-  const { segments, boxCount, rowCount } = useMemo(() => indexOutputItems(items, merges), [items, merges])
+  const { segments, boxCount, rowCount } = model
   const pageCount = (rowCount + SHIPMENT_OUTPUT_PAGE_SIZE - 1n) / SHIPMENT_OUTPUT_PAGE_SIZE
   const lastPage = pageCount > 0n ? pageCount - 1n : 0n
   const visiblePage = page > lastPage ? lastPage : page
@@ -41,29 +37,6 @@ export function ChinaShipmentOutputPreviewDialog({ items, onClose }: {
     if (scroll.current) scroll.current.scrollTop = 0
   }
 
-  function selectBox(id: bigint, checked: boolean) {
-    setSelected(current => {
-      const next = new Set(current)
-      if (checked) next.add(id)
-      else next.delete(id)
-      return next
-    })
-  }
-
-  function mergeBoxes() {
-    if (selected.size < 2) return
-    const ids = [...selected].sort((left, right) => left < right ? -1 : 1)
-    setMerges(current => [...current, ids])
-    setSelected(new Set())
-    goToPage(pageForOutputBox(segments, ids[0]))
-    scroll.current?.focus({ preventScroll: true })
-  }
-
-  function splitBox(id: bigint) {
-    setMerges(current => current.filter(ids => ids[0] !== id))
-    scroll.current?.focus({ preventScroll: true })
-  }
-
   return <dialog ref={dialog} className="shipment-file-output-dialog" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); close() }}>
     <div className="shipment-file-output-content">
@@ -74,28 +47,17 @@ export function ChinaShipmentOutputPreviewDialog({ items, onClose }: {
           <X className="size-4" aria-hidden="true" />
         </Button>
       </header>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm">
-        <p className="font-medium">총 {countFormat.format(boxCount)}박스</p>
-        <Button type="button" size="sm" variant="outline" disabled={selected.size < 2} onClick={mergeBoxes}>한 박스로 묶기</Button>
-        {selected.size > 0 && <span className="text-muted-foreground">{countFormat.format(selected.size)}박스 선택</span>}
-      </div>
+      <p className="px-4 py-2 text-sm font-medium">총 {countFormat.format(boxCount)}박스</p>
       <div ref={scroll} className="shipment-file-output-scroll" role="region" aria-labelledby={captionId} tabIndex={0}>
         <table className="shipment-file-output-table">
           <caption id={captionId} className="sr-only">박스별 출력 목록</caption>
           <thead><tr><th scope="col">번호</th><th scope="col">품번</th><th scope="col">상품명</th><th scope="col">박스당 수량</th></tr></thead>
           <tbody>{rows.map(row => {
             const label = row.number === null ? '' : `SD-${row.number}`
-            const id = row.id
             const item = row.items[0]
             return <tr key={row.key}>
-              <td><div className="shipment-file-output-box">
-                {id !== null && !row.merged && <input type="checkbox" aria-label={`${label} 선택`} checked={selected.has(id)}
-                  onChange={event => selectBox(id, event.currentTarget.checked)} />}
-                {label && <span>{label}</span>}
-                {id !== null && row.merged && <Button type="button" size="sm" variant="outline"
-                  aria-label={`${label} 묶기 해제`} onClick={() => splitBox(id)}>묶기 해제</Button>}
-              </div></td>
-              {row.merged ? <td colSpan={3} className="shipment-file-output-merged">
+              <td>{label}</td>
+              {row.members ? <td colSpan={3} className="shipment-file-output-merged">
                 <ul>{row.items.map((content, index) => <li key={index}>
                   <span>{content.sku}</span><span>{content.name}</span>
                   <span>{content.perBox === null ? '' : formatPurchaseQuantity(content.perBox)}</span>
