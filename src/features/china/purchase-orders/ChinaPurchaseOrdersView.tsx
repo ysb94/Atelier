@@ -15,6 +15,8 @@ type Props = {
   today: string
   audience: ChinaPurchaseAudience
   settingsControl?: ReactNode
+  factories?: readonly { id: string; name: string }[]
+  factoryProducts?: ReadonlyMap<string, ReadonlySet<string>>
   unreadFolderIds: readonly string[]
   onUnreadFolderDisplayed?: (folderId: string) => void
   onOpenHistory: (product: ChinaPurchaseProduct, round?: ChinaPurchaseRound) => void
@@ -51,11 +53,13 @@ function BrandMark({ brand }: { brand?: ChinaPurchaseBrand }) {
   return <span className="china-po-mark" data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code ?? '—'}</span>
 }
 
-export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl, unreadFolderIds, onUnreadFolderDisplayed, onOpenHistory, onOpenPhoto, onRequest, onComplete }: Props) {
+export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl, factories, factoryProducts,
+  unreadFolderIds, onUnreadFolderDisplayed, onOpenHistory, onOpenPhoto, onRequest, onComplete }: Props) {
   const [mode, setMode] = useState<'all' | 'new'>('all')
   const [brandId, setBrandId] = useState('')
   const [folderId, setFolderId] = useState('')
   const [search, setSearch] = useState('')
+  const [factoryId, setFactoryId] = useState('')
   const [newFirst, setNewFirst] = useState(false)
   const [sort, setSort] = useState<Sort>(firstRoundSort)
   const unreadDescriptionPrefix = useId()
@@ -63,6 +67,8 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
   const activeFolder = data.folders.find(folder => folder.id === folderId)
   const activeBrand = brands.get(brandId)
+  const activeFactory = factories?.find(factory => factory.id === factoryId)
+  const matchingFactoryProducts = activeFactory ? factoryProducts?.get(activeFactory.id) : undefined
   const unreadFolders = new Set(unreadFolderIds)
   const hasUnreadFolders = data.folders.some(folder => unreadFolders.has(folder.id))
   const displayedUnreadFolderId = activeFolder && unreadFolders.has(activeFolder.id) ? activeFolder.id : undefined
@@ -71,6 +77,10 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
   useEffect(() => {
     if (displayedUnreadFolderId) onUnreadFolderDisplayed?.(displayedUnreadFolderId)
   }, [displayedUnreadFolderId, onUnreadFolderDisplayed])
+
+  useEffect(() => {
+    if (factoryId && factories && !activeFactory) setFactoryId('')
+  }, [activeFactory, factories, factoryId])
 
   const { rows, all, fresh, folders } = useMemo(() => {
     const all = blankTotals()
@@ -105,6 +115,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
       const { product } = row
       if (!activeFolder) {
         if ((!row.isNew && mode === 'new') || (activeBrand && product.brandId !== activeBrand.id)) return []
+        if (activeFactory && !matchingFactoryProducts?.has(product.id)) return []
         if (query && !product.sku.toLocaleLowerCase().includes(query) && !product.name.toLocaleLowerCase().includes(query)) return []
       }
       const openRounds = activeFolder ? row.openRounds.filter(round => round.folderId === activeFolder.id) : row.openRounds
@@ -129,7 +140,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
       return a.localeCompare(b) * (sort.descending ? -1 : 1)
     })
     return { visibleRows, totals, roundCount }
-  }, [activeBrand, activeFolder, mode, newFirst, rows, search, sort, today])
+  }, [activeBrand, activeFactory, activeFolder, matchingFactoryProducts, mode, newFirst, rows, search, sort, today])
 
   const roundNumbers = Array.from({ length: roundCount }, (_, index) => index + 1)
   const label = activeFolder?.name ?? activeBrand?.name ?? 'ALL'
@@ -197,6 +208,13 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
             ))}
           </div>
           <Input type="search" aria-label="품번 또는 상품명 검색" placeholder="품번 · 상품명 검색" value={search} onChange={event => setSearch(event.target.value)} />
+          {!!factories?.length && <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="생산공장 필터">
+            <Button type="button" size="sm" variant={activeFactory ? 'outline' : 'default'}
+              aria-pressed={!activeFactory} onClick={() => setFactoryId('')}>전체 공장</Button>
+            {factories.map(factory => <Button key={factory.id} type="button" size="sm"
+              variant={activeFactory?.id === factory.id ? 'default' : 'outline'}
+              aria-pressed={activeFactory?.id === factory.id} onClick={() => setFactoryId(factory.id)}>{factory.name}</Button>)}
+          </div>}
         </div>
       )}
 
@@ -281,7 +299,9 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
           })}
         </div>
       </div>}
-      {showSheet && !visibleRows.length && <p className="china-po-empty" role="status">해당 발주서가 없습니다.</p>}
+      {showSheet && !visibleRows.length && <p className="china-po-empty" role="status">
+        {!activeFolder && activeFactory ? '선택한 공장에 해당하는 발주 상품이 없습니다.' : '해당 발주서가 없습니다.'}
+      </p>}
       {!showSheet && <p className="china-po-empty" role="status">안 읽은 발주 폴더를 먼저 확인해 주세요.</p>}
     </Card>
   )

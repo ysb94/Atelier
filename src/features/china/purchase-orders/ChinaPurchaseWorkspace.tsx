@@ -33,7 +33,8 @@ import {
   type ChinaPurchaseRound,
   type ChinaPurchaseTab,
 } from './china-purchase-model'
-import { useChinaOutboundCatalog, useChinaOutboundEditor } from './use-china-outbound-catalog'
+import { useChinaOutboundCatalog, useChinaOutboundEditor, useChinaOutboundFactories } from './use-china-outbound-catalog'
+import { purchaseProductsByFactory } from './china-purchase-factory-filter'
 
 const emptyData: ChinaPurchaseData = { brands: [], folders: [], products: [], requests: [] }
 const emptyUnreadFolders: readonly string[] = []
@@ -86,8 +87,12 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const actorId = profile?.status === 'active' && session?.user.id === profile.id ? profile.id : undefined
   const companyId = profile?.companyId ?? undefined
   const liveOutbound = workspaceActive && tab === 'outbound' && !preview && !pagePreview?.active
-  const outboundCatalog = useChinaOutboundCatalog(companyId, actorId, liveOutbound)
+  const readOrderFactories = CHINA_PURCHASE_PREVIEW_AVAILABLE && workspaceActive && tab === 'purchase'
+    && !pagePreview?.active && (!preview || previewUnreadFolders !== undefined) && unreadFolderIds.length === 0
+  const outboundCatalog = useChinaOutboundCatalog(companyId, actorId, liveOutbound || readOrderFactories && data.products.length > 0)
   const outboundEditor = useChinaOutboundEditor(companyId, actorId, liveOutbound)
+  const orderFactories = useChinaOutboundFactories(companyId, actorId, readOrderFactories)
+  const factoryProducts = useMemo(() => purchaseProductsByFactory(data, outboundCatalog.data, preview), [data, outboundCatalog.data, preview])
   const departmentId = workDepartmentId(profile?.departmentId, verifiedDepartmentWorkParents(profile))
   const canChangeSettings = actorId && audience === 'manager' && departmentId !== CHINA_DEPARTMENT_ID
   const canComplete = actorId && audience === 'manager' && settings.completionHandlerIds.includes(actorId)
@@ -236,8 +241,11 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   return (
     <div className="min-w-0">
       {tab !== 'outbound' && previewNotice}
-      {tab === 'purchase' && (!preview || previewState) && <ChinaPurchaseOrdersView data={data} today={today} audience={audience}
+      {tab === 'purchase' && (!preview || previewState) && <ChinaPurchaseOrdersView key={JSON.stringify([companyId, actorId])}
+        data={data} today={today} audience={audience}
         unreadFolderIds={unreadFolderIds} onUnreadFolderDisplayed={markPreviewFolderRead}
+        factories={readOrderFactories && actorId && companyId && (data.products.length === 0 || outboundCatalog.data) ? orderFactories.data : undefined}
+        factoryProducts={factoryProducts}
         settingsControl={canChangeSettings && <ChinaWorkSettingsButton actorId={actorId} settings={settings} onSave={setSettings} />}
         onOpenHistory={(product, round) => select('history', product, round)}
         onOpenPhoto={product => select('photo', product)}

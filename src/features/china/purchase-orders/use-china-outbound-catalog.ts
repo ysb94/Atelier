@@ -56,17 +56,21 @@ export function useChinaOutboundPurchasePhoto(productId: string, enabled: boolea
   return { data: canLoad ? query.data : undefined }
 }
 
+export function useChinaOutboundFactories(companyId: string | undefined, actorId: string | undefined, active: boolean) {
+  return useQuery({
+    ...sharedReadPolicy,
+    queryKey: chinaOutboundFactoriesKey(companyId, actorId),
+    queryFn: ({ signal }) => listChinaOutboundFactories(signal),
+    enabled: active && Boolean(companyId && actorId),
+  })
+}
+
 export function useChinaOutboundEditor(companyId: string | undefined, actorId: string | undefined, active: boolean): ChinaOutboundEditor | undefined {
   const cache = useQueryClient()
   const scope = active && companyId && actorId ? JSON.stringify([companyId, actorId]) : undefined
   const factoryKey = chinaOutboundFactoriesKey(companyId, actorId)
   const productKey = chinaOutboundPurchaseProductsKey(companyId, actorId)
-  const factories = useQuery({
-    ...sharedReadPolicy,
-    queryKey: factoryKey,
-    queryFn: ({ signal }) => listChinaOutboundFactories(signal),
-    enabled: Boolean(scope),
-  })
+  const factories = useChinaOutboundFactories(companyId, actorId, active)
   const [blockedScope, setBlockedScope] = useState<string>()
   const ready = scope && scope !== blockedScope && factories.isSuccess ? scope : undefined
   const currentScope = useRef<string | undefined>(undefined)
