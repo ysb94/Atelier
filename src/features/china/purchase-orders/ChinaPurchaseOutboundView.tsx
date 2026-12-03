@@ -320,10 +320,6 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
         <Button type="button" size="sm" aria-haspopup="dialog" onClick={() => setShipmentDialogOpen(true)}>
           <Plus aria-hidden="true" />출고장 추가
         </Button>
-        {regionStorageKey && <Button type="button" size="icon" variant="outline" aria-haspopup="dialog"
-          aria-label="출고 지역 관리" title="출고 지역 관리" onClick={() => setRegionDirectoryOpen(true)}>
-          <Plus aria-hidden="true" />
-        </Button>}
         <span aria-hidden="true" className="h-4 w-px bg-primary" />
       </div>}
     </div>
@@ -469,12 +465,16 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
     </div>
     {shipmentDialogOpen && shipment && onStartShipment && <WorkspaceTabOverlay>
       <ChinaShipmentStartDialog initialDate={shipment.shippedOn} initialRegion={adding ? shipment.shipmentRegion : undefined} regions={shipmentRegions}
-        onClose={() => setShipmentDialogOpen(false)} onConfirm={selection => {
+        onManageRegions={regionStorageKey ? () => setRegionDirectoryOpen(true) : undefined}
+        onClose={() => {
+          setRegionDirectoryOpen(false)
+          setShipmentDialogOpen(false)
+        }} onConfirm={selection => {
           onStartShipment(selection)
           setAdding(true)
         }} />
     </WorkspaceTabOverlay>}
-    {regionStorageKey && regionDirectoryOpen && <WorkspaceTabOverlay>
+    {shipmentDialogOpen && regionStorageKey && regionDirectoryOpen && <WorkspaceTabOverlay>
       <ChinaShipmentRegionDirectoryDialog regions={shipmentRegions} onClose={() => setRegionDirectoryOpen(false)}
         onSave={next => {
           saveLocalShipmentRegions(regionStorageKey, next)

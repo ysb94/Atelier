@@ -1,19 +1,21 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { validPurchaseShippingDate, type ChinaShipmentRegion, type ChinaShipmentStart } from './china-purchase-model'
 
-export function ChinaShipmentStartDialog({ initialDate, initialRegion, regions, onConfirm, onClose }: {
+export function ChinaShipmentStartDialog({ initialDate, initialRegion, regions, onManageRegions, onConfirm, onClose }: {
   initialDate: string
   initialRegion?: ChinaShipmentRegion
   regions: readonly ChinaShipmentRegion[]
+  onManageRegions?: () => void
   onConfirm: (selection: ChinaShipmentStart) => void
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const dateInput = useRef<HTMLInputElement>(null)
   const titleId = useId()
+  const regionLabelId = useId()
   const [shippedOn, setShippedOn] = useState(initialDate)
   const [regionId, setRegionId] = useState(initialRegion?.id)
   const shipmentRegion = regions.find(region => region.id === regionId)
@@ -53,8 +55,19 @@ export function ChinaShipmentStartDialog({ initialDate, initialRegion, regions, 
         선적일
         <Input ref={dateInput} type="date" value={shippedOn} required onChange={event => setShippedOn(event.currentTarget.value)} />
       </label>
-      <fieldset className="space-y-1.5">
-        <legend className="font-medium">출고 지역</legend>
+      <fieldset aria-labelledby={regionLabelId} className="space-y-1.5">
+        <legend className="font-medium">
+          <span className="inline-flex items-center gap-1">
+            <span id={regionLabelId}>출고 지역</span>
+            {onManageRegions && <Button type="button" size="icon" variant="outline" className="size-5"
+              aria-label="출고 지역 관리" title="출고 지역 관리" aria-haspopup="dialog" onClick={event => {
+                event.currentTarget.focus({ preventScroll: true })
+                onManageRegions()
+              }}>
+              <Plus className="size-3" aria-hidden="true" />
+            </Button>}
+          </span>
+        </legend>
         {regions.length ? <div className="grid grid-cols-2 gap-2">
           {regions.map(region => <Button key={region.id} type="button" variant={regionId === region.id ? 'default' : 'outline'}
             className="h-auto min-h-9 min-w-0 whitespace-normal break-all py-2"
