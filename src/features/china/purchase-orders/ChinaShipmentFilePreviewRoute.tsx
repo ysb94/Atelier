@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/supabase/auth'
 import { getMyChinaWorkOrders } from '@/lib/supabase/china-assigned-work-orders'
 import { CHINA_WORK_ORDERS_PATH, chinaShipmentPreviewDetails } from '@/lib/workspace/china-shipment-preview-navigation'
 import { CHINA_PURCHASE_PREVIEW_AVAILABLE } from './china-purchase-model'
+import { useChinaPurchasePreviewState } from './china-purchase-preview-state'
 import { ChinaShipmentFilePreview } from './ChinaShipmentFilePreview'
 
 export function ChinaShipmentFilePreviewRoute() {
@@ -16,7 +17,7 @@ export function ChinaShipmentFilePreviewRoute() {
   const active = useWorkspaceTabActivity()
   const preview = usePagePreview()
   const details = chinaShipmentPreviewDetails(pathname, search)
-  const eligible = CHINA_PURCHASE_PREVIEW_AVAILABLE && Boolean(details && accountId && profile?.id === accountId
+  const eligible = CHINA_PURCHASE_PREVIEW_AVAILABLE && Boolean(details && accountId && profile?.companyId && profile.id === accountId
     && profile.status === 'active' && !preview?.active)
   const existingScreen = useQuery({
     queryKey: ['china-work-screen', accountId],
@@ -31,11 +32,16 @@ export function ChinaShipmentFilePreviewRoute() {
     enabled: eligible && active && !existingScreen.data && !existingScreen.isError,
   })
 
-  if (!CHINA_PURCHASE_PREVIEW_AVAILABLE || !details) return <Navigate to={CHINA_WORK_ORDERS_PATH} replace />
   const role = existingScreen.data?.role ?? screen.data
-  if (eligible && !existingScreen.isError && !screen.isError && (role === 'manager' || role === 'worker')) {
+  const canView = eligible && !existingScreen.isError && !screen.isError && (role === 'manager' || role === 'worker')
+  const purchasePreview = useChinaPurchasePreviewState(profile?.companyId ?? undefined, accountId, canView)
+
+  if (!CHINA_PURCHASE_PREVIEW_AVAILABLE || !details) return <Navigate to={CHINA_WORK_ORDERS_PATH} replace />
+  if (canView) {
+    if (purchasePreview.isError) return <p role="alert">예시 발주서를 불러오지 못했습니다.</p>
+    if (!purchasePreview.data) return <p role="status">예시 발주서를 불러오는 중입니다.</p>
     return <ChinaShipmentFilePreview key={JSON.stringify([profile?.companyId, accountId, details.fileId])} shipmentRegion={details.shipmentRegion}
-      shippedOn={details.shippedOn} createdOn={details.createdOn} />
+      shippedOn={details.shippedOn} createdOn={details.createdOn} data={purchasePreview.data.purchasePreviewData} />
   }
   if (eligible && (existingScreen.isError || screen.isError)) return <p role="alert">중국 업무 접근을 확인하지 못했습니다.</p>
   if (eligible && !role && screen.isPending) return <p role="status">중국 업무 접근을 확인하는 중입니다.</p>

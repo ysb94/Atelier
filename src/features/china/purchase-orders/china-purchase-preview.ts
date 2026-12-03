@@ -28,7 +28,7 @@ export const purchasePreviewData: ChinaPurchaseData = {
     { id: 'season-26', name: '26 W', brandId: 'voy', openedOn: '2026-02-16', plannedProductCount: 3 },
   ],
   products: [
-    { id: 'mas-0522', brandId: 'mas', sku: 'M0522', name: '미니 리본포켓백팩 [포그그린]', imageUrl: photo, rounds: [
+    { id: 'mas-0522', brandId: 'mas', sku: 'M0522', name: '미니 리본포켓백팩 [포그그린]', imageUrl: photo, factoryIds: ['guangzhou-bags'], rounds: [
       round('mas-0522-1', 1, '2026-09-24', 3000, 'season-27', [
         { id: 'mas-delivery-1', shippedOn: '2026-11-19', quantity: 800, documentNo: 'DN-261119-01' },
         { id: 'mas-delivery-2', shippedOn: '2026-11-29', quantity: 500, documentNo: 'DN-261129-01' },
@@ -39,17 +39,17 @@ export const purchasePreviewData: ChinaPurchaseData = {
       round('mas-0522-3', 3, '2026-11-08', 2000, 'mas-26'),
       round('mas-0522-4', 4, '2026-11-27', 3300, 'mas-26'),
     ] },
-    { id: 'nee-0834', brandId: 'nee', sku: 'N0834', name: '데일리 스트링 파우치 [블랙]', rounds: [
+    { id: 'nee-0834', brandId: 'nee', sku: 'N0834', name: '데일리 스트링 파우치 [블랙]', factoryIds: ['yiwu'], rounds: [
       round('nee-0834-1', 1, '2026-09-29', 3000, 'nee-25', [
         { id: 'nee-delivery-1', shippedOn: '2026-11-25', quantity: 2000 },
       ]),
       round('nee-0834-2', 2, '2026-10-15', 3000, 'nee-25'),
     ] },
-    { id: 'voy-1046', brandId: 'voy', sku: 'V1046', name: '라이트 트래블 토트 [샌드]', rounds: [
+    { id: 'voy-1046', brandId: 'voy', sku: 'V1046', name: '라이트 트래블 토트 [샌드]', factoryIds: ['yiwu'], rounds: [
       round('voy-1046-1', 1, '2026-10-04', 3300, 'season-27', [], 'planning'),
       round('voy-1046-2', 2, '2026-11-08', 3000, 'season-26'),
     ] },
-    { id: 'mas-0524', brandId: 'mas', sku: 'M0524', name: '미니 리본포켓백팩 [블랙]', rounds: [
+    { id: 'mas-0524', brandId: 'mas', sku: 'M0524', name: '미니 리본포켓백팩 [블랙]', factoryIds: ['guangzhou-wallets'], rounds: [
       round('mas-0524-1', 1, '2026-11-19', 3000, 'mas-26'),
       round('mas-0524-2', 2, '2026-11-27', 3000, 'mas-26'),
     ] },
@@ -61,4 +61,4 @@ export const purchasePreviewData: ChinaPurchaseData = {
   ],
 }
 
-export const purchasePreviewUnreadFolderIds = ['season-27', 'mas-26'] as const
+export const purchasePreviewUnreadFolderIds: readonly string[] = ['season-27', 'mas-26']

@@ -1,34 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowDownUp, FileDown, ImageOff, Save, Search, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
-import { formatPurchaseQuantity, purchaseShortDate } from './china-purchase-model'
+import { readOutboundFactories } from './china-outbound-local-factories'
+import { formatPurchaseQuantity, purchaseIsOverdue, purchaseOpenQuantity, purchaseShortDate, type ChinaPurchaseBrand, type ChinaPurchaseData } from './china-purchase-model'
+import { purchasePreviewDate } from './china-purchase-preview-state'
 import './china-purchase-orders.css'
 import './china-shipment-file-preview.css'
 
-const brands = [
-  { id: 'all', code: 'ALL', name: '전체 브랜드', tone: 'neutral' },
-  { id: 'mas', code: 'MAS', name: 'Masmarulez', tone: 'mas' },
-  { id: 'nee', code: 'NEE', name: 'Neeoru', tone: 'nee' },
-  { id: 'voy', code: 'VOY', name: 'Voyatton', tone: 'voy' },
-  { id: 'kb', code: 'KB', name: 'KinkBlack', tone: 'kb' },
-]
-const factories = ['광저우 가방', '광저우 지갑', '이우', '선배', '로우']
-const products = [
-  { sku: 'M0522', brand: 'mas', name: '셔링에코백 [아이보리]', factory: '광저우 가방', remaining: 3500, overdue: 1200, isNew: true },
-  { sku: 'N0834', brand: 'nee', name: '래빗에코백 [와이드 스카이블루]', factory: '이우', remaining: 2400 },
-  { sku: 'V1046', brand: 'voy', name: '래빗에코백 [스카이블루]', factory: '이우', remaining: 2150, isNew: true },
-  { sku: 'M0524', brand: 'mas', name: '래빗에코백 [블랙]', factory: '광저우 지갑', remaining: 2380 },
-  { sku: 'KB0160', brand: 'kb', name: '데일리 숄더백 [브라운]', factory: '선배', remaining: 580 },
-]
-const initialLines = [
-  { sku: 'M0522', quantity: '', perBox: '', lastBox: '' },
-  { sku: 'N0834', quantity: '2000', perBox: '25', lastBox: '' },
-  { sku: 'V1046', quantity: '2015', perBox: '25', lastBox: '' },
-  { sku: 'M0524', quantity: '2015', perBox: '25', lastBox: '15' },
-]
-type Line = (typeof initialLines)[number]
+const allBrands: ChinaPurchaseBrand = { id: 'all', code: 'ALL', name: '전체 브랜드', tone: 'neutral' }
+const factories = readOutboundFactories()
 const emptyLine = { quantity: '', perBox: '', lastBox: '' }
+type Line = { productId: string } & typeof emptyLine
 
 function boxCount({ quantity, perBox, lastBox }: Line) {
   const units = Number(quantity)
@@ -39,56 +22,61 @@ function boxCount({ quantity, perBox, lastBox }: Line) {
   return Math.ceil(units / capacity)
 }
 
-function BrandMark({ brandId }: { brandId: string }) {
-  const brand = brands.find(item => item.id === brandId)
-  return <span className="china-po-mark" data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code}</span>
+function BrandMark({ brand }: { brand?: ChinaPurchaseBrand }) {
+  return <span className="china-po-mark" data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code ?? '—'}</span>
 }
 
 function ProductPhoto({ sku, imageUrl }: { sku: string; imageUrl?: string }) {
   return <span className="shipment-file-product">
     <span className="shipment-file-thumbnail">
-      {imageUrl && sku !== 'KB0160' ? <img src={imageUrl} alt="" width={20} height={20} /> : <ImageOff size={12} aria-hidden="true" />}
+      {imageUrl ? <img src={imageUrl} alt="" width={20} height={20} /> : <ImageOff size={12} aria-hidden="true" />}
     </span>
     <span>{sku}</span>
   </span>
 }
 
-export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn }: {
+export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn, data }: {
   shipmentRegion: string
   shippedOn: string
   createdOn: string
+  data: ChinaPurchaseData
 }) {
   const [brand, setBrand] = useState('all')
   const [factory, setFactory] = useState('')
   const [search, setSearch] = useState('')
-  const [lines, setLines] = useState(initialLines)
-  const [imageUrl, setImageUrl] = useState<string>()
-  useEffect(() => {
-    let active = true
-    void import('./china-purchase-preview').then(({ purchasePreviewData }) => {
-      if (active) setImageUrl(purchasePreviewData.products[0]?.imageUrl)
-    }, () => { /* 사진을 불러올 수 없으면 자리표시자를 유지한다. */ })
-    return () => { active = false }
-  }, [])
+  const [lines, setLines] = useState<Line[]>([])
+  const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
+  const products = useMemo(() => new Map(data.products.map(product => [product.id, product])), [data.products])
+  const orders = useMemo(() => data.products.flatMap(product => {
+    let remaining = 0
+    let overdue = 0
+    for (const round of product.rounds) {
+      const quantity = purchaseOpenQuantity(round)
+      remaining += quantity
+      if (purchaseIsOverdue(round, purchasePreviewDate)) overdue += quantity
+    }
+    if (!remaining) return []
+    return [{ product, remaining, overdue, isNew: product.rounds.some(round => round.number === 1 && round.source === 'planning') }]
+  }), [data.products])
   const query = search.trim().toLocaleLowerCase()
-  const visible = products.filter(product => (brand === 'all' || product.brand === brand)
-    && (!factory || product.factory === factory)
+  const visible = orders.filter(({ product }) => (brand === 'all' || product.brandId === brand)
+    && (!factory || product.factoryIds?.includes(factory))
     && (!query || [product.sku, product.name].some(value => value.toLocaleLowerCase().includes(query))))
   const preparedBoxes = lines.reduce((total, line) => total + (boxCount(line) ?? 0), 0)
 
-  function toggle(sku: string) {
-    setLines(current => current.some(line => line.sku === sku)
-      ? current.filter(line => line.sku !== sku) : [...current, { sku, ...emptyLine }])
+  function toggle(productId: string) {
+    setLines(current => current.some(line => line.productId === productId)
+      ? current.filter(line => line.productId !== productId) : [...current, { productId, ...emptyLine }])
   }
 
-  function edit(sku: string, field: keyof typeof emptyLine, value: string) {
-    setLines(current => current.map(line => line.sku === sku ? { ...line, [field]: value } : line))
+  function edit(productId: string, field: keyof typeof emptyLine, value: string) {
+    setLines(current => current.map(line => line.productId === productId ? { ...line, [field]: value } : line))
   }
 
   return <section className="china-po shipment-file-preview" aria-label="출고 파일 미리보기">
     <header className="shipment-file-header">
       <div className="china-po-brands" role="group" aria-label="브랜드">
-        {brands.map(item => <Button key={item.id} type="button" variant="ghost" className="china-po-brand"
+        {[allBrands, ...data.brands].map(item => <Button key={item.id} type="button" variant="ghost" className="china-po-brand"
           data-tone={item.tone} aria-label={item.name} aria-pressed={brand === item.id} onClick={() => setBrand(item.id)}>{item.code}</Button>)}
       </div>
       <div className="shipment-file-heading">
@@ -106,7 +94,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn 
           <label className="shipment-file-factory">생산공장 선택
             <Select value={factory} onChange={event => setFactory(event.currentTarget.value)}>
               <option value="">전체</option>
-              {factories.map(name => <option key={name}>{name}</option>)}
+              {factories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </Select>
           </label>
           <div className="shipment-file-search">
@@ -123,14 +111,14 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn 
               <th scope="col">Product</th><th scope="col"><span className="sr-only">담기</span></th>
               <th scope="col">남은수량</th><th scope="col">+60</th>
             </tr></thead>
-            <tbody>{visible.map(product => <tr key={product.sku}>
-              <td><BrandMark brandId={product.brand} /></td>
-              <td>{product.isNew && <span className="china-po-new" role="img" aria-label="신규발주">N</span>}</td>
-              <th scope="row"><ProductPhoto sku={product.sku} imageUrl={imageUrl} /></th><td className="shipment-file-name">{product.name}</td>
-              <td><input type="checkbox" checked={lines.some(line => line.sku === product.sku)}
-                aria-label={`${product.sku} 담기`} onChange={() => toggle(product.sku)} /></td>
-              <td>{formatPurchaseQuantity(product.remaining)}</td>
-              <td className="shipment-file-overdue">{product.overdue ? formatPurchaseQuantity(product.overdue) : ''}</td>
+            <tbody>{visible.map(({ product, remaining, overdue, isNew }) => <tr key={product.id}>
+              <td><BrandMark brand={brands.get(product.brandId)} /></td>
+              <td>{isNew && <span className="china-po-new" role="img" aria-label="신규발주">N</span>}</td>
+              <th scope="row"><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th><td className="shipment-file-name">{product.name}</td>
+              <td><input type="checkbox" checked={lines.some(line => line.productId === product.id)}
+                aria-label={`${product.sku} 담기`} onChange={() => toggle(product.id)} /></td>
+              <td>{formatPurchaseQuantity(remaining)}</td>
+              <td className="shipment-file-overdue">{overdue ? formatPurchaseQuantity(overdue) : ''}</td>
             </tr>)}
             {visible.length === 0 && <tr><td colSpan={7}>조건에 맞는 상품이 없습니다.</td></tr>}</tbody>
           </table>
@@ -140,7 +128,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn 
       <section className="shipment-file-selected" aria-label="담은 상품과 박스 수량">
         <div className="shipment-file-tools shipment-file-output-tools">
           <Button type="button" size="sm" variant="outline" onClick={() => setLines(current =>
-            [...current].sort((left, right) => left.sku.localeCompare(right.sku, 'ko', { numeric: true })))}>
+            [...current].sort((left, right) => (products.get(left.productId)?.sku ?? '')
+              .localeCompare(products.get(right.productId)?.sku ?? '', 'ko', { numeric: true })))}>
             <ArrowDownUp aria-hidden="true" />정렬
           </Button>
           <Button type="button" size="sm" variant="outline" disabled><FileDown aria-hidden="true" />출력파일 생성</Button>
@@ -158,17 +147,17 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn 
               <th scope="col">상태</th><th scope="col"><span className="sr-only">박스 수 합계</span></th>
             </tr></thead>
             <tbody>{lines.map(line => {
-              const product = products.find(item => item.sku === line.sku)!
+              const product = products.get(line.productId)
+              if (!product) return null
               const boxes = boxCount(line)
-              return <tr key={line.sku}>
-                <td><button type="button" aria-label={`${line.sku} 빼기`} onClick={() => toggle(line.sku)}><Trash2 size={12} aria-hidden="true" /></button></td>
-                <td><BrandMark brandId={product.brand} /></td><th scope="row"><ProductPhoto sku={product.sku} imageUrl={imageUrl} /></th>
+              return <tr key={product.id}>
+                <td><button type="button" aria-label={`${product.sku} 빼기`} onClick={() => toggle(product.id)}><Trash2 size={12} aria-hidden="true" /></button></td>
+                <td><BrandMark brand={brands.get(product.brandId)} /></td><th scope="row"><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th>
                 <td className="shipment-file-name">{product.name}</td>
                 {([['quantity', '납품수량'], ['perBox', '박스당 수량'], ['lastBox', '마지막 박스 수량']] as const).map(([field, label]) =>
                   <td key={field} className={field === 'quantity' ? 'shipment-file-divider' : undefined}>
-                    <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${line.sku} ${label}`}
-                      value={line[field]} placeholder={field === 'quantity' && line.sku === 'M0522' ? '5,000' : undefined}
-                      onChange={event => edit(line.sku, field, event.currentTarget.value)} />
+                    <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${product.sku} ${label}`}
+                      value={line[field]} onChange={event => edit(product.id, field, event.currentTarget.value)} />
                   </td>)}
                 <td><span className="shipment-file-dot" data-complete={boxes !== null} role="img"
                   aria-label={boxes === null ? '수량 확인 필요' : '입력 완료'} /></td>
