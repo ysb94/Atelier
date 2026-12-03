@@ -72,8 +72,7 @@ export type ChinaPurchaseData = {
   requests: readonly ChinaPurchaseRequest[]
 }
 
-export const purchaseShipmentRegions = { guangzhou: '광저우', yiwu: '이우' } as const
-export type ChinaShipmentRegion = keyof typeof purchaseShipmentRegions
+export type ChinaShipmentRegion = { id: string; name: string }
 export type ChinaShipmentStart = { shippedOn: string; shipmentRegion: ChinaShipmentRegion }
 
 export type ChinaPurchaseDeliveryDraft = {

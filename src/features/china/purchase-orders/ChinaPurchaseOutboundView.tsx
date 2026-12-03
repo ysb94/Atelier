@@ -10,10 +10,12 @@ import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type Chin
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
 import { ChinaPurchaseFactoryFilters } from './ChinaPurchaseFactoryFilters'
 import { ChinaShipmentStartDialog } from './ChinaShipmentStartDialog'
+import { ChinaShipmentRegionDirectoryDialog } from './ChinaShipmentRegionDirectoryDialog'
+import { readLocalShipmentRegions, saveLocalShipmentRegions, shipmentRegionDirectoryKey } from './china-outbound-local-shipment-regions'
 import { outboundFactoryDirectoryKey, readOutboundFactories, saveOutboundFactories, type OutboundFactory } from './china-outbound-local-factories'
 import { outboundLocalImportKey, readOutboundLocalImport, saveOutboundLocalImport } from './china-outbound-local-import'
 import { purchaseHasOpenFirstPlanningRound, type ChinaPurchaseBrand, type ChinaPurchaseData, type ChinaPurchaseDeliveryDraft,
-  type ChinaPurchaseProduct, type ChinaShipmentStart } from './china-purchase-model'
+  type ChinaPurchaseProduct, type ChinaShipmentRegion, type ChinaShipmentStart } from './china-purchase-model'
 import './china-purchase-orders.css'
 import { useChinaOutboundPurchasePhoto } from './use-china-outbound-catalog'
 
@@ -87,6 +89,7 @@ type OutboundViewProps = {
   notice?: ReactNode
   shipment?: Pick<ChinaPurchaseDeliveryDraft, 'shippedOn' | 'shipmentRegion'>
   onStartShipment?: (selection: ChinaShipmentStart) => void
+  onShipmentRegionsChange?: (regions: readonly ChinaShipmentRegion[]) => void
   children: ReactNode
 }
 
@@ -94,19 +97,23 @@ export function ChinaPurchaseOutboundView(props: OutboundViewProps) {
   const { profile, session } = useAuth()
   const actorId = profile?.status === 'active' && profile.id === session?.user.id ? profile.id : undefined
   const companyId = profile?.companyId ?? ''
-  const key = import.meta.env.DEV && props.preview && actorId
+  const localIdentity = import.meta.env.DEV && actorId
     ? outboundLocalImportKey(window.location.hostname, companyId, actorId)
     : undefined
+  const localImportKey = props.preview ? localIdentity : undefined
   const editor = !props.preview && actorId && companyId ? props.editor : undefined
-  return <OutboundProductPanel key={key ?? JSON.stringify([props.preview, companyId, actorId])}
-    {...props} editor={editor} localImportKey={key} />
+  return <OutboundProductPanel key={localImportKey ?? JSON.stringify([props.preview, companyId, actorId])}
+    {...props} editor={editor} localImportKey={localImportKey}
+    regionStorageKey={localIdentity ? shipmentRegionDirectoryKey(localIdentity) : undefined} />
 }
 
-function OutboundProductPanel({ data, preview, loading, catalogError, editor, notice, shipment, onStartShipment, children, localImportKey }:
-  OutboundViewProps & { localImportKey?: string }) {
+function OutboundProductPanel({ data, preview, loading, catalogError, editor, notice, shipment, onStartShipment, onShipmentRegionsChange, children, localImportKey, regionStorageKey }:
+  OutboundViewProps & { localImportKey?: string; regionStorageKey?: string }) {
   const factoryStorageKey = localImportKey ? outboundFactoryDirectoryKey(localImportKey) : undefined
   const [adding, setAdding] = useState(false)
   const [shipmentDialogOpen, setShipmentDialogOpen] = useState(false)
+  const [regionDirectoryOpen, setRegionDirectoryOpen] = useState(false)
+  const [shipmentRegions, setShipmentRegions] = useState(() => readLocalShipmentRegions(regionStorageKey))
   const [factoryDialogOpen, setFactoryDialogOpen] = useState(false)
   const [localFactories, setLocalFactories] = useState(() => readOutboundFactories(factoryStorageKey))
   const [sort, setSort] = useState<Sort | null>(null)
@@ -313,6 +320,10 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
         <Button type="button" size="sm" aria-haspopup="dialog" onClick={() => setShipmentDialogOpen(true)}>
           <Plus aria-hidden="true" />출고장 추가
         </Button>
+        {regionStorageKey && <Button type="button" size="icon" variant="outline" aria-haspopup="dialog"
+          aria-label="출고 지역 관리" title="출고 지역 관리" onClick={() => setRegionDirectoryOpen(true)}>
+          <Plus aria-hidden="true" />
+        </Button>}
         <span aria-hidden="true" className="h-4 w-px bg-primary" />
       </div>}
     </div>
@@ -457,10 +468,18 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
       </section>}
     </div>
     {shipmentDialogOpen && shipment && onStartShipment && <WorkspaceTabOverlay>
-      <ChinaShipmentStartDialog initialDate={shipment.shippedOn} initialRegion={adding ? shipment.shipmentRegion : undefined}
+      <ChinaShipmentStartDialog initialDate={shipment.shippedOn} initialRegion={adding ? shipment.shipmentRegion : undefined} regions={shipmentRegions}
         onClose={() => setShipmentDialogOpen(false)} onConfirm={selection => {
           onStartShipment(selection)
           setAdding(true)
+        }} />
+    </WorkspaceTabOverlay>}
+    {regionStorageKey && regionDirectoryOpen && <WorkspaceTabOverlay>
+      <ChinaShipmentRegionDirectoryDialog regions={shipmentRegions} onClose={() => setRegionDirectoryOpen(false)}
+        onSave={next => {
+          saveLocalShipmentRegions(regionStorageKey, next)
+          setShipmentRegions(next)
+          onShipmentRegionsChange?.(next)
         }} />
     </WorkspaceTabOverlay>}
     {factoryDialogOpen && <WorkspaceTabOverlay>

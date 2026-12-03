@@ -2,11 +2,12 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { purchaseShipmentRegions, validPurchaseShippingDate, type ChinaShipmentRegion, type ChinaShipmentStart } from './china-purchase-model'
+import { validPurchaseShippingDate, type ChinaShipmentRegion, type ChinaShipmentStart } from './china-purchase-model'
 
-export function ChinaShipmentStartDialog({ initialDate, initialRegion, onConfirm, onClose }: {
+export function ChinaShipmentStartDialog({ initialDate, initialRegion, regions, onConfirm, onClose }: {
   initialDate: string
   initialRegion?: ChinaShipmentRegion
+  regions: readonly ChinaShipmentRegion[]
   onConfirm: (selection: ChinaShipmentStart) => void
   onClose: () => void
 }) {
@@ -14,7 +15,8 @@ export function ChinaShipmentStartDialog({ initialDate, initialRegion, onConfirm
   const dateInput = useRef<HTMLInputElement>(null)
   const titleId = useId()
   const [shippedOn, setShippedOn] = useState(initialDate)
-  const [shipmentRegion, setShipmentRegion] = useState(initialRegion)
+  const [regionId, setRegionId] = useState(initialRegion?.id)
+  const shipmentRegion = regions.find(region => region.id === regionId)
   const valid = validPurchaseShippingDate(shippedOn)
 
   useEffect(() => {
@@ -53,11 +55,11 @@ export function ChinaShipmentStartDialog({ initialDate, initialRegion, onConfirm
       </label>
       <fieldset className="space-y-1.5">
         <legend className="font-medium">출고 지역</legend>
-        <div className="grid grid-cols-2 gap-2">
-          {(Object.keys(purchaseShipmentRegions) as ChinaShipmentRegion[]).map(region =>
-            <Button key={region} type="button" variant={shipmentRegion === region ? 'default' : 'outline'}
-              aria-pressed={shipmentRegion === region} onClick={() => setShipmentRegion(region)}>{purchaseShipmentRegions[region]}</Button>)}
-        </div>
+        {regions.length ? <div className="grid grid-cols-2 gap-2">
+          {regions.map(region => <Button key={region.id} type="button" variant={regionId === region.id ? 'default' : 'outline'}
+            className="h-auto min-h-9 min-w-0 whitespace-normal break-all py-2"
+            aria-pressed={regionId === region.id} onClick={() => setRegionId(region.id)}>{region.name}</Button>)}
+        </div> : <p className="text-muted-foreground">등록된 출고 지역이 없습니다. 출고 지역 관리에서 지역을 추가해 주세요.</p>}
       </fieldset>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" onClick={close}>취소</Button>

@@ -5,7 +5,6 @@ import { cn } from '@/lib/utils'
 import {
   formatPurchaseQuantity,
   purchaseRemaining,
-  purchaseShipmentRegions,
   validPurchaseShippingDate,
   type ChinaPurchaseData,
   type ChinaPurchaseDeliveryDraft,
@@ -78,7 +77,7 @@ export function ChinaPurchaseDeliveryForm({ data, draft, referenceNumber, onChan
         <dl className="flex flex-wrap items-start gap-x-6 gap-y-2 text-sm">
           <div><dt className="text-muted-foreground">선적일</dt><dd className="mt-1 font-medium">{draft.shippedOn}</dd></div>
           <div><dt className="text-muted-foreground">출고 지역</dt><dd className="mt-1 font-medium">
-            {draft.shipmentRegion ? purchaseShipmentRegions[draft.shipmentRegion] : '미선택'}
+            {draft.shipmentRegion ? <span className="break-all">{draft.shipmentRegion.name}</span> : '미선택'}
           </dd></div>
         </dl>
         <label>
@@ -131,7 +130,8 @@ export function ChinaPurchaseDeliveryForm({ data, draft, referenceNumber, onChan
       </div>
       {validation && <p className="china-purchase-delivery-message china-purchase-delivery-excess" role="alert">{validation}</p>}
       <p className="china-purchase-delivery-message" role="status">
-        {message || (!options.length ? '선택할 발주 차수가 없습니다.' : !onRegister ? '납품서 등록 연결 준비 중' : '')}
+        {message || (!options.length ? '선택할 발주 차수가 없습니다.' : !onRegister ? '납품서 등록 연결 준비 중'
+          : !draft.shipmentRegion ? '출고장 추가에서 출고 지역을 다시 선택해 주세요.' : '')}
       </p>
     </form>
   )

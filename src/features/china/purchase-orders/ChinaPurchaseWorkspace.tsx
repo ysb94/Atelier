@@ -23,7 +23,6 @@ import {
   PURCHASE_OVERDUE_DAYS,
   purchaseElapsedDays,
   purchaseRemaining,
-  purchaseShipmentRegions,
   purchaseShortDate,
   validPurchaseShippingDate,
   type ChinaPurchaseAudience,
@@ -35,6 +34,7 @@ import {
   type ChinaPurchaseRound,
   type ChinaPurchaseTab,
   type ChinaShipmentStart,
+  type ChinaShipmentRegion,
 } from './china-purchase-model'
 import { useChinaOutboundCatalog, useChinaOutboundEditor, useChinaOutboundFactories } from './use-china-outbound-catalog'
 import { purchaseProductsByFactory } from './china-purchase-factory-filter'
@@ -169,6 +169,14 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
     setDeliveryMessage('')
   }
 
+  function updateShipmentRegions(regions: readonly ChinaShipmentRegion[]) {
+    setDelivery(current => {
+      if (!current.shipmentRegion) return current
+      const selected = regions.find(region => region.id === current.shipmentRegion?.id)
+      return selected === current.shipmentRegion ? current : { ...current, shipmentRegion: selected }
+    })
+  }
+
   function registerDelivery(next: ChinaPurchaseDeliveryDraft) {
     if (!preview || !previewState) return
     const { shippedOn, shipmentRegion } = next
@@ -184,7 +192,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
     const trackingNumber = next.trackingNumber.trim() || undefined
     const receipts = new Map<string, ChinaPurchaseReceipt[]>()
     for (const item of next.items) {
-      const receipt = { id: documentNo + '-' + item.key, shippedOn, shipmentRegion, documentNo, trackingNumber, quantity: Number(item.quantity) }
+      const receipt = { id: documentNo + '-' + item.key, shippedOn, shipmentRegion: { ...shipmentRegion }, documentNo, trackingNumber, quantity: Number(item.quantity) }
       const group = receipts.get(item.roundId)
       if (group) group.push(receipt)
       else receipts.set(item.roundId, [receipt])
@@ -201,7 +209,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
     })
     setDelivery(emptyDelivery(next.shippedOn))
     setDeliveryNumber(number => number + 1)
-    setDeliveryMessage(`예시 납품서를 등록했습니다. ${shippedOn} · ${purchaseShipmentRegions[shipmentRegion]}. 발주서에서 차수별 남은 수량과 납품 이력을 확인할 수 있습니다.`)
+    setDeliveryMessage(`예시 납품서를 등록했습니다. ${shippedOn} · ${shipmentRegion.name}. 발주서에서 차수별 남은 수량과 납품 이력을 확인할 수 있습니다.`)
   }
 
   function handleRoundAction(body: string) {
@@ -262,7 +270,8 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
         onComplete={canPreviewActions && canComplete ? (product, round) => select('complete', product, round) : undefined} />}
       {tab === 'outbound' && <ChinaPurchaseOutboundView data={preview ? data : outboundCatalog.data ?? emptyData} preview={preview}
         loading={preview ? !previewState && !previewError : outboundCatalog.loading} notice={previewNotice}
-        catalogError={outboundCatalog.error} editor={outboundEditor} shipment={delivery} onStartShipment={startShipment}>
+        catalogError={outboundCatalog.error} editor={outboundEditor} shipment={delivery} onStartShipment={startShipment}
+        onShipmentRegionsChange={updateShipmentRegions}>
         {CHINA_PURCHASE_PREVIEW_AVAILABLE && <ChinaPurchaseDeliveryForm data={data} draft={delivery}
           referenceNumber={canPreviewActions ? 'DN-' + delivery.shippedOn.slice(2).replaceAll('-', '') + '-' + String(deliveryNumber).padStart(2, '0') : undefined}
           onChange={changeDelivery} onRegister={canPreviewActions ? registerDelivery : undefined} message={deliveryMessage} />}
