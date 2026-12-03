@@ -143,7 +143,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             <thead><tr>
               <th scope="col"><span className="sr-only">삭제</span></th><th scope="col">BR</th>
               <th scope="col">Photo</th><th scope="col">Product</th><th scope="col" className="shipment-file-divider">납품수량</th>
-              <th scope="col">/ BOX</th><th scope="col"><span className="shipment-file-last-box">LAST BOX</span></th>
+              <th scope="col">박스당 수량</th><th scope="col"><span className="shipment-file-last-box">박스수</span></th>
               <th scope="col">상태</th><th scope="col"><span className="sr-only">박스 수 합계</span></th>
             </tr></thead>
             <tbody>{lines.map(line => {
