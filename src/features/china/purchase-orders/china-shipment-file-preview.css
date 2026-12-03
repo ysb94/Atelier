@@ -112,15 +112,13 @@
 .shipment-file-catalog-table thead th:nth-child(6) { padding-inline: 2px; white-space: nowrap; }
 .shipment-file-catalog-table th:nth-child(7) { width: clamp(52px, 3.5cqi, 82px); }
 .shipment-file-lines th:nth-child(5) { width: 12%; }
-.shipment-file-lines th:nth-child(6), .shipment-file-lines th:nth-child(7), .shipment-file-lines th:nth-child(9) { width: 10%; }
-.shipment-file-lines th:nth-child(8) { width: 6%; }
+.shipment-file-lines th:nth-child(6), .shipment-file-lines th:nth-child(7), .shipment-file-lines th:nth-child(8) { width: 10%; }
+.shipment-file-lines th:nth-child(9) { width: 6%; }
 .shipment-file-lines thead .shipment-file-divider { border-left: 7px solid var(--color-background); }
 .shipment-file-lines tfoot td { height: 49px; }
-.shipment-file-last-box { display: inline-block; font-size: var(--shipment-control-font); overflow-wrap: normal; }
 .shipment-file-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--po-red); }
 .shipment-file-dot[data-complete='true'] { background: var(--po-new); }
-.shipment-file-box-total { white-space: nowrap; color: var(--color-muted-foreground); font-size: var(--shipment-control-font); }
-.shipment-file-box-total strong { color: var(--color-foreground); font-size: var(--shipment-table-font); }
+.shipment-file-quantity-total { overflow-wrap: anywhere; color: var(--color-foreground); }
 .shipment-file-note { margin: 8px 0 0; color: var(--color-muted-foreground); font-size: var(--shipment-control-font); }
 
 @container (max-width: 1120px) {

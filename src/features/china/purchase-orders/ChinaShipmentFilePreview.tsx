@@ -10,16 +10,21 @@ import './china-shipment-file-preview.css'
 
 const allBrands: ChinaPurchaseBrand = { id: 'all', code: 'ALL', name: '전체 브랜드', tone: 'neutral' }
 const factories = readOutboundFactories()
-const emptyLine = { quantity: '', perBox: '', lastBox: '' }
+const emptyLine = { quantity: '', perBox: '', boxCount: '' }
 type Line = { productId: string } & typeof emptyLine
 
-function boxCount({ quantity, perBox, lastBox }: Line) {
-  const units = Number(quantity)
-  const capacity = Number(perBox)
-  const remainder = Number(lastBox)
-  if (!Number.isSafeInteger(units) || units <= 0 || !Number.isSafeInteger(capacity) || capacity <= 0
-    || units % capacity !== remainder) return null
-  return Math.ceil(units / capacity)
+function positiveSafeInteger(value: string) {
+  const number = Number(value)
+  return /^\d+$/.test(value) && Number.isSafeInteger(number) && number > 0 ? number : null
+}
+
+function lineTotals({ quantity, perBox, boxCount }: Line) {
+  const unitsPerBox = positiveSafeInteger(perBox)
+  const boxes = positiveSafeInteger(boxCount)
+  const units = unitsPerBox && boxes ? unitsPerBox * boxes : null
+  const totalQuantity = units !== null && Number.isSafeInteger(units) ? units : null
+  const complete = totalQuantity !== null && positiveSafeInteger(quantity) === totalQuantity
+  return { totalQuantity, complete, preparedBoxes: complete ? boxes ?? 0 : 0 }
 }
 
 function BrandMark({ brand }: { brand?: ChinaPurchaseBrand }) {
@@ -62,7 +67,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const visible = orders.filter(({ product }) => (brand === 'all' || product.brandId === brand)
     && (!factory || product.factoryIds?.includes(factory))
     && (!query || [product.sku, product.name].some(value => value.toLocaleLowerCase().includes(query))))
-  const preparedBoxes = lines.reduce((total, line) => total + (boxCount(line) ?? 0), 0)
+  const totals = lines.map(line => ({ line, ...lineTotals(line) }))
+  const preparedBoxes = totals.reduce((sum, row) => sum + BigInt(row.preparedBoxes), 0n)
 
   function toggle(productId: string) {
     setLines(current => current.some(line => line.productId === productId)
@@ -133,7 +139,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             <ArrowDownUp aria-hidden="true" />정렬
           </Button>
           <Button type="button" size="sm" variant="outline" disabled><FileDown aria-hidden="true" />출력파일 생성</Button>
-          <p className="shipment-file-preparing"><strong>{lines.length}</strong> style <strong>{preparedBoxes}</strong> box <em>준비중</em></p>
+          <p className="shipment-file-preparing"><strong>{lines.length}</strong> style <strong>{preparedBoxes.toString()}</strong> box <em>준비중</em></p>
           <p className="shipment-file-complete"><strong>0</strong> style <strong>0</strong> box 출력완료</p>
         </div>
         <div className="shipment-file-scroll" role="region" aria-label="담은 상품 표 가로 스크롤" tabIndex={0}>
@@ -143,25 +149,24 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             <thead><tr>
               <th scope="col"><span className="sr-only">삭제</span></th><th scope="col">BR</th>
               <th scope="col">Photo</th><th scope="col">Product</th><th scope="col" className="shipment-file-divider">납품수량</th>
-              <th scope="col">박스당 수량</th><th scope="col"><span className="shipment-file-last-box">박스수</span></th>
-              <th scope="col">상태</th><th scope="col"><span className="sr-only">박스 수 합계</span></th>
+              <th scope="col">박스당 수량</th><th scope="col">박스수</th>
+              <th scope="col">총수량</th><th scope="col">상태</th>
             </tr></thead>
-            <tbody>{lines.map(line => {
+            <tbody>{totals.map(({ line, totalQuantity, complete }) => {
               const product = products.get(line.productId)
               if (!product) return null
-              const boxes = boxCount(line)
               return <tr key={product.id}>
                 <td><button type="button" aria-label={`${product.sku} 빼기`} onClick={() => toggle(product.id)}><Trash2 size={12} aria-hidden="true" /></button></td>
                 <td><BrandMark brand={brands.get(product.brandId)} /></td><th scope="row"><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th>
                 <td className="shipment-file-name">{product.name}</td>
-                {([['quantity', '납품수량'], ['perBox', '박스당 수량'], ['lastBox', '마지막 박스 수량']] as const).map(([field, label]) =>
+                {([['quantity', '납품수량'], ['perBox', '박스당 수량'], ['boxCount', '박스수']] as const).map(([field, label]) =>
                   <td key={field} className={field === 'quantity' ? 'shipment-file-divider' : undefined}>
                     <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${product.sku} ${label}`}
                       value={line[field]} onChange={event => edit(product.id, field, event.currentTarget.value)} />
                   </td>)}
-                <td><span className="shipment-file-dot" data-complete={boxes !== null} role="img"
-                  aria-label={boxes === null ? '수량 확인 필요' : '입력 완료'} /></td>
-                <td className="shipment-file-box-total">{boxes !== null && <><strong>{boxes}</strong> BOX</>}</td>
+                <td className="shipment-file-quantity-total">{totalQuantity !== null && <strong>{formatPurchaseQuantity(totalQuantity)}개</strong>}</td>
+                <td><span className="shipment-file-dot" data-complete={complete} role="img"
+                  aria-label={complete ? '입력 완료' : '수량 확인 필요'} /></td>
               </tr>
             })}
             {lines.length === 0 && <tr><td colSpan={4}>왼쪽 목록에서 상품을 담아 주세요.</td>
