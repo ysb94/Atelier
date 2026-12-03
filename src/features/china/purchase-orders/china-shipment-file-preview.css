@@ -82,8 +82,7 @@
 }
 .shipment-file-table :is(td, th) { padding: 2px clamp(4px, 0.42cqi, 10px); border-right: 1px solid var(--color-border); text-align: center; }
 .shipment-file-table :is(td, th):last-child { border-right: 0; }
-.shipment-file-table tbody tr { border-bottom: 1px solid var(--color-border); }
-.shipment-file-table tbody :is(td, th) { height: var(--shipment-row-height); }
+.shipment-file-table tbody :is(td, th) { height: var(--shipment-row-height); border-bottom: 1px solid var(--color-border); }
 .shipment-file-table .shipment-file-name {
   text-align: left;
   line-height: 1.25;
@@ -118,7 +117,11 @@
 .shipment-file-lines tfoot td { height: 49px; }
 .shipment-file-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--po-red); }
 .shipment-file-dot[data-complete='true'] { background: var(--po-new); }
-.shipment-file-quantity-total { overflow-wrap: anywhere; color: var(--color-foreground); }
+.shipment-file-lines tbody .shipment-file-quantity-total { padding-inline: 2px; border-right: 1px solid var(--color-border); color: var(--color-foreground); }
+.shipment-file-quantity-result { display: flex; align-items: center; justify-content: center; gap: 3px; overflow-wrap: anywhere; }
+.shipment-file-quantity-result strong { min-width: 0; }
+.shipment-file-quantity-result .shipment-file-add-pack { width: 20px; height: 20px; padding: 0; flex: none; }
+.shipment-file-add-pack svg { width: 12px; height: 12px; }
 .shipment-file-note { margin: 8px 0 0; color: var(--color-muted-foreground); font-size: var(--shipment-control-font); }
 
 @container (max-width: 1120px) {
