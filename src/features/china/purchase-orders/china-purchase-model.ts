@@ -32,6 +32,7 @@ export type ChinaPurchaseReceipt = {
   quantity: number
   documentNo?: string
   trackingNumber?: string
+  shipmentRegion?: ChinaShipmentRegion
 }
 
 export type ChinaPurchaseRound = {
@@ -71,8 +72,13 @@ export type ChinaPurchaseData = {
   requests: readonly ChinaPurchaseRequest[]
 }
 
+export const purchaseShipmentRegions = { guangzhou: '광저우', yiwu: '이우' } as const
+export type ChinaShipmentRegion = keyof typeof purchaseShipmentRegions
+export type ChinaShipmentStart = { shippedOn: string; shipmentRegion: ChinaShipmentRegion }
+
 export type ChinaPurchaseDeliveryDraft = {
   shippedOn: string
+  shipmentRegion?: ChinaShipmentRegion
   trackingNumber: string
   items: { key: string; roundId: string; quantity: string }[]
 }
@@ -81,6 +87,12 @@ const dayInMilliseconds = 86_400_000
 export const PURCHASE_OVERDUE_DAYS = 60
 const quantityFormat = new Intl.NumberFormat('ko-KR')
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
+
+export function validPurchaseShippingDate(value: string) {
+  if (!isoDate.test(value)) return false
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
 
 export function purchaseReceived(round: ChinaPurchaseRound) {
   return round.receipts.reduce((sum, receipt) => sum + receipt.quantity, 0)

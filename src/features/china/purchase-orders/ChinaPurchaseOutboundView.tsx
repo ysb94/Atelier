@@ -9,9 +9,11 @@ import { useAuth } from '@/lib/supabase/auth'
 import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type ChinaOutboundEditor, type ChinaOutboundProductSettings } from '@/lib/supabase/china-outbound-purchases'
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
 import { ChinaPurchaseFactoryFilters } from './ChinaPurchaseFactoryFilters'
+import { ChinaShipmentStartDialog } from './ChinaShipmentStartDialog'
 import { outboundFactoryDirectoryKey, readOutboundFactories, saveOutboundFactories, type OutboundFactory } from './china-outbound-local-factories'
 import { outboundLocalImportKey, readOutboundLocalImport, saveOutboundLocalImport } from './china-outbound-local-import'
-import { purchaseHasOpenFirstPlanningRound, type ChinaPurchaseBrand, type ChinaPurchaseData, type ChinaPurchaseProduct } from './china-purchase-model'
+import { purchaseHasOpenFirstPlanningRound, type ChinaPurchaseBrand, type ChinaPurchaseData, type ChinaPurchaseDeliveryDraft,
+  type ChinaPurchaseProduct, type ChinaShipmentStart } from './china-purchase-model'
 import './china-purchase-orders.css'
 import { useChinaOutboundPurchasePhoto } from './use-china-outbound-catalog'
 
@@ -83,6 +85,8 @@ type OutboundViewProps = {
   catalogError?: string
   editor?: ChinaOutboundEditor
   notice?: ReactNode
+  shipment?: Pick<ChinaPurchaseDeliveryDraft, 'shippedOn' | 'shipmentRegion'>
+  onStartShipment?: (selection: ChinaShipmentStart) => void
   children: ReactNode
 }
 
@@ -98,10 +102,11 @@ export function ChinaPurchaseOutboundView(props: OutboundViewProps) {
     {...props} editor={editor} localImportKey={key} />
 }
 
-function OutboundProductPanel({ data, preview, loading, catalogError, editor, notice, children, localImportKey }:
+function OutboundProductPanel({ data, preview, loading, catalogError, editor, notice, shipment, onStartShipment, children, localImportKey }:
   OutboundViewProps & { localImportKey?: string }) {
   const factoryStorageKey = localImportKey ? outboundFactoryDirectoryKey(localImportKey) : undefined
   const [adding, setAdding] = useState(false)
+  const [shipmentDialogOpen, setShipmentDialogOpen] = useState(false)
   const [factoryDialogOpen, setFactoryDialogOpen] = useState(false)
   const [localFactories, setLocalFactories] = useState(() => readOutboundFactories(factoryStorageKey))
   const [sort, setSort] = useState<Sort | null>(null)
@@ -304,8 +309,8 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
           onClick={() => setAdding(false)}>ALL PRODUCT</Button>
         <span aria-hidden="true" className="h-4 w-px bg-primary" />
       </div>
-      {Boolean(children) && <div className="flex items-center gap-2">
-        <Button type="button" size="sm" aria-controls={panelId} aria-pressed={adding} onClick={() => setAdding(true)}>
+      {Boolean(children) && shipment && onStartShipment && <div className="flex items-center gap-2">
+        <Button type="button" size="sm" aria-haspopup="dialog" onClick={() => setShipmentDialogOpen(true)}>
           <Plus aria-hidden="true" />출고장 추가
         </Button>
         <span aria-hidden="true" className="h-4 w-px bg-primary" />
@@ -451,6 +456,13 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
         </Button>}
       </section>}
     </div>
+    {shipmentDialogOpen && shipment && onStartShipment && <WorkspaceTabOverlay>
+      <ChinaShipmentStartDialog initialDate={shipment.shippedOn} initialRegion={adding ? shipment.shipmentRegion : undefined}
+        onClose={() => setShipmentDialogOpen(false)} onConfirm={selection => {
+          onStartShipment(selection)
+          setAdding(true)
+        }} />
+    </WorkspaceTabOverlay>}
     {factoryDialogOpen && <WorkspaceTabOverlay>
       <ChinaPurchaseFactoryDirectoryDialog factories={factories} selectedFactoryIds={selectedFactoryIds}
         editor={editor} onSave={factoryStorageKey ? next => {

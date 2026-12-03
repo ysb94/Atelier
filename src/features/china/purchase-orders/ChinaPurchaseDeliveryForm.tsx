@@ -5,6 +5,8 @@ import { cn } from '@/lib/utils'
 import {
   formatPurchaseQuantity,
   purchaseRemaining,
+  purchaseShipmentRegions,
+  validPurchaseShippingDate,
   type ChinaPurchaseData,
   type ChinaPurchaseDeliveryDraft,
 } from './china-purchase-model'
@@ -15,12 +17,6 @@ type DeliveryItem = ChinaPurchaseDeliveryDraft['items'][number]
 function positiveQuantity(value: string) {
   const quantity = /^\d+$/.test(value) ? Number(value) : 0
   return Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 0
-}
-
-function validShippingDate(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  const date = new Date(value)
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
 export function ChinaPurchaseDeliveryForm({ data, draft, referenceNumber, onChange, onRegister, message }: {
@@ -56,8 +52,8 @@ export function ChinaPurchaseDeliveryForm({ data, draft, referenceNumber, onChan
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!onRegister || !options.length) return
-    if (!validShippingDate(draft.shippedOn)) {
-      setValidation('출고일을 확인해 주세요.')
+    if (!validPurchaseShippingDate(draft.shippedOn) || !draft.shipmentRegion) {
+      setValidation('출고장 추가에서 선적일과 출고 지역을 선택해 주세요.')
       return
     }
     if (!draft.items.length || draft.items.some(item => !optionsById.has(item.roundId))) {
@@ -79,10 +75,12 @@ export function ChinaPurchaseDeliveryForm({ data, draft, referenceNumber, onChan
         {referenceNumber && <span>{referenceNumber}</span>}
       </header>
       <div className="china-purchase-delivery-fields">
-        <label>
-          출고일
-          <Input type="date" required value={draft.shippedOn} onChange={event => change({ shippedOn: event.target.value })} />
-        </label>
+        <dl className="flex flex-wrap items-start gap-x-6 gap-y-2 text-sm">
+          <div><dt className="text-muted-foreground">선적일</dt><dd className="mt-1 font-medium">{draft.shippedOn}</dd></div>
+          <div><dt className="text-muted-foreground">출고 지역</dt><dd className="mt-1 font-medium">
+            {draft.shipmentRegion ? purchaseShipmentRegions[draft.shipmentRegion] : '미선택'}
+          </dd></div>
+        </dl>
         <label>
           송장번호
           <Input type="text" placeholder="선택 입력" value={draft.trackingNumber} onChange={event => change({ trackingNumber: event.target.value })} />
@@ -129,7 +127,7 @@ export function ChinaPurchaseDeliveryForm({ data, draft, referenceNumber, onChan
       <div className="china-purchase-delivery-actions">
         <Button type="button" variant="outline" disabled={!options.length}
           onClick={() => change({ items: [...draft.items, { key: crypto.randomUUID(), roundId: '', quantity: '' }] })}>품목 추가</Button>
-        <Button type="submit" disabled={!onRegister || !options.length}>납품서 등록</Button>
+        <Button type="submit" disabled={!onRegister || !options.length || !draft.shipmentRegion}>납품서 등록</Button>
       </div>
       {validation && <p className="china-purchase-delivery-message china-purchase-delivery-excess" role="alert">{validation}</p>}
       <p className="china-purchase-delivery-message" role="status">
