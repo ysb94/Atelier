@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useRef, useState } from 'react'
-import { ArrowDownUp, ChevronLeft, ChevronRight, FileDown, ImageOff, Plus, Save, Search, Trash2 } from 'lucide-react'
+import { ArrowDownUp, ChevronLeft, ChevronRight, FileDown, ImageOff, Plus, Save, Search, Trash2, Unlink2 } from 'lucide-react'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
@@ -95,13 +95,13 @@ function ShipmentSdControls({ range, numberedPacks, selected, onSelect, onSplit 
   const currentPage = page > lastPage ? lastPage : page
 
   if (members) return <div className="shipment-file-sd-merged">
-    <span>{label}</span>
-    <Button type="button" variant="outline" className="shipment-file-sd-control" aria-label={`${label} 묶기 해제`}
+    <span title={label}>{label}</span>
+    <Button type="button" variant="outline" className="shipment-file-sd-control" aria-label={`${label} 묶기 해제`} title="묶기 해제"
       onClick={event => {
         const cell = event.currentTarget.closest('td')
         onSplit(members)
         requestAnimationFrame(() => cell?.querySelector<HTMLElement>('button, input')?.focus({ preventScroll: true }))
-      }}>묶기 해제</Button>
+      }}><Unlink2 aria-hidden="true" /></Button>
   </div>
 
   const renderBox = ({ number, ref }: ReturnType<typeof packingPage>[number]) => <label key={shipmentBoxKey(ref)} className="shipment-file-sd-choice">
@@ -336,8 +336,6 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             [...current].sort((left, right) => productSortKey(left).localeCompare(productSortKey(right), 'ko', { numeric: true })))}>
             <ArrowDownUp aria-hidden="true" />정렬
           </Button>
-          <Button type="button" size="sm" variant="outline" disabled={selectedBoxes.size < 2} onClick={mergeBoxes}>한 박스로 묶기</Button>
-          <span className="shipment-file-packing-count" aria-live="polite">{selectedBoxes.size}박스 선택</span>
           <Button type="button" size="sm" variant="outline" disabled={totals.length === 0} aria-haspopup="dialog" onClick={event => {
             event.currentTarget.focus({ preventScroll: true })
             setOutputOpen(true)
@@ -348,6 +346,12 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         </div>
         <div className="shipment-file-scroll" role="region" aria-label="담은 상품 표 가로 스크롤" tabIndex={0}>
           <div className="shipment-file-lines-sheet">
+          <div className="shipment-file-sd-toolbar">
+            <div className="shipment-file-sd-toolbar-controls">
+              <Button type="button" size="sm" variant="outline" disabled={selectedBoxes.size < 2} onClick={mergeBoxes}>한 박스로 묶기</Button>
+              <span aria-live="polite">{selectedBoxes.size}박스 선택</span>
+            </div>
+          </div>
           <table className="shipment-file-table shipment-file-lines">
             <caption className="sr-only">담은 상품과 박스 수량</caption>
             <thead><tr>
