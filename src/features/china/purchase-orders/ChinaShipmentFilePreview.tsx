@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowDownUp, ChevronLeft, ChevronRight, FileDown, ImageOff, Plus, Save, Search, Trash2, Unlink2 } from 'lucide-react'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Button } from '@/components/ui/button'
@@ -79,26 +79,51 @@ function ShipmentQuantityStatus({ remaining, complete }: { remaining: bigint | n
   </div>
 }
 
+type SplitHighlight = { controlId: string; boxKey: string }
+type SplitHighlightKind = 'pointer' | 'keyboard'
+
 type PackingControls = {
   numberedPacks: ShipmentOutputModel['numberedPacks']
   selected: ReadonlyMap<string, ShipmentBoxRef>
   onSelect: (ref: ShipmentBoxRef, checked: boolean) => void
   onSplit: (members: readonly ShipmentBoxRef[]) => void
+  highlightedBox?: string
+  onSplitHighlight: (kind: SplitHighlightKind, controlId: string, boxKey?: string) => void
 }
 
-function ShipmentSdControls({ range, numberedPacks, selected, onSelect, onSplit }: PackingControls & { range: ShipmentSdRange }) {
+function ShipmentSdControls({ range, numberedPacks, selected, onSelect, onSplit, highlightedBox, onSplitHighlight }: PackingControls & { range: ShipmentSdRange }) {
   const [expanded, setExpanded] = useState(false)
   const [page, setPage] = useState(0n)
+  const controlId = useId()
   const { first, last, members } = range
+  const boxKey = members ? shipmentBoxKey(members[0]) : undefined
   const label = first === last ? `SD ${first}` : `SD ${first}~${last}`
   const lastPage = (last - first) / SHIPMENT_PACKING_PAGE_SIZE
   const currentPage = page > lastPage ? lastPage : page
 
-  if (members) return <div className="shipment-file-sd-merged">
+  useEffect(() => {
+    if (!boxKey) return
+    return () => {
+      onSplitHighlight('pointer', controlId)
+      onSplitHighlight('keyboard', controlId)
+    }
+  }, [boxKey, controlId, onSplitHighlight])
+
+  if (members) return <div className="shipment-file-sd-merged" data-highlighted={boxKey === highlightedBox}>
     <span title={label}>{label}</span>
     <Button type="button" variant="outline" className="shipment-file-sd-control" aria-label={`${label} 묶기 해제`} title="묶기 해제"
+      onPointerEnter={event => {
+        if (event.pointerType !== 'touch') onSplitHighlight('pointer', controlId, boxKey)
+      }}
+      onPointerLeave={() => onSplitHighlight('pointer', controlId)}
+      onFocus={event => {
+        if (event.currentTarget.matches(':focus-visible')) onSplitHighlight('keyboard', controlId, boxKey)
+      }}
+      onBlur={() => onSplitHighlight('keyboard', controlId)}
       onClick={event => {
         const cell = event.currentTarget.closest('td')
+        onSplitHighlight('pointer', controlId)
+        onSplitHighlight('keyboard', controlId)
         onSplit(members)
         requestAnimationFrame(() => cell?.querySelector<HTMLElement>('button, input')?.focus({ preventScroll: true }))
       }}><Unlink2 aria-hidden="true" /></Button>
@@ -171,6 +196,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const [search, setSearch] = useState('')
   const [lines, setLines] = useState<Line[]>([])
   const [merges, setMerges] = useState<ShipmentBoxMerges>([])
+  const [pointerHighlight, setPointerHighlight] = useState<SplitHighlight>()
+  const [keyboardHighlight, setKeyboardHighlight] = useState<SplitHighlight>()
   const [selected, setSelected] = useState<ReadonlyMap<string, ShipmentBoxRef>>(() => new Map())
   const [outputOpen, setOutputOpen] = useState(false)
   const [manualName, setManualName] = useState<string | null>(null)
@@ -271,9 +298,16 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     setSelected(new Map())
   }
 
+  const setSplitHighlight = useCallback((kind: SplitHighlightKind, controlId: string, boxKey?: string) => {
+    const setter = kind === 'pointer' ? setPointerHighlight : setKeyboardHighlight
+    setter(current => boxKey ? { controlId, boxKey } : current?.controlId === controlId ? undefined : current)
+  }, [])
+
   const packing: PackingControls = {
     numberedPacks: outputModel.numberedPacks,
     selected: selectedBoxes,
+    highlightedBox: (pointerHighlight ?? keyboardHighlight)?.boxKey,
+    onSplitHighlight: setSplitHighlight,
     onSelect: selectBox,
     onSplit: members => setMerges(outputModel.validMerges.filter(group => group !== members)),
   }
