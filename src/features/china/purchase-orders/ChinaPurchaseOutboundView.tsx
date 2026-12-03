@@ -8,6 +8,7 @@ import { Input, Select } from '@/components/ui/input'
 import { useAuth } from '@/lib/supabase/auth'
 import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type ChinaOutboundEditor, type ChinaOutboundProductSettings } from '@/lib/supabase/china-outbound-purchases'
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
+import { ChinaPurchaseFactoryFilters } from './ChinaPurchaseFactoryFilters'
 import { outboundFactoryDirectoryKey, readOutboundFactories, saveOutboundFactories, type OutboundFactory } from './china-outbound-local-factories'
 import { outboundLocalImportKey, readOutboundLocalImport, saveOutboundLocalImport } from './china-outbound-local-import'
 import { purchaseHasOpenFirstPlanningRound, type ChinaPurchaseBrand, type ChinaPurchaseData, type ChinaPurchaseProduct } from './china-purchase-model'
@@ -112,6 +113,7 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState('')
   const [search, setSearch] = useState('')
+  const [factoryFilter, setFactoryFilter] = useState('')
   const [visibleLimit, setVisibleLimit] = useState(pageSize)
   const importInput = useRef<HTMLInputElement>(null)
   const focusBeforeEdit = useRef<HTMLElement | null>(null)
@@ -119,6 +121,7 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
   const brands = new Map(data.brands.map(brand => [brand.id, brand]))
   const factories = preview ? localFactories : editor?.factories ?? []
   const factoryNames = new Map(factories.map(factory => [factory.id, factory.name]))
+  const activeFactoryId = factoryNames.has(factoryFilter) ? factoryFilter : ''
   const selectedFactoryIds = new Set(Object.values(productDrafts).flatMap(draft =>
     draft.fields.factories.map(field => field.factoryId).filter(Boolean)))
   const importBrandIds = {
@@ -169,11 +172,20 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
         factories: listed.factories.map(field => factoryNames.get(field.factoryId)).filter(Boolean).join(' · '),
       },
     }
-  }).filter(({ product, listed }) => !query || [product.sku, product.name, listed.chineseName].some(value =>
-    value.normalize('NFKC').toLocaleLowerCase().includes(query)))
+  }).filter(({ product, listed }) =>
+    (!activeFactoryId || listed.factories.some(field => field.factoryId === activeFactoryId))
+    && (!query || [product.sku, product.name, listed.chineseName].some(value =>
+      value.normalize('NFKC').toLocaleLowerCase().includes(query))))
     .sort((left, right) => compareOutboundRows(left, right, sort))
   const visibleRows = searchable ? rows.slice(0, visibleLimit) : rows
   const totalProducts = data.products.length + addedProducts.length
+
+  useEffect(() => {
+    if (factoryFilter && !activeFactoryId) {
+      setFactoryFilter('')
+      setVisibleLimit(pageSize)
+    }
+  }, [activeFactoryId, factoryFilter])
 
   useLayoutEffect(() => {
     const previous = focusBeforeEdit.current
@@ -302,29 +314,34 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
     {notice}
     <div id={panelId}>
       {adding && children ? children : <section aria-label={preview ? '전체 출고 품목 시안' : '전체 출고 품목'} className="min-w-0 space-y-3">
-        <div className="grid gap-3 sm:grid-cols-3 sm:items-center">
-          <div className="space-y-1.5 text-sm">
-            {preview && <div className="flex flex-wrap items-center gap-2">
-              <span>진행률 <strong className="tabular-nums text-primary">21.7%</strong></span>
-              <div role="progressbar" aria-label="예시 출고 진행률" aria-valuemin={0} aria-valuemax={100} aria-valuenow={21.7}
-                className="h-2.5 w-28 overflow-hidden rounded-full bg-muted sm:w-36">
-                <div className="h-full rounded-full bg-primary" style={{ width: '21.7%' }} />
-              </div>
-            </div>}
-            <div>총 상품 수 <strong className="tabular-nums">
+        {preview && <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>진행률 <strong className="tabular-nums text-primary">21.7%</strong></span>
+          <div role="progressbar" aria-label="예시 출고 진행률" aria-valuemin={0} aria-valuemax={100} aria-valuenow={21.7}
+            className="h-2.5 w-28 overflow-hidden rounded-full bg-muted sm:w-36">
+            <div className="h-full rounded-full bg-primary" style={{ width: '21.7%' }} />
+          </div>
+        </div>}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
+            <div className="whitespace-nowrap text-sm">총 상품 수 <strong className="tabular-nums">
               {loading || catalogError ? '—' : `${totalProducts.toLocaleString('ko-KR')}개`}
             </strong></div>
+            <div className="relative w-52 max-w-full sm:w-60">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
+              <Input type="search" aria-label={searchable ? searchLabel : searchLabel + ' 시안'}
+                placeholder="상품 검색" className="pl-9"
+                {...(searchable ? { value: search, onChange: (event: ChangeEvent<HTMLInputElement>) => {
+                  setSearch(event.currentTarget.value)
+                  setVisibleLimit(pageSize)
+                } } : {})} />
+            </div>
           </div>
-          <div className="relative w-full sm:col-start-2 sm:max-w-60 sm:justify-self-center">
-            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
-            <Input type="search" aria-label={searchable ? searchLabel : searchLabel + ' 시안'}
-              placeholder={searchLabel} className="pl-9"
-              {...(searchable ? { value: search, onChange: (event: ChangeEvent<HTMLInputElement>) => {
-                setSearch(event.currentTarget.value)
-                setVisibleLimit(pageSize)
-              } } : {})} />
-          </div>
-          {localImportKey && <div className="flex justify-end">
+          <ChinaPurchaseFactoryFilters factories={[...factories].sort((left, right) => sortCollator.compare(left.name, right.name))}
+            activeId={activeFactoryId} onChange={id => {
+              setFactoryFilter(id)
+              setVisibleLimit(pageSize)
+            }} />
+          {localImportKey && <div className="flex sm:ml-auto">
             <input ref={importInput} type="file" accept=".tsv,.txt,text/tab-separated-values,text/plain" hidden onChange={importSkus} />
             <Button type="button" variant="outline" size="sm" disabled={importing} onClick={() => importInput.current?.click()}>
               {importing ? '가져오는 중…' : '기존 품번 가져오기'}
@@ -422,7 +439,8 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
                 </tr>
               })}
               {visibleRows.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">
-                {loading ? '품목을 불러오는 중입니다.' : query ? '검색 결과가 없습니다.' : '표시할 품목이 없습니다.'}
+                {loading ? '품목을 불러오는 중입니다.' : query ? '검색 결과가 없습니다.'
+                  : activeFactoryId ? '선택한 공장에 해당하는 품목이 없습니다.' : '표시할 품목이 없습니다.'}
               </td></tr>}
             </tbody>
           </table>

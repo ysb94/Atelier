@@ -3,6 +3,7 @@ import { Menu } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { ChinaPurchaseFactoryFilters } from './ChinaPurchaseFactoryFilters'
 import {
   formatPurchaseQuantity, purchaseElapsedDays, purchaseIsOverdue, purchaseOpenQuantity as openQuantity, purchaseShortDate,
   type ChinaPurchaseAudience, type ChinaPurchaseBrand, type ChinaPurchaseData,
@@ -204,13 +205,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
             ))}
           </div>
           <Input type="search" aria-label="품번 또는 상품명 검색" placeholder="품번 · 상품명 검색" value={search} onChange={event => setSearch(event.target.value)} />
-          {!!factories?.length && <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="생산공장 필터">
-            <Button type="button" size="sm" variant={activeFactory ? 'outline' : 'default'}
-              aria-pressed={!activeFactory} onClick={() => setFactoryId('')}>전체 공장</Button>
-            {factories.map(factory => <Button key={factory.id} type="button" size="sm"
-              variant={activeFactory?.id === factory.id ? 'default' : 'outline'}
-              aria-pressed={activeFactory?.id === factory.id} onClick={() => setFactoryId(factory.id)}>{factory.name}</Button>)}
-          </div>}
+          {factories && <ChinaPurchaseFactoryFilters factories={factories} activeId={activeFactory?.id} onChange={setFactoryId} />}
         </div>
       )}
 
