@@ -14,8 +14,8 @@ import { ChinaShipmentRegionDirectoryDialog } from './ChinaShipmentRegionDirecto
 import { readLocalShipmentRegions, saveLocalShipmentRegions, shipmentRegionDirectoryKey } from './china-outbound-local-shipment-regions'
 import { outboundFactoryDirectoryKey, readOutboundFactories, saveOutboundFactories, type OutboundFactory } from './china-outbound-local-factories'
 import { outboundLocalImportKey, readOutboundLocalImport, saveOutboundLocalImport } from './china-outbound-local-import'
-import { purchaseHasOpenFirstPlanningRound, type ChinaPurchaseBrand, type ChinaPurchaseData, type ChinaPurchaseDeliveryDraft,
-  type ChinaPurchaseProduct, type ChinaShipmentRegion, type ChinaShipmentStart } from './china-purchase-model'
+import { purchaseHasOpenFirstPlanningRound, type ChinaPurchaseBrand, type ChinaPurchaseData,
+  type ChinaPurchaseProduct, type ChinaShipmentStart } from './china-purchase-model'
 import './china-purchase-orders.css'
 import { useChinaOutboundPurchasePhoto } from './use-china-outbound-catalog'
 
@@ -87,10 +87,8 @@ type OutboundViewProps = {
   catalogError?: string
   editor?: ChinaOutboundEditor
   notice?: ReactNode
-  shipment?: Pick<ChinaPurchaseDeliveryDraft, 'shippedOn' | 'shipmentRegion'>
+  shipmentDate?: string
   onStartShipment?: (selection: ChinaShipmentStart) => void
-  onShipmentRegionsChange?: (regions: readonly ChinaShipmentRegion[]) => void
-  children: ReactNode
 }
 
 export function ChinaPurchaseOutboundView(props: OutboundViewProps) {
@@ -107,10 +105,9 @@ export function ChinaPurchaseOutboundView(props: OutboundViewProps) {
     regionStorageKey={localIdentity ? shipmentRegionDirectoryKey(localIdentity) : undefined} />
 }
 
-function OutboundProductPanel({ data, preview, loading, catalogError, editor, notice, shipment, onStartShipment, onShipmentRegionsChange, children, localImportKey, regionStorageKey }:
+function OutboundProductPanel({ data, preview, loading, catalogError, editor, notice, shipmentDate, onStartShipment, localImportKey, regionStorageKey }:
   OutboundViewProps & { localImportKey?: string; regionStorageKey?: string }) {
   const factoryStorageKey = localImportKey ? outboundFactoryDirectoryKey(localImportKey) : undefined
-  const [adding, setAdding] = useState(false)
   const [shipmentDialogOpen, setShipmentDialogOpen] = useState(false)
   const [regionDirectoryOpen, setRegionDirectoryOpen] = useState(false)
   const [shipmentRegions, setShipmentRegions] = useState(() => readLocalShipmentRegions(regionStorageKey))
@@ -312,11 +309,10 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
   return <>
     <div role="group" aria-label="출고작업 보기" className="mb-3 flex flex-wrap items-center gap-2">
       <div className="flex items-center gap-2">
-        <Button type="button" variant={adding ? 'outline' : 'default'} size="sm" aria-controls={panelId} aria-pressed={!adding}
-          onClick={() => setAdding(false)}>ALL PRODUCT</Button>
+        <Button type="button" size="sm" aria-controls={panelId} aria-pressed>ALL PRODUCT</Button>
         <span aria-hidden="true" className="h-4 w-px bg-primary" />
       </div>
-      {Boolean(children) && shipment && onStartShipment && <div className="flex items-center gap-2">
+      {shipmentDate && onStartShipment && <div className="flex items-center gap-2">
         <Button type="button" size="sm" aria-haspopup="dialog" onClick={() => setShipmentDialogOpen(true)}>
           <Plus aria-hidden="true" />출고장 추가
         </Button>
@@ -325,7 +321,7 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
     </div>
     {notice}
     <div id={panelId}>
-      {adding && children ? children : <section aria-label={preview ? '전체 출고 품목 시안' : '전체 출고 품목'} className="min-w-0 space-y-3">
+      <section aria-label={preview ? '전체 출고 품목 시안' : '전체 출고 품목'} className="min-w-0 space-y-3">
         {preview && <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>진행률 <strong className="tabular-nums text-primary">21.7%</strong></span>
           <div role="progressbar" aria-label="예시 출고 진행률" aria-valuemin={0} aria-valuemax={100} aria-valuenow={21.7}
@@ -461,25 +457,21 @@ function OutboundProductPanel({ data, preview, loading, catalogError, editor, no
         {rows.length > visibleRows.length && <Button type="button" variant="outline" size="sm" onClick={() => setVisibleLimit(limit => limit + pageSize)}>
           품목 더 보기 ({visibleRows.length.toLocaleString('ko-KR')} / {rows.length.toLocaleString('ko-KR')})
         </Button>}
-      </section>}
+      </section>
     </div>
-    {shipmentDialogOpen && shipment && onStartShipment && <WorkspaceTabOverlay>
-      <ChinaShipmentStartDialog initialDate={shipment.shippedOn} initialRegion={adding ? shipment.shipmentRegion : undefined} regions={shipmentRegions}
+    {shipmentDialogOpen && shipmentDate && onStartShipment && <WorkspaceTabOverlay>
+      <ChinaShipmentStartDialog initialDate={shipmentDate} regions={shipmentRegions}
         onManageRegions={regionStorageKey ? () => setRegionDirectoryOpen(true) : undefined}
         onClose={() => {
           setRegionDirectoryOpen(false)
           setShipmentDialogOpen(false)
-        }} onConfirm={selection => {
-          onStartShipment(selection)
-          setAdding(true)
-        }} />
+        }} onConfirm={onStartShipment} />
     </WorkspaceTabOverlay>}
     {shipmentDialogOpen && regionStorageKey && regionDirectoryOpen && <WorkspaceTabOverlay>
       <ChinaShipmentRegionDirectoryDialog regions={shipmentRegions} onClose={() => setRegionDirectoryOpen(false)}
         onSave={next => {
           saveLocalShipmentRegions(regionStorageKey, next)
           setShipmentRegions(next)
-          onShipmentRegionsChange?.(next)
         }} />
     </WorkspaceTabOverlay>}
     {factoryDialogOpen && <WorkspaceTabOverlay>

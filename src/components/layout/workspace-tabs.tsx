@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,6 +15,7 @@ import {
 } from 'react-router-dom'
 import { Home, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { CHINA_WORK_ORDERS_PATH, chinaShipmentPreviewDetails, chinaShipmentPreviewTitle, isChinaShipmentPreviewPath } from '@/lib/workspace/china-shipment-preview-navigation'
 import { companyWorkspaceRoutes } from './company-routes'
 import { WorkspaceTabActivityContext, WorkspaceTabCloseContext } from './workspace-tab-activity'
 
@@ -171,12 +173,16 @@ export function resolveWorkspaceTab(
   location: Pick<Location, 'pathname' | 'search'>,
 ): WorkspaceTab | null {
   if (location.pathname.startsWith('/b/')) return null
+  const shipment = isChinaShipmentPreviewPath(location.pathname)
+    ? chinaShipmentPreviewDetails(location.pathname, location.search)
+    : undefined
+  if (shipment === null || (shipment && import.meta.env?.DEV !== true)) return null
   const pathname = isRemovedPlanningDesignProductPath(location.pathname)
     ? '/products'
     : location.pathname
   return {
     id: tabIdFromPath(pathname),
-    label: labelFromPath(pathname),
+    label: shipment ? chinaShipmentPreviewTitle(shipment) : labelFromPath(pathname),
     pathname,
     search: location.search,
   }
@@ -212,6 +218,10 @@ export function useWorkspaceTabs() {
     () => resolveWorkspaceTab({ pathname, search }),
     [pathname, search],
   )
+
+  useEffect(() => {
+    if (!active && isChinaShipmentPreviewPath(pathname)) navigate(CHINA_WORK_ORDERS_PATH, { replace: true })
+  }, [active, navigate, pathname])
 
   useLayoutEffect(() => {
     if (isRemovedPlanningDesignProductPath(pathname)) {
@@ -294,10 +304,11 @@ export function useWorkspaceTabs() {
       tabState.current = { tabs: next, activeId, navigate }
       if (tabId === activeId) {
         closingTabRef.current = tabId
-        if (options) {
-          const returnPathname = options.returnTo.split('?')[0]
+        const returnTo = options?.returnTo ?? (isChinaShipmentPreviewPath(tabs[index].pathname) ? CHINA_WORK_ORDERS_PATH : undefined)
+        if (returnTo) {
+          const returnPathname = returnTo.split('?')[0]
           const existing = next.find((tab) => tab.pathname === returnPathname)
-          navigate(existing ? `${existing.pathname}${existing.search}` : options.returnTo, { replace: true })
+          navigate(existing ? `${existing.pathname}${existing.search}` : returnTo, { replace: true })
         } else {
           const fallback = next[Math.max(0, index - 1)] ?? next[0]
           if (fallback) navigate(`${fallback.pathname}${fallback.search}`)
@@ -327,16 +338,31 @@ export function WorkspaceTabBar({
   onOpen: (tab: WorkspaceTab) => void
   onClose: (tabId: string) => void
 }) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const activeShipmentTab = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const container = scroller.current
+    const tab = activeShipmentTab.current
+    if (!container || !tab) return
+    const viewport = container.getBoundingClientRect()
+    const item = tab.getBoundingClientRect()
+    if (item.left < viewport.left) container.scrollLeft += item.left - viewport.left
+    else if (item.right > viewport.right) container.scrollLeft += item.right - viewport.right
+  }, [activeId])
+
   return (
-    <div className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto px-2 pt-2">
+    <div ref={scroller} className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto px-2 pt-2">
       {tabs.map((tab) => {
         const selected = tab.id === activeId
+        const shipment = isChinaShipmentPreviewPath(tab.pathname)
         const closable = tabs.length > 1
         return (
           <div
             key={tab.id}
+            ref={selected && shipment ? activeShipmentTab : undefined}
             className={cn(
-              'group flex max-w-[14rem] shrink-0 items-center gap-1 rounded-t-md border border-b-0 px-2.5 py-1.5 text-sm transition-colors',
+              'group flex shrink-0 items-center gap-1 rounded-t-md border border-b-0 px-2.5 py-1.5 text-sm transition-colors',
+              shipment ? 'max-w-[20rem]' : 'max-w-[14rem]',
               selected
                 ? 'border-border bg-background text-foreground'
                 : 'border-transparent text-muted-foreground hover:bg-background/70 hover:text-foreground',

@@ -64,6 +64,9 @@ const DesignFileManagerPage = lazy(async () => {
 })
 
 const Spin360Page = lazy(async () => ({ default: (await import('@/features/spin360/Spin360Page')).Spin360Page }))
+const ChinaShipmentFilePreviewRoute = import.meta.env.DEV
+  ? lazy(async () => ({ default: (await import('@/features/china/purchase-orders/ChinaShipmentFilePreviewRoute')).ChinaShipmentFilePreviewRoute }))
+  : null
 
 function DesignFileManagerRoute() {
   return (
@@ -142,6 +145,11 @@ export const companyWorkspaceRoutes = (
         path="china/work-orders"
         element={<CompanySampleWorkOrderPage />}
       />
+      {ChinaShipmentFilePreviewRoute && <Route path="china/work-orders/shipment-preview/:fileId" element={
+        <Suspense fallback={<p role="status" className="p-4 text-sm">출고 파일을 불러오는 중…</p>}>
+          <ChinaShipmentFilePreviewRoute />
+        </Suspense>
+      } />}
       <Route
         path="drafts/:legacyBrandSlug/:draftId"
         element={<LegacyDraftRedirect />}
