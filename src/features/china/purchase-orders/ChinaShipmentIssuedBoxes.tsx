@@ -28,32 +28,60 @@ function ItemList({ items }: { items: readonly ShipmentLabelItem[] }) {
   </ul>
 }
 
+function useIssuedDialog() {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current
+    const previous = window.document.activeElement
+    if (dialog && !dialog.open) dialog.showModal()
+    return () => {
+      dialog?.close()
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
+  return ref
+}
+
 function IssuedBoxDialog({ title, locked, onClose, children }: {
   title: string; locked: boolean; onClose: () => void; children: ReactNode
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
+  const ref = useIssuedDialog()
   const titleId = useId()
-  useEffect(() => {
-    const dialog = ref.current
-    if (dialog && !dialog.open) dialog.showModal()
-    return () => dialog?.close()
-  }, [])
   return <WorkspaceTabOverlay>
     <dialog ref={ref} aria-labelledby={titleId}
       className="fixed inset-0 m-auto max-h-[90dvh] w-[min(42rem,calc(100%_-_2rem))] overflow-y-auto rounded-xl border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/35"
-      onCancel={event => { event.preventDefault(); if (!locked) onClose() }}>
+      onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!locked) onClose() }}>
       <h3 id={titleId} className="border-b border-border px-5 py-3 font-semibold">{title}</h3>
       <div className="grid gap-4 p-5 text-sm">{children}</div>
     </dialog>
   </WorkspaceTabOverlay>
 }
 
-export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onAction }: {
+type IssuedBoxesProps = {
   document: ShipmentDocument
   busy: boolean
   hasDraft?: boolean
   onAction: (action: ShipmentDocumentAction) => Promise<ShipmentDocument | null>
-}) {
+}
+
+export function ChinaShipmentIssuedBoxesDialog({ onClose, ...props }: IssuedBoxesProps & { onClose: () => void }) {
+  const ref = useIssuedDialog()
+  const titleId = useId()
+  return <dialog ref={ref} aria-labelledby={titleId} className="shipment-file-issued-dialog"
+    onCancel={event => {
+      if (event.target !== event.currentTarget) return
+      event.preventDefault()
+      if (!props.busy) onClose()
+    }}>
+    <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-3">
+      <h2 id={titleId} className="font-semibold">납품서 발행 관리</h2>
+      <Button type="button" size="sm" variant="outline" autoFocus disabled={props.busy} onClick={onClose}>닫기</Button>
+    </header>
+    <div className="p-4"><ChinaShipmentIssuedBoxes {...props} /></div>
+  </dialog>
+}
+
+export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onAction }: IssuedBoxesProps) {
   const [dialog, setDialog] = useState<Confirmation | null>(null)
   const [agreed, setAgreed] = useState(false)
   const [working, setWorking] = useState(false)

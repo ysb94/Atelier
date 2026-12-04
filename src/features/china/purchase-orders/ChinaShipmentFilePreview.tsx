@@ -6,7 +6,7 @@ import { Input, Select } from '@/components/ui/input'
 import { formatPurchaseQuantity, purchaseIsOverdue, purchaseOpenQuantity, purchaseShortDate, type ChinaPurchaseBrand, type ChinaPurchaseData } from './china-purchase-model'
 import { purchasePreviewDate } from './china-purchase-preview-state'
 import { ChinaShipmentOutputPreviewDialog } from './ChinaShipmentOutputPreviewDialog'
-import { ChinaShipmentIssuedBoxes } from './ChinaShipmentIssuedBoxes'
+import { ChinaShipmentIssuedBoxesDialog } from './ChinaShipmentIssuedBoxes'
 import { commitShipmentDocument } from './china-shipment-document-storage'
 import { SHIPMENT_LABEL_BATCH_LIMIT, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
 import { printShipmentLabels } from './ChinaShipmentLabelPrint'
@@ -261,7 +261,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const [printing, setPrinting] = useState(false)
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>()
   const commitLock = useRef(false)
-  const issuedSummary = useRef<HTMLElement>(null)
+  const [issuedOpen, setIssuedOpen] = useState(false)
   const hasIssuedSummary = currentDocument.boxes.length > 0 || currentDocument.history.length > 0
   const [pointerHighlight, setPointerHighlight] = useState<SplitHighlight>()
   const [keyboardHighlight, setKeyboardHighlight] = useState<SplitHighlight>()
@@ -501,10 +501,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         <h2 title={createdOn ? `작성일 ${purchaseShortDate(createdOn)}` : undefined}>
           납품서 No_ <time dateTime={shippedOn}>{purchaseShortDate(shippedOn)}</time> [{shipmentRegion}]
         </h2>
-        <Button type="button" size="sm" variant="outline" disabled={!hasIssuedSummary} onClick={() => {
-          issuedSummary.current?.scrollIntoView({ block: 'start' })
-          issuedSummary.current?.focus({ preventScroll: true })
-        }}>납품서 바로가기</Button>
+        <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={!hasIssuedSummary}
+          onClick={() => setIssuedOpen(true)}>납품서 바로가기</Button>
       </div>
       <Button type="button" size="sm" className="shipment-file-save" disabled={locked} onClick={() => void persist({ type: 'save' })}>
         <Save aria-hidden="true" />{busy ? '저장 중' : '저장'}
@@ -676,9 +674,10 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         <p className="shipment-file-note">SD는 발행 전 예상 번호입니다.</p>
       </section>
     </fieldset>
-    {hasIssuedSummary && <section ref={issuedSummary} tabIndex={-1} className="shipment-file-issued-summary" aria-label="납품서 발행 요약">
-      <ChinaShipmentIssuedBoxes document={currentDocument} hasDraft={lines.length > 0} busy={busy || printing} onAction={persist} />
-    </section>}
+    {issuedOpen && hasIssuedSummary && <WorkspaceTabOverlay>
+      <ChinaShipmentIssuedBoxesDialog document={currentDocument} hasDraft={lines.length > 0}
+        busy={busy || printing} onAction={persist} onClose={() => setIssuedOpen(false)} />
+    </WorkspaceTabOverlay>}
     {outputOpen && <WorkspaceTabOverlay>
       <ChinaShipmentOutputPreviewDialog model={issueLines.size ? issueModel : outputModel} busy={busy || printing}
         onClose={() => setOutputOpen(false)} controls={<div className="shipment-file-issue-controls">
