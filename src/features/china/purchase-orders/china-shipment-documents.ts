@@ -14,7 +14,14 @@ export type ShipmentDraftLine = ShipmentPack & {
 export type ShipmentDraft = { lines: readonly ShipmentDraftLine[]; merges: ShipmentBoxMerges }
 export type ShipmentDocumentDetails = { fileId: string; shipmentRegion: string; shippedOn: string; createdOn: string }
 export type ShipmentStorageScope = { companyId: string; accountId: string }
-export type ShipmentLabelItem = { sku?: string; name: string; quantity: number }
+export type ShipmentLabelItem = {
+  sku?: string
+  name: string
+  quantity: number
+  factory?: ShipmentFactory
+  imageUrl?: string
+  shipmentQuantity?: string
+}
 export type ShipmentIssuedBox = {
   id: string; sd: number; factory?: ShipmentFactory; items: readonly ShipmentLabelItem[]; issuedAt: string
 }
@@ -42,7 +49,7 @@ export type ShipmentDocumentAction =
   | { type: 'issue'; consumeLineIds: readonly string[];
       boxes: readonly (readonly (ShipmentLabelItem & { lineId: string })[])[] }
   | { type: 'reprint'; sds: readonly number[] }
-  | { type: 'correct'; sd: number; items: readonly ShipmentLabelItem[] }
+  | { type: 'correct'; sd: number; items: readonly ShipmentLabelItem[]; sourceItemIndexes?: readonly (number | null)[] }
   | { type: 'exclude'; sd: number }
   | { type: 'confirm' }
   | { type: 'finalize' }
@@ -118,8 +125,58 @@ function copyItems(items: readonly ShipmentLabelItem[]): ShipmentLabelItem[] {
   return Array.from(items, item => {
     if (!item || !validText(item.name) || !isPositiveInteger(item.quantity)
       || (item.sku !== undefined && !validText(item.sku))) throw new Error('라벨의 상품명과 수량을 확인해 주세요.')
-    const { sku, name, quantity } = item
-    return { ...(sku === undefined ? {} : { sku }), name, quantity }
+    const { sku, name, quantity, factory, imageUrl, shipmentQuantity } = item
+    if (factory !== undefined && !validFactory(factory)) throw new Error('라벨의 생산공장을 확인해 주세요.')
+    if (imageUrl !== undefined && !validLabelImageUrl(imageUrl)) throw new Error('라벨의 상품 사진 형식을 확인해 주세요.')
+    if (shipmentQuantity !== undefined && parseQuantity(shipmentQuantity) === null) {
+      throw new Error('라벨의 선적 총량을 양의 정수로 입력해 주세요.')
+    }
+    return {
+      ...(sku === undefined ? {} : { sku }), name, quantity,
+      ...(factory && { factory: { id: factory.id, name: factory.name } }),
+      ...(imageUrl && { imageUrl }), ...(shipmentQuantity && { shipmentQuantity }),
+    }
+  })
+}
+
+export function validLabelImageUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  if (/^data:image\/(?:jpeg|png|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(value)) return true
+  if (/[\s\\]/.test(value)) return false
+  if (/^\/(?!\/)/.test(value)) return true
+  return /^https?:\/\//i.test(value) && URL.canParse(value)
+}
+
+function sameLabelProduct(left: ShipmentLabelItem, right: ShipmentLabelItem) {
+  const sku = left.sku?.trim().toUpperCase()
+  const otherSku = right.sku?.trim().toUpperCase()
+  return sku || otherSku ? Boolean(sku && sku === otherSku) : left.name.trim() === right.name.trim()
+}
+
+function correctBoxItems(box: ShipmentIssuedBox, action: Extract<ShipmentDocumentAction, { type: 'correct' }>) {
+  const items = copyItems(action.items)
+  const sources = action.sourceItemIndexes
+  if (sources) {
+    const indexes = Array.from(sources).filter(index => index !== null)
+    if (sources.length !== items.length || indexes.some(index => !Number.isInteger(index) || index < 0 || index >= box.items.length)
+      || new Set(indexes).size !== indexes.length) throw new Error('정정할 기존 라벨 품목을 확인해 주세요.')
+  }
+
+  return items.map(({ sku, name, quantity }, index): ShipmentLabelItem => {
+    const item = { ...(sku === undefined ? {} : { sku }), name, quantity }
+    const sourceIndex = sources?.[index]
+    const matches = sources
+      ? (sourceIndex == null ? [] : [box.items[sourceIndex]])
+      : box.items.filter(previous => sameLabelProduct(previous, item))
+    const source = matches.length === 1 && sameLabelProduct(matches[0], item) ? matches[0] : undefined
+    if (!source) return item
+    const factory = source.factory ?? box.factory
+    return {
+      ...item,
+      ...(factory && { factory }),
+      ...(source.imageUrl && { imageUrl: source.imageUrl }),
+      ...(source.shipmentQuantity && { shipmentQuantity: source.shipmentQuantity }),
+    }
   })
 }
 
@@ -184,15 +241,21 @@ function issueBoxes(draft: ShipmentDraft, lines: Map<string, ShipmentDraftLine>,
   const labels = Array.from(boxes, box => {
     const items = copyItems(box)
     const quantities = new Map<string, bigint>()
-    for (const item of box) {
-      if (!selected.has(item.lineId)) throw new Error('발행 품목에 없는 상품이 라벨에 포함되어 있습니다.')
-      addQuantity(quantities, item.lineId, BigInt(item.quantity))
-    }
+    const snapshot = items.map((item, index) => {
+      const lineId = box[index].lineId
+      const line = lines.get(lineId)
+      if (!line || !selected.has(lineId)) throw new Error('발행 품목에 없는 상품이 라벨에 포함되어 있습니다.')
+      addQuantity(quantities, lineId, BigInt(item.quantity))
+      return {
+        ...item,
+        shipmentQuantity: item.shipmentQuantity ?? line.quantity,
+      }
+    })
     const key = boxSignature(quantities)
     const remaining = expected.get(key) ?? 0n
     if (remaining < 1n) throw new Error('라벨별 상품 수량을 실제 포장과 맞춰 주세요.')
     expected.set(key, remaining - 1n)
-    return items
+    return snapshot
   })
   return { labels, remainingDraft: { lines: draft.lines.filter(line => !selected.has(line.productId)), merges: remainingMerges } }
 }
@@ -243,7 +306,9 @@ export function applyShipmentDocumentAction(
     }
     case 'correct': {
       const old = boxAt(current.boxes, action.sd)
-      const updated = { ...old, items: copyItems(action.items) }
+      const items = correctBoxItems(old, action)
+      const { factory, ...original } = old
+      const updated = { ...original, ...(factory && items.every(item => item.factory?.id === factory.id) && { factory }), items }
       next.boxes = current.boxes.map(box => box.id === old.id ? updated : box)
       next.pendingLabelChange = { kind: 'correction', sd: old.sd }
       addHistory({ kind: 'correction', ...(old.factory && { factory: old.factory }), sds: [old.sd], before: [old], after: [updated] })

@@ -4,9 +4,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { printShipmentLabels } from './ChinaShipmentLabelPrint'
-import type { ShipmentDocument, ShipmentDocumentAction, ShipmentLabelItem } from './china-shipment-documents'
+import type { ShipmentDocument, ShipmentDocumentAction, ShipmentHistoryEntry, ShipmentLabelItem } from './china-shipment-documents'
 
-type EditItem = { key: string; sku: string; name: string; quantity: string }
+type EditItem = { key: string; sku: string; name: string; quantity: string; sourceIndex?: number }
 type Confirmation = { revision: number } & (
   { kind: 'correct'; sd: number; items: EditItem[] } |
   { kind: 'exclude'; sd: number } |
@@ -24,8 +24,35 @@ function ItemList({ items }: { items: readonly ShipmentLabelItem[] }) {
   return <ul className="space-y-1">
     {items.map((item, index) => <li key={index}>
       {[item.sku, item.name].filter(Boolean).join(' · ')} <span className="tabular-nums">· {quantity.format(item.quantity)}개</span>
+      {item.factory && <span className="text-muted-foreground"> · 생산공장 {item.factory.name}</span>}
     </li>)}
   </ul>
+}
+
+function HistorySnapshots({ entry, sd }: { entry: ShipmentHistoryEntry; sd: number | null }) {
+  const [expanded, setExpanded] = useState(false)
+  const changed = entry.kind === 'correction' || entry.kind === 'replace' || entry.kind === 'exclude'
+  if (!entry.before?.length && !entry.after?.length) return null
+  const snapshots = changed
+    ? ([['변경 전', entry.before], ['변경 후', entry.after]] as const)
+    : ([['라벨 정보', entry.after]] as const)
+  const content = (expanded || sd !== null) && <div className={changed ? 'mt-2 grid gap-2 sm:grid-cols-2' : 'mt-2'}>
+    {snapshots.map(([label, boxes]) => {
+      const visible = sd === null || entry.kind === 'replace' ? boxes : boxes?.filter(box => box.sd === sd)
+      return <section key={label} aria-label={label} className="space-y-2 rounded-md border border-border bg-card p-2.5">
+        <h4 className="font-medium">{label}</h4>
+        {visible?.length ? visible.map(box => <div key={box.id}>
+          <p className="tabular-nums">SD {box.sd}{box.factory && ` · ${box.factory.name}`}</p>
+          <ItemList items={box.items} />
+        </div>) : <p className="text-muted-foreground">해당 박스 없음</p>}
+      </section>
+    })}
+  </div>
+  if (sd !== null) return <div className="w-full">{content}</div>
+  return <details className="w-full pt-1" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary className="cursor-pointer text-muted-foreground">{changed ? '변경 내역 보기' : '라벨 정보 보기'}</summary>
+    {content}
+  </details>
 }
 
 function useIssuedDialog() {
@@ -69,6 +96,8 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
   const [agreed, setAgreed] = useState(false)
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
+  const [sdQuery, setSdQuery] = useState('')
+  const searchStatusId = useId()
   const inFlight = useRef(false)
   const locked = busy || working
   const pending = document.pendingLabelChange
@@ -80,6 +109,12 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
       total + box.items.reduce((subtotal, item) => subtotal + BigInt(item.quantity), 0n), 0n)
     return { orderedBoxes, totalItems }
   }, [document.boxes])
+  const query = sdQuery.trim()
+  const queryNumber = Number(query)
+  const searchedSd = /^[0-9]+$/.test(query) && Number.isSafeInteger(queryNumber) && queryNumber > 0 ? queryNumber : null
+  const invalidSd = Boolean(query && searchedSd === null)
+  const visibleBoxes = searchedSd === null ? orderedBoxes : orderedBoxes.filter(box => box.sd === searchedSd)
+  const visibleHistory = searchedSd === null ? document.history : document.history.filter(entry => entry.sds.includes(searchedSd))
   const selected = dialog && 'sd' in dialog ? document.boxes.find(box => box.sd === dialog.sd) : undefined
   const tail = orderedBoxes.at(-1)
   const replacement = dialog?.kind === 'exclude' && selected && tail && tail.sd !== selected.sd ? tail : undefined
@@ -159,8 +194,19 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
       <Button type="button" size="sm" disabled={locked}
         onClick={() => open({ kind: 'confirm', revision: document.revision })}>실제 교체 완료 확인</Button>
     </div>}
-    {hasBoxes && <ul className="divide-y divide-border">
-      {orderedBoxes.map(box => <li key={box.id} className="grid gap-2 py-3 text-sm sm:grid-cols-[1fr_auto]">
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="grid gap-1 text-sm">SD 번호 조회
+        <Input type="search" inputMode="numeric" placeholder="예: 12" value={sdQuery} className="w-36"
+          onChange={event => setSdQuery(event.currentTarget.value)} aria-invalid={invalidSd} aria-describedby={searchStatusId} />
+      </label>
+      {sdQuery && <Button type="button" size="sm" variant="outline" onClick={() => setSdQuery('')}>전체 보기</Button>}
+      <p id={searchStatusId} role="status" className={invalidSd ? 'text-sm text-danger' : 'text-sm text-muted-foreground'}>
+        {invalidSd ? 'SD 번호를 양의 정수로 입력해 주세요.' : searchedSd !== null
+          ? `SD ${searchedSd} · ${visibleBoxes.length ? '현재 발행 박스 있음' : '현재 발행 박스 없음'} · 이력 ${visibleHistory.length}건` : ''}
+      </p>
+    </div>
+    {!!visibleBoxes.length && <ul className="divide-y divide-border">
+      {visibleBoxes.map(box => <li key={box.id} className="grid gap-2 py-3 text-sm sm:grid-cols-[1fr_auto]">
         <div>
           <p className="mb-1 font-medium"><span className="tabular-nums">SD {box.sd}</span>{box.factory && ` · ${box.factory.name}`}</p>
           <ItemList items={box.items} />
@@ -172,7 +218,9 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
           {!document.finalizedAt && <>
             <Button type="button" size="sm" variant="outline" disabled={locked || Boolean(pending)} onClick={() => open({
               kind: 'correct', sd: box.sd, revision: document.revision,
-              items: box.items.map(item => ({ key: crypto.randomUUID(), name: item.name, sku: item.sku ?? '', quantity: String(item.quantity) })),
+              items: box.items.map((item, sourceIndex) => ({
+                key: crypto.randomUUID(), name: item.name, sku: item.sku ?? '', quantity: String(item.quantity), sourceIndex,
+              })),
             })}>정정</Button>
             <Button type="button" size="sm" variant="outline" disabled={locked || Boolean(pending)}
               onClick={() => open({ kind: 'exclude', sd: box.sd, revision: document.revision })}>제외</Button>
@@ -180,29 +228,17 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
         </div>
       </li>)}
     </ul>}
-    {!!document.history.length && <details className="text-sm">
-      <summary className="cursor-pointer">발행 이력 ({document.history.length})</summary>
+    {!!visibleHistory.length && <details key={searchedSd ?? 'all'} className="text-sm" open={searchedSd !== null || undefined}>
+      <summary className="cursor-pointer">발행 이력 ({visibleHistory.length})</summary>
       <ol className="mt-2 divide-y divide-border">
-        {[...document.history].reverse().map(entry => <li key={entry.id} className="flex flex-wrap gap-x-3 py-2">
+        {[...visibleHistory].reverse().map(entry => <li key={entry.id} className="flex flex-wrap gap-x-3 py-2">
           <time className="text-muted-foreground" dateTime={entry.at}>{clock.format(new Date(entry.at))}</time>
           <strong>{actionNames[entry.kind]}</strong>
           <span>{entry.kind === 'replace' && entry.before?.[1] && entry.after?.[0]
             ? `SD ${entry.before[1].sd} → SD ${entry.after[0].sd}`
-            : entry.sds.map(sd => `SD ${sd}`).join(', ')}</span>
+            : searchedSd !== null ? `SD ${searchedSd}` : entry.sds.map(sd => `SD ${sd}`).join(', ')}</span>
           {entry.factory && <span>{entry.factory.name}</span>}
-          {(entry.kind === 'correction' || entry.kind === 'replace' || entry.kind === 'exclude') && <details className="w-full pt-1">
-            <summary className="cursor-pointer text-muted-foreground">변경 내역 보기</summary>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
-              {([['변경 전', entry.before], ['변경 후', entry.after]] as const).map(([label, boxes]) => <section key={label}
-                aria-label={label} className="space-y-2 rounded-md border border-border bg-card p-2.5">
-                <h4 className="font-medium">{label}</h4>
-                {boxes?.length ? boxes.map(box => <div key={box.id}>
-                  <p>SD {box.sd}{box.factory && ` · ${box.factory.name}`}</p>
-                  <ItemList items={box.items} />
-                </div>) : <p className="text-muted-foreground">해당 박스 없음</p>}
-              </section>)}
-            </div>
-          </details>}
+          <HistorySnapshots entry={entry} sd={searchedSd} />
         </li>)}
       </ol>
     </details>}
@@ -250,7 +286,8 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => setDialog(null)}>닫기</Button>
         {dialog.kind === 'correct' && <Button type="button" size="sm" disabled={locked || stale || !selected || !validCorrection}
-          onClick={() => void apply({ type: 'correct', sd: dialog.sd, items: correctedItems })}>저장 및 재출력</Button>}
+          onClick={() => void apply({ type: 'correct', sd: dialog.sd, items: correctedItems,
+            sourceItemIndexes: dialog.items.map(item => item.sourceIndex ?? null) })}>저장 및 재출력</Button>}
         {dialog.kind === 'exclude' && <Button type="button" size="sm" disabled={locked || stale || !selected || !agreed}
           onClick={() => void apply({ type: 'exclude', sd: dialog.sd })}>제외 확인</Button>}
         {dialog.kind === 'confirm' && <Button type="button" size="sm" disabled={locked || stale || !pending || !agreed}

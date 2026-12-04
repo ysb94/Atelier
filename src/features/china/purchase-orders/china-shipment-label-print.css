@@ -1,5 +1,5 @@
 @page {
-  size: 100mm 70mm;
+  size: A4 landscape;
   margin: 0;
 }
 
@@ -9,31 +9,95 @@ body {
   padding: 0;
   color: #000;
   background: #fff;
-  font-family: system-ui, "Malgun Gothic", sans-serif;
+  font-family: Arial, "Malgun Gothic", "맑은 고딕", sans-serif;
 }
 
-.shipment-box-label {
+/* Match the warehouse A4 four-slot grid, with a small allowance for print rounding. */
+.shipment-label-sheet {
+  position: relative;
+  display: grid;
   box-sizing: border-box;
-  width: 100mm;
-  height: 70mm;
-  padding: 4mm;
+  width: 296.8mm;
+  height: 209.6mm;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 12mm 15mm;
+  padding: 11mm 16mm;
   break-inside: avoid;
-  font-size: 11pt;
-  line-height: 1.25;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.shipment-label-sheet + .shipment-label-sheet { break-before: page; }
+.shipment-label-sheet::before,
+.shipment-label-sheet::after { content: ''; position: absolute; pointer-events: none; }
+.shipment-label-sheet::before { inset: 11mm auto 11mm 50%; width: 0.2mm; background: repeating-linear-gradient(to bottom, #000 0 2.6mm, transparent 2.6mm 6.3mm); }
+.shipment-label-sheet::after { inset: 50% 16mm auto; height: 0.2mm; background: repeating-linear-gradient(to right, #000 0 17.5mm, transparent 17.5mm 18.3mm); }
+
+.shipment-box-label {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  border: 0.65mm solid #000;
+  font-size: 15pt;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.shipment-label-row { display: grid; min-width: 0; flex: none; }
+.shipment-label-row > span {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+  padding-inline: 1.3mm;
+  text-align: center;
   overflow-wrap: anywhere;
 }
 
-.shipment-box-label + .shipment-box-label { break-before: page; }
-.shipment-box-label h1 { margin: 0 0 1mm; font-size: 24pt; }
-.shipment-box-label p { margin: 0 0 0.5mm; }
-.shipment-box-label ul { list-style: none; margin: 2mm 0 0; padding: 0; border-top: 1px solid; }
-.shipment-box-label li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2mm; padding: 0.7mm 0; }
-.shipment-box-label li strong { white-space: nowrap; }
-.shipment-box-label.compact { font-size: 8pt; line-height: 1.1; }
-.shipment-box-label.compact li { padding-block: 0.35mm; }
-.shipment-box-label.summary p {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+.shipment-label-row > * + * { border-inline-start: 0.24mm solid #000; }
+.shipment-label-number { height: 12.5mm; grid-template-columns: 25.3% minmax(0, 1fr); font-size: 16pt; }
+.shipment-label-body { flex: 1; min-height: 0; border-block-start: 0.24mm solid #000; }
+.shipment-label-single { display: grid; grid-template-rows: minmax(0, 2.7fr) minmax(0, 1fr) minmax(0, 1fr); }
+.shipment-label-single .shipment-label-row + .shipment-label-row { border-block-start: 0.24mm solid #000; }
+.shipment-label-image-row { grid-template-columns: 25.3% minmax(0, 1fr); }
+.shipment-label-visual { display: grid; grid-template-columns: 24mm minmax(0, 1fr); align-items: center; min-height: 0; padding: 0.7mm 1.4mm; }
+.shipment-label-photo { grid-column: 1; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.shipment-label-sku { grid-column: 2; grid-row: 1; text-align: center; color: #f00; font-size: 37pt; font-weight: 400; white-space: nowrap; }
+.shipment-label-item-row { grid-template-columns: 14.4% minmax(0, 1fr); }
+.shipment-label-item-row > :last-child { background: #f1f1f1; }
+.shipment-label-space { grid-template-columns: 62.6% minmax(0, 1fr); }
+.shipment-label-quantity,
+.shipment-label-footer { height: 10.9mm; border-block-start: 0.24mm solid #000; }
+.shipment-label-quantity { grid-template-columns: 25.3% 37.3% minmax(0, 1fr); }
+.shipment-label-quantity > :not(:first-child) { font-size: 17pt; }
+.shipment-label-footer { grid-template-columns: 44% minmax(0, 1fr); }
+.shipment-label-footer > :first-child { font-size: 16pt; }
+.shipment-label-footer > :last-child { font-size: 11pt; word-break: keep-all; }
+
+.shipment-label-products {
+  --shipment-detail-scale: 1;
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: calc(12.5pt * var(--shipment-detail-scale));
+  line-height: 1.08;
 }
+
+.shipment-label-products :is(th, td) {
+  padding: calc(0.5mm * var(--shipment-detail-scale)) 1.2mm;
+  border-bottom: calc(0.2mm * var(--shipment-detail-scale)) solid #000;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.shipment-label-products th { background: #f1f1f1; text-align: center; }
+.shipment-label-products th:first-child { width: 21%; }
+.shipment-label-products th:last-child { width: 17%; }
+.shipment-label-products :is(th, td) + :is(th, td) { border-inline-start: 0.24mm solid #000; }
+.shipment-label-products tbody tr:last-child td { border-bottom: 0; }
+.shipment-label-product-sku { color: #f00; font-weight: 400; text-align: center; }
+.shipment-label-product-quantity { text-align: center; }

@@ -194,6 +194,9 @@
 .shipment-file-issue-controls legend { font-weight: 600; }
 .shipment-file-issue-controls label { display: flex; align-items: baseline; gap: 0.5rem; padding-block: 0.125rem; overflow-wrap: anywhere; }
 .shipment-file-issue-controls input { flex: none; accent-color: var(--color-primary); }
+.shipment-file-issue-factory-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.shipment-file-issue-factory { margin-inline-start: 1.25rem; }
+.shipment-file-issue-item + .shipment-file-issue-item { margin-top: 0.25rem; }
 .shipment-file-issue-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; font-size: var(--shipment-control-font); }
 .shipment-file-output-scroll { position: relative; flex: 1; min-height: 0; margin-inline: 0.75rem; overflow: auto; }
 .shipment-file-output-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--shipment-control-font); }

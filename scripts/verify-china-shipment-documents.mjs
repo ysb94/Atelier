@@ -5,8 +5,11 @@ import { fileURLToPath } from 'node:url'
 
 const statePath = fileURLToPath(new URL('../src/features/china/purchase-orders/china-shipment-documents.ts', import.meta.url)).replaceAll('\\', '/')
 const storagePath = fileURLToPath(new URL('../src/features/china/purchase-orders/china-shipment-document-storage.ts', import.meta.url)).replaceAll('\\', '/')
+const issuedBoxesPath = fileURLToPath(new URL('../src/features/china/purchase-orders/ChinaShipmentIssuedBoxes.tsx', import.meta.url)).replaceAll('\\', '/')
 const output = await build({
   configFile: false, logLevel: 'silent',
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   plugins: [{
     name: 'shipment-document-fixture',
     enforce: 'pre',
@@ -15,7 +18,12 @@ const output = await build({
     load: id => id === '\0fixture' ? `
       import * as state from ${JSON.stringify(statePath)};
       import * as storage from ${JSON.stringify(storagePath)};
+      import { ChinaShipmentIssuedBoxes } from ${JSON.stringify(issuedBoxesPath)};
+      import { createRoot } from 'react-dom/client';
+      import { createElement } from 'react';
       window.fixture = { ...state, ...storage };
+      window.mountIssuedBoxes = doc => createRoot(document.body.appendChild(document.createElement('main')))
+        .render(createElement(ChinaShipmentIssuedBoxes, { document: doc, busy: false, onAction: async () => null }));
     ` : undefined,
   }],
   build: { write: false, lib: { entry: 'shipment-document-fixture', formats: ['es'], fileName: 'fixture' } },
@@ -39,8 +47,11 @@ try {
   const first = await context.newPage()
   const second = await context.newPage()
   for (const page of [first, second]) {
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
     await page.goto(origin)
-    await page.waitForFunction(() => Boolean(window.fixture))
+    await page.waitForFunction(() => Boolean(window.fixture), undefined, { timeout: 5000 })
+      .catch(error => { throw new Error(['납품서 검증 모듈 로드 실패', ...errors].join('\n'), { cause: error }) })
   }
 
   const outcome = await first.evaluate(async () => {
@@ -60,9 +71,13 @@ try {
     const otherMerge = [ref('c'), ref('c', 0, 1n)]
     const draft = { lines: [a, b, c, d], merges: [merge, otherMerge] }
     const item = (lineId, quantity) => ({ lineId, name: lineId, sku: 'SKU-' + lineId, quantity })
+    const photo = 'data:image/png;base64,iVBORw0KGgo='
+    const sharedSku = 'SKU-AB'
+    const labeledA = { ...item('a', 3), sku: sharedSku, factory, imageUrl: photo, shipmentQuantity: '8' }
+    const labeledB = { ...item('b', 4), sku: sharedSku, factory: otherFactory, imageUrl: '/product.webp' }
     const manual = { lineId: d.productId, name: d.manualName, quantity: 1 }
     const issue = { type: 'issue', consumeLineIds: ['a', 'b', d.productId],
-      boxes: [[item('a', 3), item('b', 4), manual], [item('a', 3)], [item('a', 2)]] }
+      boxes: [[labeledA, labeledB, manual], [item('a', 3)], [item('a', 2)]] }
     const at = '2026-12-04T03:04:05.000Z'
     let sequence = 0
     const context = { at, newId: () => 'record-' + (++sequence) }
@@ -87,26 +102,53 @@ try {
     expectError(() => act(saved, { ...issue, boxes: [[item('c', 3), item('b', 4)], ...issue.boxes.slice(1)] }), /없는 상품/)
     expectError(() => act(saved, issue, { ...draft, lines: [{ ...a, quantity: '9' }, b, c, d] }), /출고 수량/)
     expectError(() => act(saved, issue, { ...draft, lines: [{ ...a, perBox: '1e1' }, b, c, d] }), /양의 정수/)
+    const withLabel = values => ({ ...issue, boxes: [[{ ...labeledA, ...values }, labeledB, manual], ...issue.boxes.slice(1)] })
+    expectError(() => act(saved, withLabel({ factory: { id: 'a', name: '' } })), /생산공장/)
+    expectError(() => act(saved, withLabel({ imageUrl: 'javascript:alert(1)' })), /사진 형식/)
+    expectError(() => act(saved, withLabel({ imageUrl: 'data:image/svg+xml;base64,PHN2Zw==' })), /사진 형식/)
+    expectError(() => act(saved, withLabel({ shipmentQuantity: '1e3' })), /선적 총량/)
     const issued = act(saved, issue)
+    const changedFactory = act(saved, withLabel({ factory: otherFactory })).boxes[0].items[0]
+    if (changedFactory.factory.id !== otherFactory.id || issued.boxes[1].items[0].factory) {
+      throw Error('Current issuance did not override or ignore the factory on the legacy draft')
+    }
     if (issued.boxes.length !== 3 || issued.draft.lines[0].productId !== 'c' || issued.draft.merges[0][1].offset !== 1n)
       throw Error('Issuing selected rows changed retained draft')
     if (issued.boxes.some(box => 'factory' in box) || 'factory' in issued.history.at(-1)
       || 'lineId' in issued.boxes[0].items[0] || issued.boxes[0].items[2].name !== d.manualName)
-      throw Error('Mixed issue stored factory or line metadata or lost the manual item')
+      throw Error('Mixed issue stored a box factory or line ID or lost the manual item')
+    const [firstLabel, secondLabel, manualLabel] = issued.boxes[0].items
+    if (firstLabel.factory.name !== factory.name || firstLabel.imageUrl !== photo || firstLabel.shipmentQuantity !== '8'
+      || secondLabel.factory.name !== otherFactory.name || secondLabel.imageUrl !== '/product.webp' || secondLabel.shipmentQuantity !== '4'
+      || manualLabel.factory !== undefined || manualLabel.shipmentQuantity !== '1')
+      throw Error('Per-item label snapshots did not preserve factory, photo and shipment total')
     expectError(() => act(issued, { type: 'finalize' }), /작성 중/)
-    const more = act(issued, { type: 'issue', consumeLineIds: ['c'], boxes: [[item('c', 2), item('c', 2)]] })
+    const cLabel = { ...item('c', 2), factory: otherFactory, imageUrl: 'https://example.invalid/c.jpg' }
+    const more = act(issued, { type: 'issue', consumeLineIds: ['c'], boxes: [[cLabel, cLabel]] })
     if (more.boxes.at(-1).sd !== 4 || more.draft.lines.length || more.draft.merges.length) throw Error('Append invariant failed')
     expectError(() => act(more, { type: 'correct', sd: 1, items: [item('a', 0)] }), /수량/)
-    const corrected = act(more, { type: 'correct', sd: 1, items: [{ name: '정정 품목', quantity: 2 }] })
+    const ambiguous = act(more, { type: 'correct', sd: 1, items: [{ sku: sharedSku, name: '모호한 품목', quantity: 1 }] })
+    if (ambiguous.boxes[0].items[0].factory) throw Error('An ambiguous SKU inherited another factory')
+    const corrected = act(more, { type: 'correct', sd: 1, sourceItemIndexes: [0, 1, 2], items: [
+      { sku: sharedSku, name: '정정 품목', quantity: 2 }, { ...secondLabel, sku: 'different', name: '다른 품목' },
+      { name: manual.name, quantity: 2 },
+    ] })
+    const [correctedLabel, differentLabel, correctedManual] = corrected.boxes[0].items
+    if (correctedLabel.factory.name !== factory.name || correctedLabel.imageUrl !== photo || correctedLabel.shipmentQuantity !== '8'
+      || differentLabel.factory || differentLabel.imageUrl || differentLabel.shipmentQuantity || correctedManual.shipmentQuantity !== '1')
+      throw Error('Correction did not preserve only matching product snapshots')
     for (const prohibited of [issue, { type: 'correct', sd: 1, items: issue.boxes[1] }, { type: 'exclude', sd: 3 }, { type: 'finalize' }])
       expectError(() => act(corrected, prohibited), /교체한 라벨/)
     const reprinted = act(corrected, { type: 'reprint', sds: [1] })
-    if (reprinted.history.at(-1).after[0].items[0].name !== '정정 품목' || reprinted.pendingLabelChange.kind !== 'correction')
+    if (reprinted.history.at(-1).after[0].items[0].factory.name !== factory.name
+      || reprinted.history.at(-1).after[0].items[0].imageUrl !== photo || reprinted.pendingLabelChange.kind !== 'correction')
       throw Error('Reprint did not capture latest label')
     const confirmed = act(reprinted, { type: 'confirm' })
     const replaced = act(confirmed, { type: 'exclude', sd: 2 })
     if (replaced.boxes[1].id !== more.boxes[3].id || replaced.boxes[1].sd !== 2 || replaced.boxes.length !== 3
-      || replaced.pendingLabelChange.previousSd !== 4 || replaced.history.at(-1).before.length !== 2)
+      || replaced.pendingLabelChange.previousSd !== 4 || replaced.history.at(-1).before.length !== 2
+      || replaced.history.at(-1).after[0].items[0].factory.name !== otherFactory.name
+      || replaced.boxes[1].items[0].imageUrl !== cLabel.imageUrl || replaced.boxes[1].items[0].shipmentQuantity !== '4')
       throw Error('Physical tail did not replace the excluded middle box')
     const replacedConfirmed = act(replaced, { type: 'confirm' })
     const excluded = act(replacedConfirmed, { type: 'exclude', sd: 3 })
@@ -121,15 +163,35 @@ try {
     expectError(() => act(finalized, { type: 'reprint', sds: [3] }), /상자 번호/)
     const finalReprint = act(finalized, { type: 'reprint', sds: [2, 1] })
     if (finalReprint.history.some(entry => 'factory' in entry)) throw Error('Factory metadata was added to a new label event')
-    const legacy = { ...finalized, boxes: finalized.boxes.map(box => ({ ...box, factory })) }
+    const legacy = { ...finalized, finalizedAt: null, boxes: finalized.boxes.map(box => ({
+      ...box, factory, items: box.items.map(({ sku, name, quantity }) => ({ sku, name, quantity })),
+    })) }
     if (act(legacy, { type: 'reprint', sds: [2] }).history.at(-1).after[0].factory.name !== factory.name)
       throw Error('Legacy factory metadata was lost on reprint')
+    const legacyCorrection = act(legacy, { type: 'correct', sd: 1,
+      items: [{ ...legacy.boxes[0].items[0], quantity: 1 }, { name: '새 상품', quantity: 2 }],
+    }).boxes[0]
+    if (legacyCorrection.factory || legacyCorrection.items[0].factory.name !== factory.name || legacyCorrection.items[1].factory)
+      throw Error('Legacy box factory leaked onto a replacement product')
+    mountIssuedBoxes(finalReprint)
     return { events: finalReprint.history.map(event => event.kind), physical: finalReprint.boxes.map(({ id }) => id),
       originallyIssued: [more.boxes[0].id, more.boxes[3].id], printed: finalReprint.history.at(-1).after.map(box => box.sd) }
   })
   assert.deepEqual(outcome.events, ['issue', 'issue', 'correction', 'reprint', 'confirm', 'replace', 'confirm', 'exclude', 'finalize', 'reprint'])
   assert.deepEqual(outcome.physical, outcome.originallyIssued)
   assert.deepEqual(outcome.printed, [2, 1])
+  const sdLookup = first.getByRole('searchbox', { name: 'SD 번호 조회' })
+  await sdLookup.fill('4')
+  await first.getByText('SD 4 · 현재 발행 박스 없음 · 이력 2건', { exact: true }).waitFor()
+  await first.getByText('SD 4 → SD 2', { exact: true }).waitFor()
+  await first.getByText('· 생산공장 봉제 공장', { exact: true }).first().waitFor()
+  await sdLookup.fill('2')
+  await first.getByText(/SD 2 · 현재 발행 박스 있음/).waitFor()
+  assert.equal(await first.getByRole('button', { name: '라벨 재출력' }).count(), 1)
+  await sdLookup.fill('0')
+  await first.getByText('SD 번호를 양의 정수로 입력해 주세요.').waitFor()
+  await first.getByRole('button', { name: '전체 보기' }).click()
+  assert.equal(await first.getByRole('button', { name: '라벨 재출력' }).count(), 2)
 
   const scope = { companyId: 'company-one', accountId: 'account-one' }
   const otherAccount = { ...scope, accountId: 'account-two' }
