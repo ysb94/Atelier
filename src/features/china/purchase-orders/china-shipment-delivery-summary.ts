@@ -188,6 +188,37 @@ export function shipmentDeliveryOrderRoundNumbers(summary: ShipmentDeliverySumma
   return [...numbers].sort((left, right) => left - right)
 }
 
+const skuOrder = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' })
+const descendingBigInt = (left: bigint, right: bigint) => left === right ? 0 : left > right ? -1 : 1
+
+export function orderShipmentDeliveryRows(rows: readonly ShipmentDeliveryRow[], companyBrands: ReadonlyMap<string, { id: string }>) {
+  const brandRanks = new Map<string, number>()
+  for (const brand of companyBrands.values()) {
+    if (!brandRanks.has(brand.id)) brandRanks.set(brand.id, brandRanks.size)
+  }
+
+  const ordered = rows.map(product => {
+    const brandGroup = product.brandId ? companyBrands.get(product.brandId)?.id ?? product.brandId : undefined
+    const brandRank = brandGroup ? brandRanks.get(brandGroup) ?? brandRanks.size : brandRanks.size + 1
+    const packs = [...product.packSizes].sort(([left], [right]) => descendingBigInt(left, right))
+    return { product, brandGroup, brandRank, packs }
+  }).sort((left, right) => {
+    const [leftSize, leftCount] = left.packs[0] ?? [0n, 0n]
+    const [rightSize, rightCount] = right.packs[0] ?? [0n, 0n]
+    const leftBrand = left.brandGroup ?? ''
+    const rightBrand = right.brandGroup ?? ''
+    return left.brandRank - right.brandRank
+      || (leftBrand === rightBrand ? 0 : leftBrand < rightBrand ? -1 : 1)
+      || skuOrder.compare(left.product.sku ?? '', right.product.sku ?? '')
+      || descendingBigInt(leftSize, rightSize)
+      || descendingBigInt(leftCount, rightCount)
+  })
+
+  return ordered.map(({ product, packs, brandGroup }, index) => ({
+    product, packs, separatesBrand: index > 0 && ordered[index - 1].brandGroup !== brandGroup,
+  }))
+}
+
 const wholeMoney = new Intl.NumberFormat('ko-KR')
 
 export function formatShipmentDeliveryPrice(price: number, quantity = 1n) {

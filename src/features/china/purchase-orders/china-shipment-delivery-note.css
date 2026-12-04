@@ -195,6 +195,10 @@
   height: 2.15rem;
 }
 
+.china-delivery-note__table tr[data-brand-start] > :not(.china-delivery-note__panel-gap) {
+  border-block-start: 3px solid var(--note-order-outline);
+}
+
 .china-delivery-note__panel-tail {
   flex: 1;
 }

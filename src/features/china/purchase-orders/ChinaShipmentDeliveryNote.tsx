@@ -11,7 +11,7 @@ import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { useAuth } from '@/lib/supabase/auth'
 import { chinaShipmentPriceKey, listChinaShipmentUnitPrices, type ChinaShipmentPriceItem } from '@/lib/supabase/china-shipment-unit-prices'
 import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
-import { formatShipmentDeliveryPrice, shipmentDeliveryOrderRoundNumbers, type ShipmentDeliverySummary } from './china-shipment-delivery-summary'
+import { formatShipmentDeliveryPrice, orderShipmentDeliveryRows, shipmentDeliveryOrderRoundNumbers, type ShipmentDeliverySummary } from './china-shipment-delivery-summary'
 import { parseShipmentManualUnitPrice, validLabelImageUrl, type ShipmentManualUnitPrices } from './china-shipment-documents'
 import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { PURCHASE_OVERDUE_DAYS, purchaseElapsedDays, purchaseShortDate, validPurchaseShippingDate, type ChinaPurchaseBrand } from './china-purchase-model'
@@ -128,6 +128,10 @@ export function ChinaShipmentDeliveryNote({
   const totalBoxes = summary.issued.boxCount + summary.ready.boxCount
   const totalQuantity = summary.issued.quantity + summary.ready.quantity
   const orderSlots = useMemo(() => shipmentDeliveryOrderRoundNumbers(summary), [summary])
+  const orderedRows = useMemo(() => ({
+    issued: orderShipmentDeliveryRows(summary.issued.rows, companyBrands),
+    ready: orderShipmentDeliveryRows(summary.ready.rows, companyBrands),
+  }), [summary, companyBrands])
   const tableWidth = fixedPanelsWidth + orderSlots.length * orderPanelWidth
 
   return <section className="china-po china-delivery-note" aria-label="납품서 미리보기">
@@ -193,7 +197,7 @@ export function ChinaShipmentDeliveryNote({
                 </th>
                 <PanelPlaceholders orderSlots={orderSlots} className="china-delivery-note__phase" />
               </tr>}
-              {group.rows.map((product, index) => {
+              {orderedRows[phase].map(({ product, packs, separatesBrand }, index) => {
                 const { brandId, sku, name, manualPriceKey } = product
                 const brand = brandId ? brandById.get(brandId) : undefined
                 const priceKey = brandId && sku ? chinaShipmentPriceKey(brandId, sku) : undefined
@@ -204,8 +208,7 @@ export function ChinaShipmentDeliveryNote({
                 const priceText = price !== undefined ? formatShipmentDeliveryPrice(price)
                   : needsPriceCheck ? '확인 필요' : missingPrice ? '미등록' : priceKey && pricePending ? '조회 중' : '—'
                 const quantity = quantityText.format(product.quantity)
-                const packs = [...product.packSizes]
-                return <tr key={product.key}>
+                return <tr key={product.key} data-brand-start={separatesBrand || undefined}>
                   <td data-panel-start="product">{index + 1 + (phase === 'ready' ? summary.issued.rows.length : 0)}</td>
                   <td className="china-delivery-note__brand">
                     <ChinaPurchaseBrandMark brand={brand} companyBrand={brandId ? companyBrands.get(brandId) : undefined} />
