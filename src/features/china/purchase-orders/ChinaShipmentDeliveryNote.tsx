@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ImageOff, Save } from 'lucide-react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
@@ -19,12 +19,51 @@ import './china-purchase-orders.css'
 import './china-shipment-delivery-note.css'
 
 const orderSlots = [1, 2, 3] as const
-const productHeadings = ['No.', 'BRAND', 'Photo', '상품명', '단가', '총수량', 'BOX', '/BOX', 'Last box', 'Total price', '납품수량 확인']
-const productWidths = [30, 52, 77, 145, 56, 65, 40, 48, 58, 78, 89]
-const orderWidths = [76, 78, 86]
+const productHeadings = ['No.', 'BRAND', 'Photo', '상품명', '단가', '총수량', '/ BOX', 'BOX', 'Total price']
+const productWidths = [28, 49, 92, 175, 48, 55, 48, 43, 82]
+const quantityCheckWidth = 80
+const orderWidths = [53, 56, 110]
+const panelGapWidth = 8
 const quantityText = new Intl.NumberFormat('ko-KR')
-const columnCount = productHeadings.length + orderSlots.length * orderWidths.length
+const tableMinWidth = [...productWidths, quantityCheckWidth, ...orderSlots.flatMap(() => orderWidths), panelGapWidth * 4]
+  .reduce((total, width) => total + width, 0)
 const phases = [['issued', '발행 완료'], ['ready', '포장 완료 · 발행 전']] as const
+type Panel = 'product' | 'confirmation' | 'order'
+
+function panelEdges(index: number, columnCount: number, panel: Panel) {
+  return {
+    'data-panel': panel,
+    'data-panel-start': index === 0 ? panel : undefined,
+    'data-panel-end': index + 1 === columnCount ? panel : undefined,
+  }
+}
+
+function PanelGap({ heading = false }: { heading?: boolean }) {
+  const Cell = heading ? 'th' : 'td'
+  return <Cell className="china-delivery-note__panel-gap" aria-hidden="true" />
+}
+
+function PanelPlaceholders({ className }: { className?: string }) {
+  return <>
+    <PanelGap />
+    <td className={className} {...panelEdges(0, 1, 'confirmation')} aria-hidden="true" />
+    {orderSlots.map(slot => <Fragment key={slot}>
+      <PanelGap />
+      <td colSpan={orderWidths.length} className={className} {...panelEdges(0, 1, 'order')} aria-hidden="true" />
+    </Fragment>)}
+  </>
+}
+
+function DeliveryNoteColumns() {
+  return <>
+    <colgroup>{productWidths.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
+    <colgroup><col style={{ width: panelGapWidth }} /><col style={{ width: quantityCheckWidth }} /></colgroup>
+    {orderSlots.map(slot => <colgroup key={slot}>
+      <col style={{ width: panelGapWidth }} />
+      {orderWidths.map(width => <col key={width} style={{ width }} />)}
+    </colgroup>)}
+  </>
+}
 
 export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, brands, onBack }: {
   shipmentRegion: string
@@ -73,12 +112,11 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
 
   return <section className="china-po china-delivery-note" aria-label="납품서 미리보기">
     <header className="china-delivery-note__header">
-      <span className="china-delivery-note__sample">납품서 미리보기</span>
       <div className="china-delivery-note__heading">
         <h1 ref={headingRef} tabIndex={-1}>{noteName}</h1>
         <div className="china-delivery-note__buttons">
           <Button type="button" size="sm" variant="outline" onClick={onBack}>출고작업</Button>
-          <Button type="button" size="sm" variant="outline" disabled>한국으로 납품서 전송</Button>
+          <Button type="button" size="sm" variant="outline" className="text-primary" disabled>한국으로 납품서 전송</Button>
         </div>
       </div>
       <div className="china-delivery-note__save">
@@ -90,35 +128,41 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
     <Card className="china-delivery-note__sheet">
       <div className="china-delivery-note__summary">
         <p>{noteName}</p>
-        <p>Total : <strong>{quantityText.format(totalBoxes)} BOX</strong> <strong>{quantityText.format(totalQuantity)}ea</strong></p>
+        <p><span>Total :</span> <span><strong>{quantityText.format(totalBoxes)}</strong> BOX</span> <span><strong>{quantityText.format(totalQuantity)}</strong>ea</span></p>
       </div>
       {priceError && <div className="china-delivery-note__price-error">
         <p role="alert">상품 데이터에서 중국 단가를 불러오지 못했습니다.</p>
         <Button type="button" size="sm" variant="outline" onClick={() => { void unitPrices.refetch() }}>다시 조회</Button>
       </div>}
       <div className="china-delivery-note__scroll" role="region" aria-label="납품서 시트 가로 스크롤" tabIndex={0}>
+        <div className="china-delivery-note__canvas" style={{ minWidth: tableMinWidth }}>
         <table className="china-delivery-note__table">
           <caption className="sr-only">브랜드별 납품 상품과 차수별 발주 수량</caption>
-          <colgroup>{productWidths.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
-          {orderSlots.map(slot => <colgroup key={slot}>{orderWidths.map(width => <col key={width} style={{ width }} />)}</colgroup>)}
+          <DeliveryNoteColumns />
           <thead>
             <tr>
               {productHeadings.map((label, index) => <th key={label} scope="col"
-                className={index === productHeadings.length - 1
-                  ? 'china-delivery-note__product-heading china-delivery-note__section-start'
-                  : 'china-delivery-note__product-heading'}>{label}</th>)}
-              {orderSlots.flatMap(slot => ['발주일', '미납품', '납품수량'].map((label, index) =>
-                <th key={slot + label} scope="col" aria-label={slot + '차 ' + label}
-                  className={index === 0 ? 'bg-neutral-600 text-white china-delivery-note__section-start' : 'bg-neutral-600 text-white'}>{label}</th>))}
+                {...panelEdges(index, productHeadings.length, 'product')} className="china-delivery-note__product-heading">{label}</th>)}
+              <PanelGap heading />
+              <th scope="col" {...panelEdges(0, 1, 'confirmation')} className="china-delivery-note__product-heading">납품수량 확인</th>
+              {orderSlots.map(slot => <Fragment key={slot}>
+                <PanelGap heading />
+                {['발주일', '미납품', '납품수량'].map((label, index) => <th key={label} scope="col"
+                  {...panelEdges(index, orderWidths.length, 'order')} className="china-delivery-note__order-heading"
+                  aria-label={slot + '차 ' + label}>{label}</th>)}
+              </Fragment>)}
             </tr>
           </thead>
           {phases.map(([phase, title]) => {
             const group = summary[phase]
             if (!group.rows.length) return null
             return <tbody key={phase} aria-label={title}>
-              <tr><th scope="rowgroup" colSpan={columnCount} className="china-delivery-note__phase">
-                {title} · {quantityText.format(group.boxCount)} BOX · {quantityText.format(group.quantity)}ea
-              </th></tr>
+              <tr>
+                <th scope="rowgroup" colSpan={productHeadings.length} {...panelEdges(0, 1, 'product')} className="china-delivery-note__phase">
+                  {title} · {quantityText.format(group.boxCount)} BOX · {quantityText.format(group.quantity)}ea
+                </th>
+                <PanelPlaceholders className="china-delivery-note__phase" />
+              </tr>
               {group.rows.map((product, index) => {
                 const { brandId, sku, name } = product
                 const brand = brandId ? brandById.get(brandId) : undefined
@@ -130,10 +174,9 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
                 const priceText = price !== undefined ? formatShipmentDeliveryPrice(price)
                   : needsPriceCheck ? '확인 필요' : missingPrice ? '미등록' : pricePending ? '조회 중' : '—'
                 const quantity = quantityText.format(product.quantity)
-                const packTitle = [...product.packSizes].map(([size, count]) =>
-                  `${quantityText.format(size)}개 × ${quantityText.format(count)}박스`).join(' · ')
+                const packs = [...product.packSizes]
                 return <tr key={product.key}>
-                  <td>{index + 1 + (phase === 'ready' ? summary.issued.rows.length : 0)}</td>
+                  <td data-panel-start="product">{index + 1 + (phase === 'ready' ? summary.issued.rows.length : 0)}</td>
                   <td className="china-delivery-note__brand">
                     <ChinaPurchaseBrandMark brand={brand} logoUrl={brandId ? brandLogos.get(brandId) : undefined} />
                   </td>
@@ -149,28 +192,51 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
                   <td className={missingPrice || needsPriceCheck ? 'china-delivery-note__number china-delivery-note__price-missing' : 'china-delivery-note__number'}>
                     {priceText}
                   </td>
-                  <td className="china-delivery-note__number font-semibold text-blue-700 dark:text-blue-300">{quantity}</td>
-                  <td className="china-delivery-note__number">{quantityText.format(product.boxCount)}</td>
-                  <td className="china-delivery-note__number" title={packTitle}>
-                    {product.perBox !== undefined ? quantityText.format(product.perBox) : '혼합'}
+                  <td className="china-delivery-note__number china-delivery-note__quantity-value">{quantity}</td>
+                  <td className="china-delivery-note__number">
+                    <div className="china-delivery-note__pack-values">
+                      {packs.map(([size]) => <span key={String(size)}>{quantityText.format(size)}</span>)}
+                    </div>
                   </td>
-                  <td className="china-delivery-note__number">{product.lastBox !== undefined ? quantityText.format(product.lastBox) : '—'}</td>
-                  <td className="china-delivery-note__number">{price === undefined ? '—' : formatShipmentDeliveryPrice(price, product.quantity)}</td>
-                  <td className="china-delivery-note__quantity china-delivery-note__section-start">
-                    <Input disabled size={1} className="text-blue-700 dark:text-blue-300" value={quantity}
+                  <td className="china-delivery-note__number">
+                    <div className="china-delivery-note__pack-values">
+                      {packs.map(([size, count]) => <span key={String(size)}>{quantityText.format(count)}</span>)}
+                    </div>
+                  </td>
+                  <td data-panel-end="product" className="china-delivery-note__number">{price === undefined ? '—' : formatShipmentDeliveryPrice(price, product.quantity)}</td>
+                  <PanelGap />
+                  <td {...panelEdges(0, 1, 'confirmation')} className="china-delivery-note__quantity">
+                    <Input disabled size={1} className="china-delivery-note__quantity-value" value={quantity}
                       aria-label={`${sku ?? name} 납품수량 확인`} />
                   </td>
-                  {orderSlots.flatMap(slot => [
-                    <td key={slot + '-date'} className="china-delivery-note__section-start china-delivery-note__date">—</td>,
-                    <td key={slot + '-outstanding'} className="china-delivery-note__number china-delivery-note__outstanding">—</td>,
-                    <td key={slot + '-delivered'} className="china-delivery-note__quantity">—</td>,
-                  ])}
+                  {orderSlots.map(slot => <Fragment key={slot}>
+                    <PanelGap />
+                    <td {...panelEdges(0, orderWidths.length, 'order')} className="china-delivery-note__date">—</td>
+                    <td {...panelEdges(1, orderWidths.length, 'order')} className="china-delivery-note__number china-delivery-note__outstanding">—</td>
+                    <td {...panelEdges(2, orderWidths.length, 'order')} className="china-delivery-note__quantity">—</td>
+                  </Fragment>)}
                 </tr>
               })}
             </tbody>
           })}
-          {!totalBoxes && <tbody><tr><td colSpan={columnCount} className="china-delivery-note__empty">포장 완료되거나 발행된 상품이 없습니다.</td></tr></tbody>}
+          {!totalBoxes && <tbody><tr>
+            <td colSpan={productHeadings.length} {...panelEdges(0, 1, 'product')} className="china-delivery-note__empty">포장 완료되거나 발행된 상품이 없습니다.</td>
+            <PanelPlaceholders />
+          </tr></tbody>}
         </table>
+        <table aria-hidden="true" className="china-delivery-note__table china-delivery-note__panel-tail">
+          <DeliveryNoteColumns />
+          <tbody><tr>
+            {productHeadings.map((column, index) => <td key={column} {...panelEdges(index, productHeadings.length, 'product')} />)}
+            <PanelGap />
+            <td {...panelEdges(0, 1, 'confirmation')} />
+            {orderSlots.map(slot => <Fragment key={slot}>
+              <PanelGap />
+              {orderWidths.map((width, index) => <td key={width} {...panelEdges(index, orderWidths.length, 'order')} />)}
+            </Fragment>)}
+          </tr></tbody>
+        </table>
+        </div>
       </div>
     </Card>
   </section>

@@ -2,15 +2,21 @@
   container: delivery-note / inline-size;
   min-width: 0;
   display: grid;
-  gap: 0.75rem;
+  gap: 0.5rem;
 }
 
 .china-delivery-note__header {
   display: grid;
-  grid-template-columns: minmax(8rem, 1fr) auto minmax(8rem, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 0.75rem;
   min-width: 0;
+  padding-block: 0.35rem;
+  border-block: 1px solid var(--color-border);
+}
+
+.china-delivery-note__heading {
+  grid-column: 2;
 }
 
 .china-delivery-note__heading,
@@ -25,22 +31,28 @@
 .china-delivery-note__heading h1 {
   margin: 0 0.25rem;
   text-align: center;
-  font-size: 1.075rem;
+  font-size: 0.875rem;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
 
-.china-delivery-note__sample,
 .china-delivery-note__save span {
   color: var(--color-muted-foreground);
   font-size: 0.6875rem;
 }
 
 .china-delivery-note__save {
+  grid-column: 3;
   display: grid;
   justify-items: end;
   gap: 0.2rem;
   text-align: right;
+}
+
+.china-delivery-note__header button {
+  height: 1.5rem;
+  padding-inline: 0.6rem;
+  font-size: 0.6875rem;
 }
 
 .china-delivery-note__save button:disabled {
@@ -50,20 +62,23 @@
 .china-delivery-note__sheet {
   min-width: 0;
   overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .china-delivery-note__summary {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.125rem 1rem;
-  padding: 0.625rem 0.75rem;
+  gap: 0.125rem 1.4rem;
+  padding: 0.35rem 0.15rem 0.4rem;
 }
 
 .china-delivery-note__summary p:first-child {
-  color: var(--color-muted-foreground);
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
+  font-weight: 700;
 }
 
 .china-delivery-note__summary p:last-child {
@@ -71,13 +86,17 @@
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: 0.65rem;
-  font-size: 0.85rem;
-  font-weight: 650;
+  font-size: 1.35rem;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
+.china-delivery-note__summary p:last-child > span + span:last-child {
+  margin-inline-start: 0.35rem;
+}
+
 .china-delivery-note__summary strong {
-  font-size: 1.5rem;
+  font-weight: 650;
 }
 
 .china-delivery-note__scroll {
@@ -90,45 +109,101 @@
   outline-offset: -2px;
 }
 
+.china-delivery-note__canvas {
+  display: flex;
+  min-height: 25rem;
+  flex-direction: column;
+}
+
 .china-delivery-note__table {
+  --note-panel-radius: 0.5rem;
+  --note-panel-outline: color-mix(in srgb, var(--color-primary) 47%, var(--color-border));
+  --note-panel-grid: color-mix(in srgb, var(--color-primary) 12%, var(--color-border));
+  --note-order-outline: color-mix(in srgb, var(--color-muted-foreground) 50%, var(--color-border));
+  --note-order-heading: color-mix(in srgb, var(--color-muted-foreground) 85%, var(--color-foreground));
   width: 100%;
-  min-width: 1458px;
   table-layout: fixed;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 0.71875rem;
   font-variant-numeric: tabular-nums;
 }
 
 .china-delivery-note__table th,
 .china-delivery-note__table td {
-  padding: 0.25rem 0.3rem;
-  border: 1px solid var(--color-border);
+  padding: 0.2rem 0.3rem;
+  border: 0;
+  border-inline-start: 1px solid var(--note-panel-grid);
+  border-block-end: 1px solid var(--note-panel-grid);
+  background: var(--color-card);
   text-align: center;
   vertical-align: middle;
 }
 
+.china-delivery-note__table [data-panel='order'] {
+  --note-panel-grid: var(--color-border);
+  --note-panel-outline: var(--note-order-outline);
+}
+
+.china-delivery-note__table [data-panel-start] {
+  border-inline-start-color: var(--note-panel-outline);
+}
+
+.china-delivery-note__table [data-panel-end] {
+  border-inline-end: 1px solid var(--note-panel-outline);
+}
+
 .china-delivery-note__table thead th {
+  height: 1.6rem;
   font-weight: 650;
   line-height: 1.15;
 }
 
 .china-delivery-note__table thead .china-delivery-note__product-heading {
-  border-color: color-mix(in srgb, var(--color-primary) 70%, var(--color-border));
+  border-color: color-mix(in srgb, var(--color-primary) 86%, var(--color-primary-foreground));
   background: var(--color-primary);
   color: var(--color-primary-foreground);
 }
 
-.china-delivery-note__table thead .china-delivery-note__product-heading.china-delivery-note__section-start {
-  border-left-color: var(--color-card);
+.china-delivery-note__table thead .china-delivery-note__order-heading {
+  border-color: var(--note-order-heading);
+  background: var(--note-order-heading);
+  color: var(--color-card);
+}
+
+.china-delivery-note__table thead [data-panel-start] { border-start-start-radius: var(--note-panel-radius); }
+.china-delivery-note__table thead [data-panel-end] { border-start-end-radius: var(--note-panel-radius); }
+
+.china-delivery-note__table .china-delivery-note__panel-gap {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .china-delivery-note__table tbody tr {
-  height: 2.375rem;
+  height: 2.15rem;
 }
 
-.china-delivery-note__table tbody + tbody tr:first-child > * {
-  border-top-width: 2px;
+.china-delivery-note__panel-tail {
+  flex: 1;
 }
+
+.china-delivery-note__table.china-delivery-note__panel-tail tr {
+  height: auto;
+}
+
+.china-delivery-note__panel-tail td:first-child::before {
+  display: block;
+  min-height: 1rem;
+  content: '';
+}
+
+.china-delivery-note__table.china-delivery-note__panel-tail td:not(.china-delivery-note__panel-gap) {
+  border-block-end-color: var(--note-panel-outline);
+}
+
+.china-delivery-note__panel-tail [data-panel-start] { border-end-start-radius: var(--note-panel-radius); }
+.china-delivery-note__panel-tail [data-panel-end] { border-end-end-radius: var(--note-panel-radius); }
 
 .china-delivery-note .china-po-mark {
   width: 1.75rem;
@@ -170,12 +245,24 @@
 }
 
 .china-delivery-note__table .china-delivery-note__phase {
-  background: var(--color-muted);
+  border-block-end-color: color-mix(in srgb, var(--color-muted-foreground) 40%, var(--color-border));
+  background: color-mix(in srgb, var(--color-muted) 72%, var(--color-card));
   text-align: left;
 }
 
 .china-delivery-note__table .china-delivery-note__number {
   text-align: right;
+}
+
+.china-delivery-note__quantity-value {
+  color: color-mix(in srgb, var(--color-blue-700) 54%, var(--color-card-foreground));
+  font-weight: 650;
+}
+
+.china-delivery-note__pack-values {
+  display: grid;
+  line-height: 1.25rem;
+  white-space: nowrap;
 }
 
 .china-delivery-note__table .china-delivery-note__price-missing {
@@ -191,10 +278,6 @@
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
   color: var(--color-danger);
-}
-
-.china-delivery-note__table .china-delivery-note__section-start {
-  border-left: 0.4rem solid var(--color-card);
 }
 
 .china-delivery-note__outstanding {
@@ -229,6 +312,16 @@
     grid-column: 1 / -1;
     grid-row: 1;
   }
+
+  .china-delivery-note__save {
+    grid-column: 2;
+  }
+}
+
+@media (min-width: 64rem) {
+  .china-delivery-note__canvas {
+    min-height: max(25rem, calc(100dvh - 11rem));
+  }
 }
 
 @container delivery-note (max-width: 24rem) {
@@ -254,6 +347,10 @@
     grid-template-columns: minmax(0, 1fr);
     justify-items: stretch;
     text-align: left;
+  }
+
+  .china-delivery-note__save {
+    grid-column: auto;
   }
 
   .china-delivery-note__header button {

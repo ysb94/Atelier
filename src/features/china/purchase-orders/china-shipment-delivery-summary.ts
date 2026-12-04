@@ -3,23 +3,20 @@ import type { ShipmentDocument } from './china-shipment-documents'
 import { indexOutputItems, type ChinaShipmentOutputItem, type ShipmentBoxMerges, type ShipmentOutputModel } from './china-shipment-output-boxes'
 
 export type ShipmentDeliveryPhase = 'issued' | 'ready'
-export type ShipmentDeliveryRow = {
+type ShipmentDeliveryRow = {
   key: string
   brandId?: string
   sku?: string
   name: string
   imageUrl?: string
   quantity: bigint
-  boxCount: bigint
   packSizes: ReadonlyMap<bigint, bigint>
-  perBox?: bigint
-  lastBox?: bigint
 }
 type DeliveryGroup = { rows: ShipmentDeliveryRow[]; quantity: bigint; boxCount: bigint }
 export type ShipmentDeliverySummary = Record<ShipmentDeliveryPhase, DeliveryGroup>
 
 type Item = Pick<ShipmentDeliveryRow, 'key' | 'brandId' | 'sku' | 'name' | 'imageUrl' | 'quantity'>
-type AccumulatedItem = Item & { boxCount: bigint; packSizes: Map<bigint, bigint>; latestPack: bigint }
+type AccumulatedItem = Item & { packSizes: Map<bigint, bigint> }
 
 function indexProductsBySku(products: readonly ChinaPurchaseProduct[]) {
   const bySku = new Map<string, ChinaPurchaseProduct[]>()
@@ -52,27 +49,18 @@ function accumulateDelivery() {
     }
     boxCount += count
     for (const item of byItem.values()) {
-      const row = rows.get(item.key) ?? { ...item, quantity: 0n, boxCount: 0n, packSizes: new Map(), latestPack: item.quantity }
+      const row = rows.get(item.key) ?? { ...item, quantity: 0n, packSizes: new Map<bigint, bigint>() }
       const packedQuantity = item.quantity * count
       quantity += packedQuantity
       row.quantity += packedQuantity
-      row.boxCount += count
       row.packSizes.set(item.quantity, (row.packSizes.get(item.quantity) ?? 0n) + count)
-      row.latestPack = item.quantity
       row.imageUrl ??= item.imageUrl
       rows.set(item.key, row)
     }
   }
 
   function result(): DeliveryGroup {
-    return { boxCount, quantity, rows: [...rows.values()].map(({ latestPack, ...row }) => {
-      if (row.packSizes.size === 1) return { ...row, perBox: latestPack }
-      if (row.packSizes.size === 2 && row.packSizes.get(latestPack) === 1n) {
-        const [regularPack] = [...row.packSizes.keys()].filter(size => size !== latestPack)
-        return { ...row, perBox: regularPack, lastBox: latestPack }
-      }
-      return row
-    }) }
+    return { boxCount, quantity, rows: [...rows.values()] }
   }
 
   return { addBoxes, result }
