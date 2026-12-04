@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowDownUp, ArrowUp, ImageOff, Minus, Plus, Search } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Button } from '@/components/ui/button'
@@ -7,6 +8,7 @@ import { Card } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
 import { useAuth } from '@/lib/supabase/auth'
 import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type ChinaOutboundEditor, type ChinaOutboundProductSettings } from '@/lib/supabase/china-outbound-purchases'
+import { chinaSavedShipmentPreviewHref, chinaShipmentPreviewBrowserIdentity, chinaShipmentPreviewTitle } from '@/lib/workspace/china-shipment-preview-navigation'
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
 import { ChinaPurchaseFactoryFilters } from './ChinaPurchaseFactoryFilters'
 import { ChinaShipmentStartDialog } from './ChinaShipmentStartDialog'
@@ -18,6 +20,7 @@ import { CHINA_PURCHASE_PREVIEW_AVAILABLE, purchaseHasOpenFirstPlanningRound, ty
   type ChinaPurchaseProduct, type ChinaShipmentStart } from './china-purchase-model'
 import './china-purchase-orders.css'
 import { useChinaOutboundPurchasePhoto } from './use-china-outbound-catalog'
+import type { ShipmentDocument } from './china-shipment-documents'
 
 const exampleBoxQuantities = [['150', '130'], ['100', ''], ['50', '48']] as const
 const sortableColumns = [
@@ -89,6 +92,14 @@ type OutboundViewProps = {
   notice?: ReactNode
   shipmentDate?: string
   onStartShipment?: (selection: ChinaShipmentStart) => void
+  savedShipments?: SavedShipments
+}
+
+type SavedShipments = {
+  documents?: readonly ShipmentDocument[]
+  loading: boolean
+  error: boolean
+  onRetry: () => void
 }
 
 export function ChinaPurchaseOutboundView(props: OutboundViewProps) {
@@ -98,10 +109,7 @@ export function ChinaPurchaseOutboundView(props: OutboundViewProps) {
   const localIdentity = import.meta.env.DEV && actorId
     ? outboundLocalImportKey(window.location.hostname, companyId, actorId)
     : undefined
-  const testPreviewIdentity = import.meta.env.VITE_CHINA_PURCHASE_TEST_PREVIEW && actorId && companyId
-    ? `atelier:china-outbound-test-preview:v1:${companyId}:${actorId}`
-    : undefined
-  const previewIdentity = CHINA_PURCHASE_PREVIEW_AVAILABLE ? localIdentity ?? testPreviewIdentity : undefined
+  const previewIdentity = CHINA_PURCHASE_PREVIEW_AVAILABLE ? chinaShipmentPreviewBrowserIdentity(companyId, actorId, localIdentity) : undefined
   const localImportKey = props.preview ? localIdentity : undefined
   const editor = !props.preview && actorId && companyId ? props.editor : undefined
   return <OutboundProductPanel key={localImportKey ?? JSON.stringify([props.preview, companyId, actorId])}
@@ -112,7 +120,10 @@ export function ChinaPurchaseOutboundView(props: OutboundViewProps) {
 
 function OutboundProductPanel({
   data, preview, loading, catalogError, editor, notice, shipmentDate, onStartShipment, localImportKey, factoryStorageKey, regionStorageKey,
+  savedShipments,
 }: OutboundViewProps & { localImportKey?: string; factoryStorageKey?: string; regionStorageKey?: string }) {
+  const [showSaved, setShowSaved] = useState(false)
+  const showShipmentList = Boolean(showSaved && savedShipments)
   const [shipmentDialogOpen, setShipmentDialogOpen] = useState(false)
   const [regionDirectoryOpen, setRegionDirectoryOpen] = useState(false)
   const [shipmentRegions, setShipmentRegions] = useState(() => readLocalShipmentRegions(regionStorageKey))
@@ -314,9 +325,12 @@ function OutboundProductPanel({
   return <>
     <div role="group" aria-label="출고작업 보기" className="mb-3 flex flex-wrap items-center gap-2">
       <div className="flex items-center gap-2">
-        <Button type="button" size="sm" aria-controls={panelId} aria-pressed>ALL PRODUCT</Button>
+        <Button type="button" size="sm" variant={showShipmentList ? 'outline' : 'default'}
+          aria-controls={panelId} aria-pressed={!showShipmentList} onClick={() => setShowSaved(false)}>ALL PRODUCT</Button>
         <span aria-hidden="true" className="h-4 w-px bg-primary" />
       </div>
+      {savedShipments && <Button type="button" size="sm" variant={showShipmentList ? 'default' : 'outline'}
+        aria-controls={panelId + '-saved'} aria-pressed={showShipmentList} onClick={() => setShowSaved(true)}>저장된 납품서</Button>}
       {shipmentDate && onStartShipment && <div className="flex items-center gap-2">
         <Button type="button" size="sm" aria-haspopup="dialog" onClick={() => setShipmentDialogOpen(true)}>
           <Plus aria-hidden="true" />출고장 추가
@@ -324,8 +338,11 @@ function OutboundProductPanel({
         <span aria-hidden="true" className="h-4 w-px bg-primary" />
       </div>}
     </div>
-    {notice}
-    <div id={panelId}>
+    {!showShipmentList && notice}
+    {savedShipments && <div id={panelId + '-saved'} hidden={!showShipmentList}>
+      {showShipmentList && <SavedShipmentList {...savedShipments} />}
+    </div>}
+    <div id={panelId} hidden={showShipmentList}>
       <section aria-label={preview ? '전체 출고 품목 시안' : '전체 출고 품목'} className="min-w-0 space-y-3">
         {preview && <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>진행률 <strong className="tabular-nums text-primary">21.7%</strong></span>
@@ -487,6 +504,40 @@ function OutboundProductPanel({
         } : undefined} onClose={() => setFactoryDialogOpen(false)} />
     </WorkspaceTabOverlay>}
   </>
+}
+
+function SavedShipmentList({ documents, loading, error, onRetry }: SavedShipments) {
+  return <Card className="overflow-hidden" aria-label="저장된 납품서 목록">
+    {error && <div className="flex items-center gap-2 px-3 py-2">
+      <p role="alert" className="text-sm text-danger">저장된 납품서 목록을 불러오지 못했습니다.</p>
+      <Button type="button" variant="outline" size="sm" disabled={loading} onClick={onRetry}>다시 조회</Button>
+    </div>}
+    {!documents?.length ? (loading || !error) && <p className="px-3 py-5 text-sm text-muted-foreground" role="status">
+      {loading ? '저장된 납품서를 불러오는 중입니다.' : '저장된 납품서가 없습니다.'}
+    </p> : <div className="overflow-x-auto" aria-busy={loading}>
+      <table className="w-full whitespace-nowrap text-left text-sm">
+        <thead className="bg-primary text-primary-foreground"><tr>
+          {['제목', '출고 지역', '선적일', '상태'].map(label => <th key={label} scope="col" className="px-3 py-2">{label}</th>)}
+        </tr></thead>
+        <tbody>
+          {documents.map(shipment => {
+            const href = chinaSavedShipmentPreviewHref(shipment)
+            const title = chinaShipmentPreviewTitle(shipment)
+            const status = shipment.finalizedAt ? '확정 완료' : shipment.pendingLabelChange ? '라벨 확인 대기'
+              : shipment.boxes.length ? '라벨 발급' : '작성 중'
+            return <tr key={shipment.fileId} className="border-t border-border">
+              <td className="px-3 py-2 font-medium">
+                {href ? <Link to={href} className="text-primary underline-offset-2 hover:underline focus-visible:underline">{title}</Link> : title}
+              </td>
+              <td className="px-3 py-2">{shipment.shipmentRegion}</td>
+              <td className="px-3 py-2 tabular-nums">{shipment.shippedOn}</td>
+              <td className="px-3 py-2">{status}</td>
+            </tr>
+          })}
+        </tbody>
+      </table>
+    </div>}
+  </Card>
 }
 
 const photoVisibility = new WeakMap<Element, (visible: boolean) => void>()

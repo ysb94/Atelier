@@ -4,6 +4,8 @@ export const CHINA_SHIPMENT_PREVIEW_PATH = CHINA_WORK_ORDERS_PATH + '/shipment-p
 const fileIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const seoulDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' })
 
+type ShipmentPreviewDetails = { fileId: string; shipmentRegion: string; shippedOn: string; createdOn: string }
+
 function validDate(value: string) {
   const date = new Date(value)
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
@@ -26,9 +28,19 @@ export function chinaShipmentPreviewDetails(pathname: string, search: string) {
 }
 
 export function chinaShipmentPreviewHref(shipmentRegion: string, shippedOn: string, now = new Date()) {
-  const pathname = CHINA_SHIPMENT_PREVIEW_PATH + '/' + crypto.randomUUID()
-  const search = new URLSearchParams({ region: shipmentRegion, shippedOn, createdOn: seoulDate.format(now) }).toString()
+  return chinaSavedShipmentPreviewHref({ fileId: crypto.randomUUID(), shipmentRegion, shippedOn, createdOn: seoulDate.format(now) })
+}
+
+export function chinaSavedShipmentPreviewHref({ fileId, shipmentRegion, shippedOn, createdOn }: ShipmentPreviewDetails) {
+  const pathname = CHINA_SHIPMENT_PREVIEW_PATH + '/' + fileId
+  const search = new URLSearchParams({ region: shipmentRegion, shippedOn, createdOn }).toString()
   return chinaShipmentPreviewDetails(pathname, search) ? pathname + '?' + search : null
+}
+
+export function chinaShipmentPreviewBrowserIdentity(companyId: string, accountId: string | undefined, localIdentity?: string) {
+  if (!companyId || !accountId) return undefined
+  if (localIdentity) return localIdentity
+  return import.meta.env?.VITE_CHINA_PURCHASE_TEST_PREVIEW ? 'atelier:china-outbound-test-preview:v1:' + companyId + ':' + accountId : undefined
 }
 
 export function chinaShipmentPreviewTitle({ shipmentRegion, createdOn }: { shipmentRegion: string; createdOn: string }) {

@@ -1,4 +1,6 @@
-type BoxContents = { sku?: string; name: string; perBox: number | null }
+import type { ShipmentDocument } from './china-shipment-documents'
+
+type BoxContents = { lineId: string; sku?: string; name: string; perBox: number | null }
 
 export type ChinaShipmentOutputItem = {
   id: string
@@ -10,6 +12,53 @@ export type ChinaShipmentOutputItem = {
 
 export type ShipmentBoxRef = { productId: string; packIndex: number; offset: bigint }
 export type ShipmentBoxMerges = readonly (readonly ShipmentBoxRef[])[]
+
+type IssuedProduct = {
+  key: string
+  sku?: string
+  name: string
+  quantity: bigint
+  amounts: Set<bigint>
+  sds: number[]
+}
+
+function issuedSdLabel(sds: number[]) {
+  const ranges: { first: number; last: number }[] = []
+  for (const sd of sds.sort((a, b) => a - b)) {
+    const range = ranges.at(-1)
+    if (range && range.last + 1 === sd) range.last = sd
+    else ranges.push({ first: sd, last: sd })
+  }
+  return 'SD ' + ranges.map(({ first, last }) => first === last ? String(first) : `${first}~${last}`).join(', ')
+}
+
+export function issuedShipmentBatches(document: Pick<ShipmentDocument, 'boxes' | 'history'>) {
+  const activeBoxes = new Map(document.boxes.map(box => [box.id, box]))
+  return document.history.filter(entry => entry.kind === 'issue').flatMap((entry, index) => {
+    const products = new Map<string, IssuedProduct>()
+    for (const snapshot of entry.after ?? []) {
+      const active = activeBoxes.get(snapshot.id)
+      if (!active) continue
+      const inBox = new Map<string, { sku?: string; name: string; quantity: bigint }>()
+      for (const { sku, name, quantity } of active.items) {
+        const key = JSON.stringify([sku ?? '', name])
+        inBox.set(key, { sku, name, quantity: (inBox.get(key)?.quantity ?? 0n) + BigInt(quantity) })
+      }
+      for (const [key, { sku, name, quantity }] of inBox) {
+        const product: IssuedProduct = products.get(key) ?? { key, sku, name, quantity: 0n, amounts: new Set(), sds: [] }
+        product.quantity += quantity
+        product.amounts.add(quantity)
+        product.sds.push(active.sd)
+        products.set(key, product)
+      }
+    }
+    if (!products.size) return []
+    const rows = [...products.values()].map(({ amounts, sds, ...product }) => ({
+      ...product, boxCount: sds.length, perBox: amounts.size === 1 ? (amounts.values().next().value ?? null) : null, sdLabel: issuedSdLabel(sds),
+    }))
+    return [{ id: entry.id, number: index + 1, factory: entry.factory, rows }]
+  })
+}
 
 export function shipmentPackKey(productId: string, packIndex: number) {
   return JSON.stringify([productId, packIndex])
@@ -29,19 +78,19 @@ export type ShipmentSdRange = { first: bigint; last: bigint; members?: readonly 
 export const SHIPMENT_OUTPUT_PAGE_SIZE = 100n
 export const SHIPMENT_PACKING_PAGE_SIZE = 8n
 
-export function indexOutputItems(items: readonly ChinaShipmentOutputItem[], merges: ShipmentBoxMerges) {
+export function indexOutputItems(items: readonly ChinaShipmentOutputItem[], merges: ShipmentBoxMerges, previousSd = 0n) {
   let order = 0n
   const packsByKey = new Map<string, PackRange>()
   const source = items.flatMap(({ id, sku, name, ready, packs }): (PackRange | BoxContents)[] => {
     const ranges = packs.flatMap(({ boxes, perBox }, packIndex) => {
       if (boxes === null) return []
       const count = BigInt(boxes)
-      const pack = { productId: id, packIndex, count, order, contents: { sku, name, perBox }, ready }
+      const pack = { productId: id, packIndex, count, order, contents: { lineId: id, sku, name, perBox }, ready }
       order += count
       packsByKey.set(shipmentPackKey(id, packIndex), pack)
       return [pack]
     })
-    return ranges.length ? ranges : [{ sku, name, perBox: packs.find(pack => pack.perBox !== null)?.perBox ?? null }]
+    return ranges.length ? ranges : [{ lineId: id, sku, name, perBox: packs.find(pack => pack.perBox !== null)?.perBox ?? null }]
   })
 
   const editsByPack = new Map<PackRange, { offset: bigint; merged: Extract<Segment, { kind: 'merged' }>; first: boolean; ready: boolean }[]>()
@@ -73,14 +122,15 @@ export function indexOutputItems(items: readonly ChinaShipmentOutputItem[], merg
   const numberedPacks: { pack: PackRange; offset: bigint; first: bigint; last: bigint }[] = []
 
   function append(value: Segment, count: bigint, ready = false) {
-    const firstNumber = value.kind === 'unboxed' ? null : boxCount + 1n
+    const firstNumber = value.kind === 'unboxed' ? null : previousSd + boxCount + 1n
     const start = rowCount
     rowCount += count
     segments.push({ value, start, end: rowCount, firstNumber })
     if (firstNumber === null) return
     boxCount += count
+    const lastNumber = previousSd + boxCount
     if (ready) preparedBoxes += count
-    if (value.kind === 'range') numberedPacks.push({ pack: value.pack, offset: value.offset, first: firstNumber, last: boxCount })
+    if (value.kind === 'range') numberedPacks.push({ pack: value.pack, offset: value.offset, first: firstNumber, last: lastNumber })
     const keys = value.kind === 'range'
       ? [shipmentPackKey(value.pack.productId, value.pack.packIndex)]
       : value.kind === 'merged'
@@ -88,8 +138,8 @@ export function indexOutputItems(items: readonly ChinaShipmentOutputItem[], merg
     for (const key of keys) {
       const ranges = rangesByPack.get(key) ?? []
       const previous = ranges.at(-1)
-      if (value.kind === 'range' && previous && !previous.members && previous.last + 1n === firstNumber) previous.last = boxCount
-      else ranges.push({ first: firstNumber, last: boxCount, members: value.kind === 'merged' ? value.members : undefined })
+      if (value.kind === 'range' && previous && !previous.members && previous.last + 1n === firstNumber) previous.last = lastNumber
+      else ranges.push({ first: firstNumber, last: lastNumber, members: value.kind === 'merged' ? value.members : undefined })
       rangesByPack.set(key, ranges)
     }
   }

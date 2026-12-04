@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatPurchaseQuantity } from './china-purchase-model'
@@ -6,8 +6,11 @@ import { outputPage, SHIPMENT_OUTPUT_PAGE_SIZE, type ShipmentOutputModel } from 
 
 const countFormat = new Intl.NumberFormat('ko-KR')
 
-export function ChinaShipmentOutputPreviewDialog({ model, onClose }: {
+export function ChinaShipmentOutputPreviewDialog({ model, controls, footer, busy, onClose }: {
   model: ShipmentOutputModel
+  controls?: ReactNode
+  footer?: ReactNode
+  busy?: boolean
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -28,6 +31,7 @@ export function ChinaShipmentOutputPreviewDialog({ model, onClose }: {
   }, [])
 
   function close() {
+    if (busy) return
     dialog.current?.close()
     onClose()
   }
@@ -42,12 +46,13 @@ export function ChinaShipmentOutputPreviewDialog({ model, onClose }: {
     <div className="shipment-file-output-content">
       <header className="flex items-center justify-between gap-2 bg-primary px-4 py-2 text-primary-foreground">
         <h2 id={titleId} className="font-semibold">출력파일 미리보기</h2>
-        <Button type="button" size="icon" variant="ghost" aria-label="닫기" autoFocus onClick={close}
+        <Button type="button" size="icon" variant="ghost" aria-label="닫기" autoFocus disabled={busy} onClick={close}
           className="size-7 text-primary-foreground hover:bg-primary-foreground/15 hover:text-primary-foreground focus-visible:text-primary-foreground focus-visible:ring-current">
           <X className="size-4" aria-hidden="true" />
         </Button>
       </header>
       <p className="px-4 py-2 text-sm font-medium">총 {countFormat.format(boxCount)}박스</p>
+      {controls}
       <div ref={scroll} className="shipment-file-output-scroll" role="region" aria-labelledby={captionId} tabIndex={0}>
         <table className="shipment-file-output-table">
           <caption id={captionId} className="sr-only">박스별 출력 목록</caption>
@@ -74,6 +79,7 @@ export function ChinaShipmentOutputPreviewDialog({ model, onClose }: {
         <span aria-live="polite">{countFormat.format(visiblePage + 1n)} / {countFormat.format(pageCount)} 페이지</span>
         <Button type="button" size="sm" variant="outline" disabled={visiblePage === lastPage} onClick={() => goToPage(visiblePage + 1n)}>다음</Button>
       </nav>}
+      {footer}
     </div>
   </dialog>
 }
