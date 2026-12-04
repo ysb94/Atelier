@@ -10,7 +10,9 @@ import { useRenderWatch } from '@/lib/diagnostics'
 import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { useAuth } from '@/lib/supabase/auth'
 import { listChinaShipmentUnitPrices } from '@/lib/supabase/china-shipment-unit-prices'
-import { purchaseShortDate } from './china-purchase-model'
+import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
+import { useChinaPurchaseBrandLogos } from './use-china-purchase-brand-logos'
+import { purchaseShortDate, type ChinaPurchaseBrand } from './china-purchase-model'
 import './china-purchase-orders.css'
 import './china-shipment-delivery-note.css'
 
@@ -50,6 +52,11 @@ const products: readonly DeliveryProduct[] = [
   },
 ]
 const productSkus = products.map(product => product.sku)
+const productBrand: ChinaPurchaseBrand = { id: 'mas', code: 'MAS', name: 'Masmarulez', tone: 'mas' }
+const waitingBrands: readonly ChinaPurchaseBrand[] = [
+  { id: 'voy', code: 'VOY', name: 'Voyatton', tone: 'voy' },
+  { id: 'nee', code: 'NEE', name: 'Neeoru', tone: 'nee' },
+]
 const orderSlots = [1, 2, 3] as const
 const productHeadings = ['No.', 'BRAND', 'Photo', '상품명', '단가', '총수량', 'BOX', '/BOX', 'Last box', 'Total price', '납품수량 확인']
 const productWidths = [30, 52, 77, 145, 56, 65, 40, 48, 58, 78, 89]
@@ -64,6 +71,7 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
 }) {
   useRenderWatch('ChinaShipmentDeliveryNote')
   const active = useWorkspaceTabActivity()
+  const brandLogos = useChinaPurchaseBrandLogos()
   const preview = usePagePreview()
   const { profile, session } = useAuth()
   const companyId = profile?.companyId ?? ''
@@ -139,7 +147,9 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
           <tbody>
             {pricedProducts.map(({ product, price, missingPrice, totalPrice }, index) => <tr key={product.sku}>
               <td>{index + 1}</td>
-              <td className="china-delivery-note__brand"><span className="china-po-mark" data-tone="mas">MAS</span></td>
+              <td className="china-delivery-note__brand">
+                <ChinaPurchaseBrandMark brand={productBrand} logoUrl={brandLogos.get(productBrand.id)} />
+              </td>
               <td><span className="china-delivery-note__photo">
                 <span className="china-delivery-note__thumb"><ImageOff size={15} aria-hidden="true" /></span>
                 {product.sku}
@@ -174,9 +184,11 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
               })}
             </tr>)}
           </tbody>
-          {['VOY', 'NEE'].map(brand => <tbody key={brand}><tr>
+          {waitingBrands.map(brand => <tbody key={brand.id}><tr>
             <td>—</td>
-            <th scope="row" className="china-delivery-note__brand"><span className="china-po-mark" data-tone={brand.toLowerCase()}>{brand}</span></th>
+            <th scope="row" className="china-delivery-note__brand">
+              <ChinaPurchaseBrandMark brand={brand} logoUrl={brandLogos.get(brand.id)} />
+            </th>
             <td colSpan={8} className="china-delivery-note__empty">—</td>
             <td className="china-delivery-note__empty china-delivery-note__section-start">—</td>
             {orderSlots.map(slot => <td key={slot} colSpan={3} className="china-delivery-note__empty china-delivery-note__section-start">—</td>)}

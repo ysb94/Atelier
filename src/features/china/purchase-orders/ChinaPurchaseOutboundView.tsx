@@ -11,6 +11,8 @@ import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type Chin
 import { chinaSavedShipmentPreviewHref, chinaShipmentPreviewBrowserIdentity, chinaShipmentPreviewTitle } from '@/lib/workspace/china-shipment-preview-navigation'
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
 import { ChinaPurchaseFactoryFilters } from './ChinaPurchaseFactoryFilters'
+import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
+import { useChinaPurchaseBrandLogos } from './use-china-purchase-brand-logos'
 import { ChinaShipmentStartDialog } from './ChinaShipmentStartDialog'
 import { ChinaShipmentRegionDirectoryDialog } from './ChinaShipmentRegionDirectoryDialog'
 import { readLocalShipmentRegions, saveLocalShipmentRegions, shipmentRegionDirectoryKey } from './china-outbound-local-shipment-regions'
@@ -144,6 +146,7 @@ function OutboundProductPanel({
   const focusBeforeEdit = useRef<HTMLElement | null>(null)
   const panelId = useId()
   const brands = new Map(data.brands.map(brand => [brand.id, brand]))
+  const brandLogos = useChinaPurchaseBrandLogos()
   const factories = preview ? localFactories : editor?.factories ?? []
   const factoryNames = new Map(factories.map(factory => [factory.id, factory.name]))
   const activeFactoryId = factoryNames.has(factoryFilter) ? factoryFilter : ''
@@ -423,7 +426,7 @@ function OutboundProductPanel({
                 return <tr key={product.id} className={`border-t border-border${missingRequired ? ' bg-warning/15' : ''}`}>
                   <td className="px-3 py-2"><span className="china-po china-po-outbound-brand">
                     {purchaseHasOpenFirstPlanningRound(product) && <span className="china-po-new" role="img" aria-label="신규발주">N</span>}
-                    <span className="china-po-mark" data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code ?? '—'}</span>
+                    <ChinaPurchaseBrandMark brand={brand} logoUrl={brandLogos.get(product.brandId)} />
                   </span></td>
                   <th scope="row" className="px-3 py-2 text-left">
                     <div className="flex items-center gap-2">

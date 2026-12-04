@@ -1095,6 +1095,28 @@
     ]
   },
   {
+    "id": "china-brand-management-logos",
+    "label": "중국 업무의 브랜드 관리 로고 표시",
+    "origin": "설정의 브랜드 관리와 동일한 회사 브랜드 조회에서 public.brands.logo_url을 읽는다. 실제 출고 상품은 브랜드 UUID로 찾는다. 고정된 예시 브랜드 ID는 브랜드 이름·슬러그·품번 접두어로 후보가 하나인 경우 연결한다.",
+    "write": "로고는 설정의 브랜드 관리에서 수정한다. 저장 성공 후 공용 브랜드 조회 캐시를 갱신한다.",
+    "propagation": "자재요청과 발주서, 출고작업 ALL PRODUCT, 출고 파일과 납품서의 브랜드 마크가 공용 브랜드 캐시의 로고를 표시한다. 발주서와 출고 화면에서 로고를 읽을 수 없으면 브랜드 약자로 표시한다. 전체 선택은 기존 표시를 사용한다.",
+    "copies": "기존 공용 브랜드 쿼리와 화면의 브랜드별 로고 맵을 사용한다. 별도 저장값을 만들지 않는다.",
+    "reason": "브랜드 관리에서 변경한 로고를 중국 업무 화면에 반영하면서 기존 브랜드 선택과 상품 식별 기준을 유지한다.",
+    "resources": ["table:public.brands"],
+    "evidence": [
+      "src/features/brands/BrandSelectPage.tsx",
+      "src/components/layout/company-brand-scope.tsx",
+      "src/lib/supabase/brands.ts",
+      "src/features/china/ChinaMaterialRequests.tsx",
+      "src/features/china/purchase-orders/ChinaPurchaseBrandMark.tsx",
+      "src/features/china/purchase-orders/use-china-purchase-brand-logos.ts",
+      "src/features/china/purchase-orders/ChinaPurchaseOrdersView.tsx",
+      "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
+      "src/features/china/purchase-orders/ChinaShipmentFilePreview.tsx",
+      "src/features/china/purchase-orders/ChinaShipmentDeliveryNote.tsx"
+    ]
+  },
+  {
     "id": "china-outbound-local-factory-directory",
     "label": "중국 출고 미리보기 생산공장 목록 관리",
     "origin": "같은 회사와 실제 로그인 계정의 로컬 브라우저에 저장된 공장 목록을 읽는다. 첫 이용 시 미리보기 기본 공장 다섯 곳을 표시한다. 공장 이름과 선택 관계는 공장 ID로 연결한다.",
