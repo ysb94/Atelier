@@ -42,6 +42,7 @@ import {
   getStyleFieldDisplay,
 } from '@/lib/products/style-fields'
 import { styleCategoryFieldLabel } from '@/lib/products/product-categories'
+import { PRODUCT_IMAGE_PATH_KEY } from '@/lib/products/product-image'
 import { useStyleCategoryIndexes } from '@/lib/products/use-style-category-index'
 import {
   STYLE_STATUS_LABEL,
@@ -491,6 +492,7 @@ export function DataSheetPage() {
               style.id,
             ),
           })
+          row.productImagePath = style.values?.[PRODUCT_IMAGE_PATH_KEY]
           if (wholeSheet) row.linked = linkedCodes.display.append(style.brandId, style.id, row.values)
           return row
         })

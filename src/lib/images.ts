@@ -24,21 +24,22 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 /**
- * 긴 변을 maxSize에 맞춰 줄이고 JPEG로 다시 인코딩한다.
- * 원본이 더 작으면 그대로 둔다.
+ * 긴 변을 maxSize에 맞춰 줄인다. 용량과 형식 조건을 이미 충족하면 원본을 사용한다.
  */
 export async function shrinkImageDataUrl(
   dataUrl: string,
   maxSize = 1200,
   quality = 0.82,
-  { maxDataLength = Infinity, format = 'image/jpeg' }: {
+  { maxDataLength = Infinity, format = 'image/jpeg', forceFormat = false }: {
     maxDataLength?: number
     format?: 'image/jpeg' | 'image/webp'
+    forceFormat?: boolean
   } = {},
 ): Promise<string> {
   const image = await loadImage(dataUrl)
   const longest = Math.max(image.width, image.height)
-  if (longest <= maxSize && dataUrl.length <= maxDataLength) return dataUrl
+  if (longest <= maxSize && dataUrl.length <= maxDataLength &&
+    (!forceFormat || dataUrl.startsWith(`data:${format};`))) return dataUrl
 
   const scale = Math.min(1, maxSize / longest)
   const canvas = document.createElement('canvas')

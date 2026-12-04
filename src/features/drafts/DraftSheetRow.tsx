@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { startWorkflow } from '@/lib/diagnostics/workflow-trace'
 import { DRAFT_COLOR_PHOTO_ACCEPT, prepareDraftColorPhoto } from '@/lib/drafts/color-photo'
+import { useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 import { draftColorNames, normalizeDraftColorNames } from '@/lib/drafts/color-names'
 import { DRAFT_NAMES_REQUIRED, hasBothDraftNames } from '@/lib/drafts/company-draft'
 import { MAX_DRAFT_COLORS } from '@/lib/drafts/empty-draft'
@@ -187,6 +188,11 @@ function ColorSetupDot({ names, choice, photoUrl }: { names: typeof EMPTY_COLOR_
       className={`size-1.5 shrink-0 rounded-full border ${configured ? 'border-primary bg-primary' : 'border-muted-foreground'}`}
     />
   )
+}
+
+function ColorAttachmentThumbnail({ source }: { source: string }) {
+  const url = useProductRepresentativeUrl(source)
+  return url ? <img src={url} alt="" className="size-5 object-contain" /> : null
 }
 
 const COLOR_ROW_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
@@ -536,7 +542,7 @@ function ColorDocumentButton({
                       }}
                     >
                       {choice === 'Image' && photoUrl ? <span className={cn('relative overflow-hidden rounded-sm', provisionalPhoto && 'draft-visual-image-temporary')}>
-                        <img src={photoUrl} alt="" className="size-5 object-contain" />
+                        <ColorAttachmentThumbnail source={photoUrl} />
                       </span> : null}
                       {choice}
                     </Button>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ImageOff, Truck, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 import { cn } from '@/lib/utils'
 import {
   formatPurchaseQuantity,
@@ -47,8 +48,9 @@ function PurchaseDialog({ titleId, children, onClose }: {
 
 function PurchasePhoto({ src, description }: { src?: string; description?: string }) {
   const [failed, setFailed] = useState(false)
-  return src && !failed
-    ? <img src={src} alt={description ?? ''} onError={() => setFailed(true)} />
+  const photoUrl = useProductRepresentativeUrl(src)
+  return photoUrl && !failed
+    ? <img src={photoUrl} alt={description ?? ''} onError={() => setFailed(true)} />
     : <span className="china-purchase-dialog-no-photo">
         <ImageOff size={20} aria-hidden="true" />
         {description && <span>등록된 상품 사진이 없습니다.</span>}

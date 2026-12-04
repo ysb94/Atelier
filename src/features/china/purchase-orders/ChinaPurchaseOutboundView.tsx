@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
 import { useAuth } from '@/lib/supabase/auth'
+import { useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type ChinaOutboundEditor, type ChinaOutboundProductSettings } from '@/lib/supabase/china-outbound-purchases'
 import { chinaSavedShipmentPreviewHref, chinaShipmentPreviewBrowserIdentity, chinaShipmentPreviewTitle } from '@/lib/workspace/china-shipment-preview-navigation'
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
@@ -590,8 +591,9 @@ function QueriedOutboundProductPhoto({ productId }: { productId: string }) {
 }
 
 function OutboundPhotoImage({ imageUrl }: { imageUrl?: string | null }) {
-  return imageUrl
-    ? <img src={imageUrl} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+  const src = useProductRepresentativeUrl(imageUrl)
+  return src
+    ? <img src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
     : <ImageOff aria-hidden="true" className="size-4" />
 }
 

@@ -13,6 +13,7 @@ export type SheetRow = {
   styleNo: string
   /** fieldValueKey -> 화면에 보일 문자열 */
   values: Record<string, string>
+  productImagePath?: string
   /** 관리 출처별 같은 코드의 값은 모든 열에서 같은 줄에 표시한다. */
   linked?: Record<string, string[]>
 }
@@ -247,6 +248,7 @@ export function SheetTable({
                               display,
                               row.styleNo,
                               key,
+                              row.productImagePath,
                             )}
                             alt={row.styleNo}
                           />

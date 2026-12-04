@@ -60,6 +60,7 @@ import {
 import { OWNER_LABEL } from '@/lib/import/fields'
 import { normalizeStyleNo } from '@/lib/import/transform'
 import {
+  PRODUCT_IMAGE_PATH_KEY,
   isImageField,
   pickImageSources,
   resolveProductImageSources,
@@ -301,7 +302,7 @@ function EditableFieldCell({
         {isImageField(field) ? (
           <span className="flex items-center gap-2">
             <ProductThumb
-              sources={pickImageSources(raw, style.styleNo, key)}
+              sources={pickImageSources(raw, style.styleNo, key, style.values?.[PRODUCT_IMAGE_PATH_KEY])}
               alt={style.styleNo}
               size={28}
             />

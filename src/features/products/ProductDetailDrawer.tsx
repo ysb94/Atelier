@@ -34,7 +34,8 @@ import {
   isSabangnetCodeField,
   sabangnetCodeByStyleId,
 } from '@/lib/codes/sabangnet-style-codes'
-import { isImageField, pickImageSources } from '@/lib/products/product-image'
+import { PRODUCT_IMAGE_PATH_KEY, isImageField, pickImageSources } from '@/lib/products/product-image'
+import { productRepresentativeImagePath } from '@/lib/supabase/product-representative-images'
 import {
   hasCategoryTree,
   styleCategoryFieldLabel,
@@ -130,9 +131,9 @@ function ProductImagePreview({
   sources: string[]
   alt: string
 }) {
-  const [currentUrl, setCurrentUrl] = useState<string | null>(
-    sources[0] ?? null,
-  )
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null)
+  const originals = sources.filter(source => !productRepresentativeImagePath(source))
+  const currentUrl = loadedUrl && originals.includes(loadedUrl) ? loadedUrl : originals[0]
 
   return (
     <div className="space-y-2">
@@ -155,7 +156,7 @@ function ProductImagePreview({
         alt={alt}
         size={200}
         className="object-contain"
-        onCurrentSourceChange={setCurrentUrl}
+        onCurrentSourceChange={setLoadedUrl}
       />
     </div>
   )
@@ -680,6 +681,7 @@ export function ProductDetailDrawer() {
                                       value,
                                       style.styleNo,
                                       key,
+                                      style.values?.[PRODUCT_IMAGE_PATH_KEY],
                                     )}
                                     alt={`${style.styleNo} ${field.label}`}
                                   />
