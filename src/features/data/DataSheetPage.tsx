@@ -730,7 +730,8 @@ export function DataSheetPage() {
   const rowsRefreshing = activeRowsQuery.isPlaceholderData
   const summary = failed ? '결과를 불러오지 못했습니다.' : loading ? '결과를 불러오는 중…' : rowsRefreshing
     ? `표시 ${formatNumber(rows.length)}행 · 새 결과 조회 중`
-    : `표시 ${formatNumber(rows.length)}행 · 전체 ${formatNumber(total)}건`
+    : <>표시 <strong className="font-semibold text-foreground">{formatNumber(rows.length)}행</strong>
+      {' · 전체 '}<strong className="font-semibold text-foreground">{formatNumber(total)}건</strong></>
 
   const pageTitle =
     owner === 'all' ? '상품 데이터' : `${sheetOwnerLabel(owner)} 시트`
@@ -745,7 +746,7 @@ export function DataSheetPage() {
     : '/settings/seasons'
 
   return (
-    <div className="-mx-1">
+    <div className="min-w-0">
       <WorkspaceFeedback
         loading={exporting ? '상품 데이터를 내보내는 중…' : loading && '상품 데이터를 불러오는 중…'}
         error={failed ? workspaceReadError(activeRowsQuery.error, '상품 데이터를 조회하지 못했습니다.')
@@ -783,7 +784,7 @@ export function DataSheetPage() {
       />
 
       <DataSheetExplorerToolbar conditions={conditions} onReset={resetConditions} summary={summary} range={
-        <nav className="flex flex-wrap items-center gap-1.5" aria-label="열 범위">
+        <nav className="flex flex-wrap items-center gap-1" aria-label="열 범위">
           <span className="mr-1 text-xs font-medium text-muted-foreground">열 범위</span>
           {DATA_OWNERS.map((item) => (
             <Link
@@ -791,10 +792,10 @@ export function DataSheetPage() {
               to={`/data/${item}?${searchParams.toString()}`}
               aria-current={item === owner ? 'page' : undefined}
               className={cn(
-                'rounded-md px-2.5 py-1 text-xs transition-colors',
+                'rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 item === owner
                   ? 'bg-primary text-primary-foreground'
-                  : 'bg-background text-muted-foreground ring-1 ring-border hover:text-foreground',
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
               {item === 'all' ? '전체' : sheetOwnerLabel(item)}
@@ -812,9 +813,9 @@ export function DataSheetPage() {
         </>
       } filters={
         <>
-          <label className="grid w-full gap-1 text-xs font-medium sm:w-56">
+          <label className="col-span-full grid min-w-0 gap-1 text-xs font-medium text-muted-foreground xl:col-span-1">
             검색
-            <Input className="h-8 bg-background text-sm" placeholder="품번·상품명 검색"
+            <Input className="h-8 min-w-0 bg-background text-sm text-foreground shadow-none" placeholder="품번·상품명 검색"
               value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)}
               onCompositionStart={() => setIsSearchComposing(true)}
               onCompositionEnd={(event) => {
@@ -822,13 +823,13 @@ export function DataSheetPage() {
                 setIsSearchComposing(false)
               }} />
           </label>
-          {brandById.size > 0 && <label className="grid min-w-0 gap-1 text-xs font-medium">
+          {brandById.size > 0 && <label className="grid min-w-0 gap-1 text-xs font-medium text-muted-foreground">
             브랜드
-            <CompanyBrandFilter className="h-8 bg-background text-sm" />
+            <CompanyBrandFilter className="h-8 w-full min-w-0 bg-background text-sm text-foreground shadow-none" />
           </label>}
-          <label className="grid min-w-0 gap-1 text-xs font-medium">
+          <label className="grid min-w-0 gap-1 text-xs font-medium text-muted-foreground">
             출시 기획
-            <Select className="h-8 max-w-56 bg-background text-sm" value={seasonId}
+            <Select className="h-8 w-full min-w-0 bg-background text-sm text-foreground shadow-none" value={seasonId}
               onChange={(event) => patchParams({ season: event.target.value })}>
               <option value="all">전체 출시 기획</option>
               {seasons.map((season) => (
@@ -841,18 +842,18 @@ export function DataSheetPage() {
               ))}
             </Select>
           </label>
-          <label className="grid min-w-0 gap-1 text-xs font-medium">
+          <label className="grid min-w-0 gap-1 text-xs font-medium text-muted-foreground">
             상태
-            <Select className="h-8 bg-background text-sm" value={statusFilter}
+            <Select className="h-8 w-full min-w-0 bg-background text-sm text-foreground shadow-none" value={statusFilter}
               onChange={(event) => patchParams({ status: event.target.value })}>
               <option value="all">전체 상태</option>
               {(Object.keys(STYLE_STATUS_LABEL) as StyleStatus[]).map((status) =>
                 <option key={status} value={status}>{STYLE_STATUS_LABEL[status]}</option>)}
             </Select>
           </label>
-          <label className="grid min-w-0 gap-1 text-xs font-medium">
+          <label className="grid min-w-0 gap-1 text-xs font-medium text-muted-foreground">
             빈칸 항목
-            <Select className="h-8 max-w-56 bg-background text-sm" value={blankKey ?? 'all'}
+            <Select className="h-8 w-full min-w-0 bg-background text-sm text-foreground shadow-none" value={blankKey ?? 'all'}
               onChange={(event) => patchParams({ blank: event.target.value })}>
               <option value="all">빈칸 필터 없음</option>
               {columns.map((column) => <option key={fieldValueKey(column)} value={fieldValueKey(column)}>

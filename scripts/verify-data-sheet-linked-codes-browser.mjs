@@ -113,7 +113,7 @@ const style = (brandId, id, styleNo, name) => ({
   brandId, id, styleNo, name, seasonId: 'season-' + brandId, category: '', gender: 'U', status: 'confirmed', colors: [], values: {}, customFields: {}
 })
 const styles = [
-  { ...style('a', 'sku', 'M0001', '첫 상품'), planner: '담당 있음' },
+  { ...style('a', 'sku', 'M0001', '첫 상품'), planner: '담당 있음', values: { onHand: 12 } },
   style('a', 'blank', 'M0002', '빈 상품'),
   ...Array.from({ length: 60 }, (_, i) => style('a', 'rest-' + i, 'M1' + String(i).padStart(3, '0'), '나머지 ' + i)),
   style('b', 'sku', 'M0001', '다른 브랜드 상품 · ' + '아주 긴 상품명 테스트 '.repeat(20))
@@ -307,6 +307,24 @@ try {
   assert.equal(await table.locator('tbody tr').filter({ hasText: '빈 상품' }).getByText('—', { exact: true }).count() > 3, true)
   assert.equal(await page.evaluate(() => window.sheetCalls.some(([kind]) => kind === 'legacy')), false)
 
+  const filters = page.getByRole('region', { name: '상품 검색 및 필터' })
+  const settings = page.getByRole('region', { name: '표 표시 설정' })
+  const scroller = table.locator('..')
+  for (const width of [1440, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 740 })
+    const [filterBox, settingsBox, tableBox] = await Promise.all([
+      filters.boundingBox(), settings.boundingBox(), scroller.boundingBox()
+    ])
+    assert.ok(filterBox.y < settingsBox.y && settingsBox.y < tableBox.y, `reading order at ${width}px`)
+    assert.ok(Math.abs(filterBox.x - tableBox.x) <= 1, `toolbar and table alignment at ${width}px`)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `page overflow at ${width}px`)
+  }
+  const stockHeader = table.getByRole('columnheader', { name: '총재고', exact: true })
+  assert.equal(await stockHeader.evaluate(element => getComputedStyle(element).textAlign), 'right')
+  const stockCell = first.getByRole('cell', { name: '12', exact: true })
+  assert.equal(await stockCell.evaluate(element => getComputedStyle(element).fontVariantNumeric), 'tabular-nums')
+  await page.setViewportSize({ width: 840, height: 760 })
+
   await table.evaluate(element => { element.parentElement.scrollLeft = 420; element.parentElement.scrollTop = 260 })
   const boxes = await table.evaluate(element => {
     const scroller = element.parentElement
@@ -340,7 +358,8 @@ try {
   await table.evaluate(element => { element.parentElement.scrollLeft = 0; element.parentElement.scrollTop = 0 })
   await first.getByText('첫 상품', { exact: true }).click()
   assert.equal(await page.getByTestId('detail').textContent(), '/data/all/fixture-a/M0001')
-  await table.getByRole('button', { name: '상품명', exact: true }).click()
+  await table.getByRole('button', { name: '상품명', exact: true }).focus()
+  await page.keyboard.press('Enter')
   await table.locator('thead th[aria-sort="ascending"]').filter({ hasText: '상품명' }).waitFor()
   assert.equal(await table.getByRole('columnheader', { name: '상품명', exact: true }).getAttribute('aria-sort'), 'ascending')
 
@@ -378,8 +397,6 @@ try {
   assert.equal(await table.locator('thead tr').count(), 1)
   assert.equal(await table.getByText('88코드 관리', { exact: true }).count(), 0)
 
-  const filters = page.getByRole('region', { name: '상품 검색 및 필터' })
-  const settings = page.getByRole('region', { name: '표 표시 설정' })
   const applied = filters.getByRole('group', { name: '적용한 조건' })
   const search = filters.getByRole('textbox', { name: '검색', exact: true })
   const toggleColumns = () => settings.getByRole('button', { name: /^열 표시/ })
@@ -441,7 +458,7 @@ try {
   await settings.getByRole('status').filter({ hasText: '표시 50행 · 전체 63건' }).waitFor()
   assert.equal(await applied.count(), 0)
   assert.deepEqual(errors, [])
-  console.log('Passed linked codes, export, upload refresh, sticky layout, scoped column visibility, IME, conditions, pagination and empty results.')
+  console.log('Passed linked codes, export, upload refresh, four viewport layouts, numeric alignment, keyboard sorting, sticky layout, scoped column visibility, IME, conditions, pagination and empty results.')
 } finally {
   await browser.close()
 }

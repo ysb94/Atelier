@@ -66,6 +66,10 @@ function groupStickyLeft(group: OwnerGroup): number | string | undefined {
   return stickyLeft(group.startCol, true)
 }
 
+function isNumericColumn(column: SheetColumn) {
+  return column.type === 'number' || column.systemKey === 'onHand'
+}
+
 /**
  * 상품 데이터 표.
  * 행 또는 수정 버튼으로 단건 편집 서랍을 열 수 있다.
@@ -110,7 +114,7 @@ export function SheetTable({
 
   return (
     <div ref={scrollerRef} className={cn(
-      'overflow-auto rounded-lg border border-border bg-card shadow-sm',
+      'overflow-auto rounded-xl border border-border bg-card',
       grouped && 'max-h-[min(68vh,48rem)] [--sheet-pin-number:100px] [--sheet-pin-name:136px] sm:[--sheet-pin-number:140px] sm:[--sheet-pin-name:220px]',
     )}>
       <table className="min-w-full border-separate border-spacing-0 text-left text-[13px] tabular-nums">
@@ -125,7 +129,7 @@ export function SheetTable({
                     scope="colgroup"
                     colSpan={group.span}
                     className={cn(
-                      'whitespace-nowrap border-b border-primary-foreground/25 bg-primary px-2 py-1.5 text-center text-[10px] font-medium tracking-wider text-primary-foreground',
+                      'whitespace-nowrap border-b border-r border-primary-foreground/20 bg-primary px-2.5 py-1 text-left text-[11px] font-medium text-primary-foreground',
                       left !== undefined && 'sticky z-30',
                     )}
                     style={left !== undefined ? { left } : undefined}
@@ -136,7 +140,7 @@ export function SheetTable({
               })}
               {onRowOpen ? (
                 <th
-                  className="border-b border-primary-foreground/25 bg-primary px-2 py-1.5 text-center text-[10px] font-medium tracking-wider text-primary-foreground"
+                  className="border-b border-primary-foreground/20 bg-primary px-2.5 py-1 text-center text-[11px] font-medium text-primary-foreground"
                   colSpan={1}
                 >
                   수정
@@ -152,6 +156,7 @@ export function SheetTable({
                 : undefined
               const key = fieldValueKey(column)
               const active = sort?.key === key
+              const numeric = isNumericColumn(column)
               const nextDirection =
                 active && sort.direction === 'asc' ? '내림차순' : '오름차순'
               return (
@@ -167,7 +172,9 @@ export function SheetTable({
                       : 'none'
                   }
                   className={cn(
-                    'border-b border-border bg-primary p-0 font-medium text-primary-foreground',
+                    'border-b border-primary-foreground/20 bg-primary p-0 font-semibold text-primary-foreground',
+                    numeric && 'text-right',
+                    colIndex === STICKY_COL_COUNT - 1 && 'border-r border-primary-foreground/25',
                     !grouped && 'sticky top-0 z-20',
                     left !== undefined && 'sticky z-30',
                   )}
@@ -178,7 +185,11 @@ export function SheetTable({
                 >
                   <button
                     type="button"
-                    className="flex w-full items-center gap-1 px-2 py-1.5 text-left hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className={cn(
+                      'flex w-full items-center gap-1.5 px-2.5 py-1.5 hover:bg-primary-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-foreground',
+                      numeric ? 'flex-row-reverse text-right' : 'text-left',
+                      active && 'bg-primary-foreground/15',
+                    )}
                     style={pinWidth ? { maxWidth: pinWidth } : undefined}
                     title={`${column.label} ${nextDirection}`}
                     onClick={() => onSort?.(key)}
@@ -217,7 +228,7 @@ export function SheetTable({
               <tr
                 key={row.id}
                 className={cn(
-                  'group/row hover:bg-muted/20',
+                  'group/row hover:bg-muted/20 focus-within:bg-muted/20',
                   onRowOpen && 'cursor-pointer',
                 )}
                 onClick={onRowOpen ? () => onRowOpen(row) : undefined}
@@ -230,6 +241,7 @@ export function SheetTable({
                     : MAX_CELL_WIDTH
                   const display = row.values[key] ?? ''
                   const codeLines = row.linked?.[key]
+                  const numeric = isNumericColumn(column)
                   const imageSources = column.type === 'image'
                     ? pickImageSources(display, row.styleNo, key, row.productImagePath) : []
 
@@ -238,9 +250,11 @@ export function SheetTable({
                       key={key}
                       className={cn(
                         'border-b border-border px-0 py-0',
+                        numeric && 'text-right tabular-nums',
                         grouped && column.group && 'align-top',
+                        colIndex === STICKY_COL_COUNT - 1 && 'border-r border-border',
                         left !== undefined &&
-                          'sticky z-10 bg-card group-hover/row:bg-[color-mix(in_srgb,var(--color-muted)_20%,var(--color-card))]',
+                          'sticky z-10 bg-card group-hover/row:bg-[color-mix(in_srgb,var(--color-muted)_20%,var(--color-card))] group-focus-within/row:bg-[color-mix(in_srgb,var(--color-muted)_20%,var(--color-card))]',
                       )}
                       style={{ left }}
                     >
@@ -255,17 +269,19 @@ export function SheetTable({
                           </span>}
                         </div>
                       ) : codeLines ? codeLines.map((line, index) => (
-                        <div key={index} className={cn('h-8 truncate px-2 leading-8', index > 0 && 'border-t border-border/50')}
+                        <div key={index} className={cn('h-8 truncate px-2.5 leading-8', index > 0 && 'border-t border-border/50')}
                           style={{ maxWidth: MAX_CELL_WIDTH }} title={line || undefined}>
                           {line || <span className="text-muted-foreground/50">—</span>}
                         </div>
                       )) : (
                         <div
-                          className="flex h-8 items-center truncate px-2"
+                          className={cn('flex h-8 items-center px-2.5', numeric && 'justify-end',
+                            key === 'styleNo' && 'font-mono text-xs font-medium text-muted-foreground',
+                            key === 'name' && 'font-semibold text-foreground')}
                           style={{ maxWidth }}
                           title={display || undefined}
                         >
-                          {display || (
+                          {display ? <span className="min-w-0 truncate">{display}</span> : (
                             <span className="text-muted-foreground/50">—</span>
                           )}
                         </div>

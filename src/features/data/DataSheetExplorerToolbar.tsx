@@ -21,14 +21,16 @@ export function DataSheetExplorerToolbar({
   summary: ReactNode
 }) {
   return (
-    <div className="mb-3 space-y-2">
-      <FilterBar role="region" aria-label="상품 검색 및 필터" className="mb-0 shadow-none sm:flex-col sm:items-stretch">
-        <div className="flex flex-wrap items-end gap-2">{filters}</div>
+    <FilterBar className="mb-3 min-w-0 gap-0 overflow-hidden p-0 shadow-none sm:flex-col sm:items-stretch">
+      <div role="region" aria-label="상품 검색 및 필터" className="min-w-0 px-3 py-2.5 sm:px-4">
+        <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 sm:gap-x-3 md:grid-cols-4 xl:grid-cols-[minmax(12rem,1.5fr)_repeat(4,minmax(0,1fr))]">
+          {filters}
+        </div>
         {conditions.length > 0 && (
-          <div role="group" aria-label="적용한 조건" className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
+          <div role="group" aria-label="적용한 조건" className="mt-2 flex flex-wrap items-center gap-1.5">
             {conditions.map(({ key, label, value, remove }) => (
-              <Button key={key} type="button" variant="outline" size="sm" className="h-7 max-w-full gap-1.5 px-2 text-xs"
-                aria-label={`${label} 해제`} title={value} onClick={remove}>
+              <Button key={key} type="button" variant="outline" size="sm" className="h-7 max-w-full gap-1.5 px-2 text-xs shadow-none"
+                aria-label={`${label} 해제`} aria-description={value} title={value} onClick={remove}>
                 <span className="shrink-0 text-muted-foreground">{label}</span>
                 <span className="min-w-0 truncate">{value}</span>
                 <X className="size-3 shrink-0" aria-hidden />
@@ -37,12 +39,13 @@ export function DataSheetExplorerToolbar({
             <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onReset}>조건 초기화</Button>
           </div>
         )}
-      </FilterBar>
-      <FilterBar role="region" aria-label="표 표시 설정" className="mb-0 gap-3 shadow-none">
-        <div className="flex flex-wrap items-center gap-2">{range}</div>
-        <div className="flex flex-wrap items-center gap-2">{tableSettings}</div>
-        <p role="status" className="text-xs tabular-nums text-muted-foreground sm:ml-auto">{summary}</p>
-      </FilterBar>
-    </div>
+      </div>
+      <div role="region" aria-label="표 표시 설정"
+        className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:basis-full">{range}</div>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">{tableSettings}</div>
+        <p role="status" className="ml-auto text-xs tabular-nums text-muted-foreground">{summary}</p>
+      </div>
+    </FilterBar>
   )
 }
