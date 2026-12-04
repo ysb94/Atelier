@@ -126,8 +126,11 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
     && Number.isSafeInteger(item.quantity) && item.quantity > 0)
 
   const errorMessage = error && <p role="alert" className="text-sm text-danger">{error}</p>
-  return <section aria-label="발행 박스 목록" className="space-y-4 rounded-lg border border-border bg-muted/40 p-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
+  const hasBoxes = orderedBoxes.length > 0
+  if (!hasBoxes && !document.history.length) return null
+
+  return <section aria-label={hasBoxes ? '발행 박스 목록' : '발행 이력'} className="space-y-4 rounded-lg border border-border bg-muted/40 p-4">
+    {hasBoxes && <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="space-y-1">
         <h3 className="font-semibold">발행 박스</h3>
         <p className="text-sm tabular-nums text-muted-foreground" aria-live="polite">
@@ -137,7 +140,7 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
       {document.finalizedAt ? <Badge variant="success">최종 확정</Badge>
         : <Button type="button" size="sm" disabled={finalizeDisabled} title={finalizeHint}
           onClick={() => open({ kind: 'finalize', revision: document.revision })}>최종 확정</Button>}
-    </div>
+    </div>}
     {!dialog && errorMessage}
     {pending && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card p-3 text-sm">
       <p>{pending.kind === 'replace' ? `SD ${pending.previousSd} → SD ${pending.sd} 보정 라벨 교체 대기`
@@ -145,7 +148,7 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
       <Button type="button" size="sm" disabled={locked}
         onClick={() => open({ kind: 'confirm', revision: document.revision })}>실제 교체 완료 확인</Button>
     </div>}
-    {!document.boxes.length ? <p className="text-sm text-muted-foreground">발행된 박스가 없습니다.</p> : <ul className="divide-y divide-border">
+    {hasBoxes && <ul className="divide-y divide-border">
       {orderedBoxes.map(box => <li key={box.id} className="grid gap-2 py-3 text-sm sm:grid-cols-[1fr_auto]">
         <div>
           <p className="mb-1 font-medium"><span className="tabular-nums">SD {box.sd}</span> · {box.factory.name}</p>
