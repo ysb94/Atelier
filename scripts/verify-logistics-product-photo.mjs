@@ -15,17 +15,19 @@ const brand = '00000000-0000-4000-8000-000000000001'
 const company = '00000000-0000-4000-8000-000000000002'
 const other = '00000000-0000-4000-8000-000000000003'
 const account = '00000000-0000-4000-8000-000000000004'
-const ids = ['11', '12', '13', '14'].map(value => '00000000-0000-4000-8000-0000000000' + value)
+const ids = ['11', '12', '13', '14', '15', '16', '17', '18'].map(value => '00000000-0000-4000-8000-0000000000' + value)
 const representativePath = id => `${company}/style/${brand}/${id}/${'a'.repeat(64)}.webp`
 const direct = 'https://photo-fixture.invalid/direct.jpg'
 const original = 'https://photo-fixture.invalid/original.jpg'
+const blockedOriginal = 'https://photo-fixture.invalid/blocked-original.jpg'
 const signed = id => 'https://photo-fixture.invalid/signed/' + representativePath(id)
 const cdn = 'https://cdn2.auchee.com/Prod_Images'
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
 
 const rows = ids.map((id, index) => ({
   id, brand_id: index === 3 ? other : brand, style_no: 'M000' + (index + 1),
-  representative_path: representativePath(id), original_url: index === 2 ? original : null,
+  representative_path: index === 5 ? null : index === 6 ? representativePath(id).replace(company, other) : representativePath(id),
+  original_url: index === 5 ? original : [2, 4, 6].includes(index) ? blockedOriginal : null,
 }))
 
 let browser
@@ -60,7 +62,9 @@ try {
         storage: { from(bucket) {
           return { setHeader() { return this }, async createSignedUrls(paths) {
             window.fixtureSigns.push({ bucket, paths })
-            return { data: paths.map(path => ({ path, signedUrl: 'https://photo-fixture.invalid/signed/' + path })) }
+            return { data: paths.map(path => path === '${representativePath(ids[4])}'
+              ? { path, error: 'permission denied' }
+              : { path, signedUrl: 'https://photo-fixture.invalid/signed/' + path }) }
           } }
         } },
       })
@@ -166,7 +170,7 @@ try {
     if (url === origin + '/fixture.js') return route.fulfill({ contentType: 'application/javascript', body: code })
     if (route.request().resourceType() !== 'image') return route.abort()
     loaded.push(url)
-    const available = [direct, original, signed(ids[1]), cdn + '/Clean/M0004.jpg'].includes(url)
+    const available = [direct, original, blockedOriginal, signed(ids[1]), cdn + '/Clean/M0004.jpg', cdn + '/M_code/M0008_code.jpg'].includes(url)
     return available ? route.fulfill({ contentType: 'image/png', body: pixel }) : route.fulfill({ status: 404 })
   })
 
@@ -180,15 +184,22 @@ try {
   const requested = index => page.getByRole('img', { name: '입고 상품 ' + index, exact: true }).first()
   await shows(requested(1), direct)
   await shows(requested(2), signed(ids[1]))
-  await shows(requested(3), original)
   await shows(requested(4), cdn + '/Clean/M0004.jpg')
+  await shows(requested(6), original)
+  await shows(requested(8), cdn + '/M_code/M0008_code.jpg')
+  const emptyPhoto = index => page.getByRole('row').filter({ hasText: '입고 상품 ' + index }).first().locator('td').nth(1).locator('svg')
+  for (const index of [3, 5, 7]) await emptyPhoto(index).waitFor()
+  assert.ok(loaded.includes(signed(ids[2])), 'stale WebP URL must be attempted')
   const regularPhoto = loaded.indexOf(cdn + '/M_code/M0002_code.png')
   assert.ok(regularPhoto >= 0 && regularPhoto < loaded.indexOf(signed(ids[1])))
   const initialSigns = await page.evaluate(() => window.fixtureSigns.flatMap(batch => batch.paths))
-  assert.deepEqual(initialSigns.sort(), [representativePath(ids[1]), representativePath(ids[2])].sort())
+  assert.deepEqual(initialSigns.sort(), [1, 2, 4].map(index => representativePath(ids[index])).sort())
+  const legacyProductRequests = () => loaded.filter(url => url.startsWith(cdn + '/Clean/') || url === blockedOriginal)
+  assert.ok(legacyProductRequests().includes(cdn + '/Clean/M0004.jpg'))
+  assert.ok(legacyProductRequests().every(url => url === cdn + '/Clean/M0004.jpg'))
   const initialReads = await page.evaluate(() => window.fixtureReads)
   assert.deepEqual(initialReads, [{ table: 'styles', scope: ['brand_id', brand], key: 'style_no',
-    values: ['M0001', 'M0002', 'M0003', 'M0004'] }])
+    values: rows.map(row => row.style_no) }])
 
   await page.getByRole('button', { name: '검수 fixture' }).click()
   await shows(requested(2), signed(ids[1]))
@@ -212,8 +223,9 @@ try {
   assert.equal(reads.length, 2, 'zoom shares the search batch')
   await page.getByRole('button', { name: '탭 활동' }).click()
   assert.equal(await page.locator('img.object-contain').count(), 0)
+  assert.ok(legacyProductRequests().every(url => url === cdn + '/Clean/M0004.jpg'))
   assert.deepEqual(errors, [])
-  console.info('PASS: cargo request, inspection and print, finder zoom and inactive tab, exact brand-scoped photo fallbacks')
+  console.info('PASS: cargo request, print and finder keep logistics and unmigrated images, WebP-only even on photo failure')
 } finally {
   await browser?.close()
   if (path.dirname(path.resolve(temporary)) === scratch) await rm(temporary, { recursive: true, force: true })

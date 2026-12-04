@@ -1975,8 +1975,7 @@ Supabase, PostgreSQL, Auth, Storage, RLS, MCP 또는 데이터 이전 작업 전
 
 상품 표시용 대표 이미지의 최대 변은 640px이며, WebP 파일을 비공개 Supabase Storage
 `product-representative-images`에 둔다. `styles.values.productImagePath`에는 경로만
-남긴다. 기존 Cloudflare R2 원본과 `styles.values.imageUrl`은 원본 조회 및 대체
-표시에 사용한다.
+남긴다. 기존 Cloudflare R2 원본과 `styles.values.imageUrl`은 미이관 상품과 기존 소비자에서 사용한다.
 
 - 기존 원본은 회사·브랜드·정확한 품번이 맞는 파일만 이관한다. 이관 도구는 읽기 전용이
   기본이고, 쓰기를 지정한 운영자만 확인된 업로드를 상품에 연결한다.
@@ -1993,8 +1992,10 @@ Supabase, PostgreSQL, Auth, Storage, RLS, MCP 또는 데이터 이전 작업 전
   적용 전후 동일했다.
 - 같은 Supabase를 사용하는 앱은 `styles.values.productImagePath` 또는 ALL PRODUCT의
   `representativeImagePath`를 인증된 클라이언트의 `createSignedUrl`로 해석한다. 이 값은
-  버킷 안의 객체 경로다. 만료되는 서명 URL은 화면에서 사용하고, 경로가 없거나 서명·로딩에
-  실패하면 `styles.values.imageUrl` 또는 기존 품번 기반 CDN 주소를 사용한다.
+  버킷 안의 객체 경로다. Atelier의 상품 표시 화면은 경로가 있으면 미리보기와 크게 보기에
+  같은 WebP 서명 URL을 사용한다. 서명 또는 파일 로딩 실패 시 빈 사진을 표시한다. 경로가
+  없는 상품의 대표 사진에는 기존 `imageUrl`이나 품번 기반 CDN 규칙을 쓴다. 다른 앱은 기존
+  `imageUrl`과 기존 상세 사진 조회 응답을 계속 읽을 수 있다.
 
 - 새 컬럼을 만들지 않는다. 주소는 `styles.values`의 이미지 항목 키에 담는다. 덕분에
   내보내기 양식과 일괄 업로드가 추가 작업 없이 그대로 동작한다.

@@ -1,5 +1,5 @@
 import { useBasicWorkAccess, canWriteProductField } from '@/lib/supabase/basic-work-access'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import {
@@ -131,9 +131,12 @@ function ProductImagePreview({
   sources: string[]
   alt: string
 }) {
-  const [loadedUrl, setLoadedUrl] = useState<string | null>(null)
-  const originals = sources.filter(source => !productRepresentativeImagePath(source))
-  const currentUrl = loadedUrl && originals.includes(loadedUrl) ? loadedUrl : originals[0]
+  const source = sources[0]
+  const [loaded, setLoaded] = useState<{ source: string | undefined; url: string | null }>()
+  const onSourceChange = useCallback((url: string | null) => setLoaded({ source, url }), [source])
+  const managed = Boolean(productRepresentativeImagePath(source))
+  const loadedUrl = loaded?.source === source ? loaded?.url : null
+  const currentUrl = managed || (loadedUrl && sources.includes(loadedUrl)) ? loadedUrl : source
 
   return (
     <div className="space-y-2">
@@ -144,19 +147,19 @@ function ProductImagePreview({
           rel="noreferrer"
           className="block break-all text-xs text-primary underline-offset-2 hover:underline"
         >
-          {currentUrl}
+          {managed ? '이미지 크게 보기' : currentUrl}
         </a>
-      ) : (
+      ) : !managed ? (
         <p className="text-xs text-muted-foreground">
           표시할 이미지 주소가 없습니다.
         </p>
-      )}
+      ) : null}
       <ProductThumb
         sources={sources}
         alt={alt}
         size={200}
         className="object-contain"
-        onCurrentSourceChange={setLoadedUrl}
+        onCurrentSourceChange={onSourceChange}
       />
     </div>
   )
@@ -641,6 +644,9 @@ export function ProductDetailDrawer() {
                           const value = sabangnetLinked
                             ? sabangnetCode
                             : draftValue(field)
+                          const imageSources = isImageField(field)
+                            ? pickImageSources(value, style.styleNo, key, style.values?.[PRODUCT_IMAGE_PATH_KEY]) : []
+                          const managedImage = Boolean(productRepresentativeImagePath(imageSources[0]))
 
                           return (
                             <label key={field.id} className="block space-y-1.5">
@@ -677,15 +683,11 @@ export function ProductDetailDrawer() {
                               ) : isImageField(field) ? (
                                 <>
                                   <ProductImagePreview
-                                    sources={pickImageSources(
-                                      value,
-                                      style.styleNo,
-                                      key,
-                                      style.values?.[PRODUCT_IMAGE_PATH_KEY],
-                                    )}
+                                    key={`${style.id}:${field.id}`}
+                                    sources={imageSources}
                                     alt={`${style.styleNo} ${field.label}`}
                                   />
-                                  <Input
+                                  {!managedImage && <Input
                                     type="url"
                                     value={value}
                                     disabled={!canWriteProductField(workAccess.access,field) || saveMutation.isPending}
@@ -694,7 +696,7 @@ export function ProductDetailDrawer() {
                                       setDraft(field, e.target.value)
                                     }
                                     onBlur={() => saveField(field)}
-                                  />
+                                  />}
                                 </>
                               ) : field.type === 'season' ||
                               field.systemKey === 'seasonCode' ||

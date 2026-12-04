@@ -19,7 +19,8 @@ type ProductPhotoRow = {
 }
 
 export type LogisticsProductPhotoMatch = {
-  path?: string
+  // Undefined marks an unmigrated row. Null marks a stored path that cannot be used in this scope.
+  path?: string | null
   originalUrl?: string
 }
 
@@ -53,7 +54,7 @@ export function matchLogisticsProductPhotos(
     }
     seen.add(value)
     matches.set(value, {
-      path: scopedPath(row.representative_path, companyId, brandId, row.id),
+      path: row.representative_path?.trim() ? scopedPath(row.representative_path, companyId, brandId, row.id) ?? null : undefined,
       originalUrl: row.original_url ?? undefined,
     })
   }
@@ -124,7 +125,7 @@ function PhotoSequence({
   const representative = useProductRepresentativeImage(active && !logistics ? product?.path : null)
   const signed = representative.url && !failed.includes(representative.url) ? representative.url : null
   const pending = active && !logistics && Boolean(productPending || representative.pending)
-  const original = pending ? null : [
+  const original = pending || product?.path !== undefined ? null : [
     ...pickImageSources(product?.originalUrl, styleNo, PRODUCT_IMAGE_KEY),
     ...ruleImageUrls(styleNo, PRODUCT_IMAGE_KEY),
   ].find(source => !source.startsWith('storage://') && !failed.includes(source))

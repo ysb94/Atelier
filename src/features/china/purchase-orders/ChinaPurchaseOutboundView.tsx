@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
 import { useAuth } from '@/lib/supabase/auth'
-import { useProductRepresentativeImage, useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
+import { productRepresentativeImagePath, useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type ChinaOutboundEditor, type ChinaOutboundProductSettings } from '@/lib/supabase/china-outbound-purchases'
 import { chinaSavedShipmentPreviewHref, chinaShipmentPreviewBrowserIdentity, chinaShipmentPreviewTitle } from '@/lib/workspace/china-shipment-preview-navigation'
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
@@ -588,22 +588,20 @@ function DeferredOutboundProductPhoto({ productId, imageUrl, representativeImage
   return <span ref={anchor} className="grid size-full place-items-center">
     {nearby
       ? representativeImagePath
-        ? <RepresentativeOutboundProductPhoto path={representativeImagePath} productId={productId} imageUrl={imageUrl} canLoad={canLoad} />
+        ? <RepresentativeOutboundProductPhoto path={representativeImagePath} />
         : <LegacyOutboundProductPhoto productId={productId} imageUrl={imageUrl} canLoad={canLoad} />
       : <OutboundPhotoImage />}
   </span>
 }
 
-function RepresentativeOutboundProductPhoto({ path, productId, imageUrl, canLoad }: Omit<OutboundPhotoProps, 'representativeImagePath'> & { path: string }) {
-  const { url, pending } = useProductRepresentativeImage(path)
+function RepresentativeOutboundProductPhoto({ path }: { path: string }) {
+  const url = useProductRepresentativeUrl(productRepresentativeImagePath(path))
   const [failedUrl, setFailedUrl] = useState<string>()
   if (url && url !== failedUrl) {
     return <img src={url} alt="" loading="lazy" decoding="async" className="size-full object-cover"
       onError={() => setFailedUrl(url)} />
   }
-  return pending
-    ? <OutboundPhotoImage />
-    : <LegacyOutboundProductPhoto productId={productId} imageUrl={imageUrl} canLoad={canLoad} />
+  return <OutboundPhotoImage />
 }
 
 function LegacyOutboundProductPhoto({ productId, imageUrl, canLoad }: Omit<OutboundPhotoProps, 'representativeImagePath'>) {

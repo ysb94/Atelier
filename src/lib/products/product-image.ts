@@ -82,11 +82,11 @@ export function pickImageSources(
   representativePath?: string,
 ): string[] {
   const raw = rawValue?.trim()
-  const original = raw && /^(https?:\/\/|data:image\/)/i.test(raw) ? [raw] : ruleImageUrls(styleNo, fieldKey)
   const representative = fieldKey === PRODUCT_IMAGE_KEY
     ? productRepresentativeImageMarker(representativePath) ?? productRepresentativeImageMarker(raw)
     : null
-  return representative ? [representative, ...original] : original
+  if (representative) return [representative]
+  return raw && /^(https?:\/\/|data:image\/)/i.test(raw) ? [raw] : ruleImageUrls(styleNo, fieldKey)
 }
 
 /** 상품 목록 썸네일에 쓸 대표 이미지 주소 후보 */

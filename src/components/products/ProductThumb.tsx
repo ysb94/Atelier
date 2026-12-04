@@ -19,13 +19,14 @@ type ProductThumbProps = {
 
 export function ProductThumb(props: ProductThumbProps) {
   const representative = props.sources.find(source => productRepresentativeImagePath(source))
-  const original = props.sources.filter(source => !source.startsWith('storage://') && !productRepresentativeImagePath(source))
-  return representative ? <RepresentativeThumb {...props} sources={original} representative={representative} /> : <ImageThumb {...props} sources={original} />
+  if (representative) return <RepresentativeThumb {...props} representative={representative} />
+  const original = props.sources.filter(source => !source.startsWith('storage://'))
+  return <ImageThumb {...props} sources={original} />
 }
 
-function RepresentativeThumb({ representative, sources, ...props }: ProductThumbProps & { representative: string }) {
+function RepresentativeThumb({ representative, ...props }: ProductThumbProps & { representative: string }) {
   const { url, pending } = useProductRepresentativeImage(representative)
-  return <ImageThumb {...props} pending={pending} sources={pending ? [] : url ? [url, ...sources] : sources} />
+  return <ImageThumb {...props} pending={pending} managed sources={url ? [url] : []} />
 }
 
 function ImageThumb({
@@ -36,15 +37,19 @@ function ImageThumb({
   loading = 'lazy',
   onCurrentSourceChange,
   pending = false,
-}: ProductThumbProps & { pending?: boolean }) {
+  managed = false,
+}: ProductThumbProps & { pending?: boolean; managed?: boolean }) {
+  const notifyWhenLoaded = managed && Boolean(onCurrentSourceChange)
   const key = JSON.stringify(sources)
   const [failure, setFailure] = useState({ key, count: 0 })
+  const [loaded, setLoaded] = useState<string | null>(null)
   const index = failure.key === key ? failure.count : 0
   const current = sources[index] ?? null
+  const exposedUrl = !notifyWhenLoaded || loaded === current ? current : null
 
   useEffect(() => {
-    onCurrentSourceChange?.(current)
-  }, [current, onCurrentSourceChange])
+    onCurrentSourceChange?.(exposedUrl)
+  }, [exposedUrl, onCurrentSourceChange])
 
   const shell = cn(
     'shrink-0 overflow-hidden rounded border border-border bg-muted object-cover',
@@ -62,7 +67,7 @@ function ImageThumb({
         className={cn(shell, 'flex items-center justify-center')}
         style={box}
         title={
-          sources.length === 0
+          sources.length === 0 && !managed
             ? '대표 이미지가 없습니다.'
             : '이미지를 찾을 수 없습니다.'
         }
@@ -85,6 +90,7 @@ function ImageThumb({
       decoding="async"
       className={shell}
       style={box}
+      onLoad={notifyWhenLoaded ? () => setLoaded(current) : undefined}
       onError={() => setFailure({ key, count: index + 1 })}
     />
   )

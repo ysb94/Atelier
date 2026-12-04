@@ -65,6 +65,7 @@ import {
   pickImageSources,
   resolveProductImageSources,
 } from '@/lib/products/product-image'
+import { productRepresentativeImagePath } from '@/lib/supabase/product-representative-images'
 import {
   fieldValueKey,
   getStyleFieldDisplay,
@@ -274,6 +275,10 @@ function EditableFieldCell({
     : getStyleFieldRaw(style, field, { seasonCode })
   const filled = isFieldFilled(style, field)
   const display = getStyleFieldDisplay(style, field, { seasonCode })
+  const imageSources = isImageField(field) ? pickImageSources(raw, style.styleNo, key, style.values?.[PRODUCT_IMAGE_PATH_KEY]) : []
+  if (productRepresentativeImagePath(imageSources[0])) {
+    return <div className="px-2 py-1"><ProductThumb sources={imageSources} alt={style.styleNo} size={28} /></div>
+  }
 
   function begin() {
     setDraft(raw)
@@ -302,7 +307,7 @@ function EditableFieldCell({
         {isImageField(field) ? (
           <span className="flex items-center gap-2">
             <ProductThumb
-              sources={pickImageSources(raw, style.styleNo, key, style.values?.[PRODUCT_IMAGE_PATH_KEY])}
+              sources={imageSources}
               alt={style.styleNo}
               size={28}
             />

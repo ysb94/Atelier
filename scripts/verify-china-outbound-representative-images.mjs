@@ -166,7 +166,7 @@ async function verifyBrowser() {
           'import React, { createElement, useEffect, useRef, useState } from "react";',
           'import { createRoot } from "react-dom/client";',
           'import { ImageOff } from "lucide-react";',
-          'import { useProductRepresentativeImage, useProductRepresentativeUrl } from "@/lib/supabase/product-representative-images";',
+          'import { productRepresentativeImagePath, useProductRepresentativeUrl } from "@/lib/supabase/product-representative-images";',
           'const useWorkspaceTabActivity = () => window.testPhoto.active;',
           'function useChinaOutboundPurchasePhoto(productId) {',
           '  useEffect(() => { window.testPhoto.details.push(productId) }, [productId]);',
@@ -191,9 +191,11 @@ async function verifyBrowser() {
     for (const [label, options] of [
       ['primary success', { path: true, imageUrl: '/legacy.png', legacyPhotoAvailable: true, primary: '/new.webp' }],
       ['signing failed', { path: true, imageUrl: '/legacy.png', legacyPhotoAvailable: true, primary: null }],
+      ['signing failed with photo RPC available', { path: true, legacyPhotoAvailable: true, primary: null }],
       ['image failed', { path: true, legacyPhotoAvailable: true, primary: '/broken.webp' }],
       ['image failed with direct legacy', { path: true, imageUrl: '/legacy.png', legacyPhotoAvailable: true, primary: '/broken.webp' }],
       ['inactive', { path: true, imageUrl: '/legacy.png', legacyPhotoAvailable: true, primary: '/new.webp', inactive: true }],
+      ['invalid representative path', { path: '/legacy.png', imageUrl: '/legacy.png', legacyPhotoAvailable: true }],
       ['legacy direct', { imageUrl: '/legacy.png', legacyPhotoAvailable: true }],
       ['legacy lazy', { legacyPhotoAvailable: true }],
     ]) {
@@ -234,7 +236,7 @@ async function verifyBrowser() {
       const path = pathFor('10000000-0000-4000-8000-000000000001', '7')
       await page.evaluate(({ options, path }) => window.mountPhoto({
         productId: 'outbound-item', imageUrl: options.imageUrl,
-        representativeImagePath: options.path ? path : undefined, canLoad: options.legacyPhotoAvailable,
+        representativeImagePath: options.path === true ? path : options.path, canLoad: options.legacyPhotoAvailable,
       }), { options, path })
       await page.locator('#app > span').waitFor()
 
@@ -248,7 +250,10 @@ async function verifyBrowser() {
         await page.evaluate(() => window.testPhoto.visible())
       }
 
-      if (options.path && !options.inactive) {
+      const shouldSign = options.path === true && !options.inactive
+      const brokenResponse = options.primary === '/broken.webp'
+        ? page.waitForResponse(response => response.url() === origin + '/broken.webp') : null
+      if (shouldSign) {
         await page.waitForFunction(() => Boolean(window.testPhoto.completeSigning))
         assert.equal(await page.locator('img').count(), 0)
         assert.deepEqual(images, [])
@@ -256,20 +261,26 @@ async function verifyBrowser() {
         await page.evaluate(() => window.testPhoto.completeSigning())
       }
       const legacyImage = options.imageUrl ?? (options.legacyPhotoAvailable ? '/detail.png' : null)
-      const finalImage = options.inactive ? null : options.primary && options.primary !== '/broken.webp'
-        ? options.primary : legacyImage
+      const finalImage = options.inactive ? null : options.path
+        ? (options.primary && options.primary !== '/broken.webp' ? options.primary : null)
+        : legacyImage
       if (finalImage) {
         await page.locator('img[src="' + finalImage + '"]').waitFor()
         await page.waitForFunction(() => document.querySelector('img')?.naturalWidth > 0)
+      } else {
+        if (brokenResponse) await brokenResponse
+        await page.locator('#app svg').waitFor()
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        assert.equal(await page.locator('img').count(), 0, label)
       }
       const results = await page.evaluate(() => ({ signs: window.testPhoto.signs, details: window.testPhoto.details }))
-      assert.deepEqual(results.signs, options.path && !options.inactive ? [path] : [], label)
+      assert.deepEqual(results.signs, shouldSign ? [path] : [], label)
       assert.deepEqual(results.details, finalImage === '/detail.png' ? ['outbound-item'] : [], label)
       assert.deepEqual(images.map(url => new URL(url).pathname),
-        options.primary === '/broken.webp' ? ['/broken.webp', finalImage] : finalImage ? [finalImage] : [], label)
+        brokenResponse ? ['/broken.webp'] : finalImage ? [finalImage] : [], label)
       await context.close()
     }
-    console.log('Outbound representative image browser: lazy visible signed WebP, pending suppression, signing and image fallback, inactive and old rows passed')
+    console.log('Outbound representative image browser: visible signed WebP only, no legacy request after failure, inactive and unmigrated rows passed')
   } finally {
     await browser.close()
   }
