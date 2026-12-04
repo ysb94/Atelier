@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { ImagePlus, X } from 'lucide-react'
 import type { Brand } from '@/lib/types'
+import { createDefaultBrandLogo, isDefaultBrandLogo } from '@/lib/brand-logo'
 import { BrandAvatar } from '@/components/brand/BrandAvatar'
 import { Button } from '@/components/ui/button'
 import { Input, Textarea } from '@/components/ui/input'
@@ -119,6 +120,7 @@ export function BrandFormDialog({
   const color = watch('color')
   const name = watch('name')
   const logoUrl = watch('logoUrl')
+  const usesDefaultLogo = !logoUrl?.trim() || isDefaultBrandLogo(logoUrl)
   const styleNumberPrefix = watch('styleNumberPrefix').trim().toUpperCase()
 
   useEffect(() => {
@@ -176,7 +178,9 @@ export function BrandFormDialog({
         >
           <Field
             label="브랜드 로고"
-            hint="없으면 영문명 앞 2글자가 표시됩니다. (최대 500KB)"
+            hint={usesDefaultLogo
+              ? '기본 로고 사용 중 · 영문명과 대표 색상으로 생성됩니다.'
+              : '이미지는 최대 500KB입니다. 제거하면 기본 로고로 돌아갑니다.'}
             error={errors.logoUrl?.message}
           >
             <div className="flex items-center gap-4">
@@ -184,7 +188,7 @@ export function BrandFormDialog({
                 brand={{
                   name: name || 'BR',
                   color: /^#([0-9A-Fa-f]{6})$/.test(color) ? color : '#2C3E50',
-                  logoUrl: logoUrl ?? null,
+                  logoUrl: usesDefaultLogo ? createDefaultBrandLogo(name, color) : logoUrl,
                 }}
                 className="size-14"
               />
@@ -226,7 +230,7 @@ export function BrandFormDialog({
                   <ImagePlus className="size-3.5" />
                   이미지 선택
                 </Button>
-                {logoUrl ? (
+                {!usesDefaultLogo ? (
                   <Button
                     type="button"
                     variant="ghost"

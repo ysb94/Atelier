@@ -2,12 +2,14 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   type ReactNode,
 } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { getBrands } from '@/lib/api'
+import { watchBrandProfileChanges } from '@/lib/query/brand-profile-cache'
 import {
   resolveBrandSelection,
   serializeBrandSelection,
@@ -37,6 +39,8 @@ const CompanyBrandScopeContext = createContext<CompanyBrandScopeValue | null>(
 const EMPTY_BRANDS: Brand[] = []
 
 export function CompanyBrandScopeProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
+  useEffect(() => watchBrandProfileChanges(queryClient), [queryClient])
   const brandsQuery = useQuery({
     queryKey: ['brands'],
     queryFn: getBrands,

@@ -1,8 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowDownUp, ArrowUp, ImageOff, Minus, Plus, RefreshCw, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { BrandAvatar } from '@/components/brand/BrandAvatar'
-import { useOptionalCompanyBrandScope } from '@/components/layout/company-brand-scope'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Button } from '@/components/ui/button'
@@ -14,7 +12,7 @@ import { chinaSavedShipmentPreviewHref, chinaShipmentPreviewBrowserIdentity, chi
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
 import { ChinaPurchaseFactoryFilters } from './ChinaPurchaseFactoryFilters'
 import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
-import { useChinaPurchaseBrandLogos } from './use-china-purchase-brand-logos'
+import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { ChinaShipmentStartDialog } from './ChinaShipmentStartDialog'
 import { ChinaShipmentRegionDirectoryDialog } from './ChinaShipmentRegionDirectoryDialog'
 import { readLocalShipmentRegions, saveLocalShipmentRegions, shipmentRegionDirectoryKey } from './china-outbound-local-shipment-regions'
@@ -148,8 +146,7 @@ function OutboundProductPanel({
   const focusBeforeEdit = useRef<HTMLElement | null>(null)
   const panelId = useId()
   const brands = new Map(data.brands.map(brand => [brand.id, brand]))
-  const companyBrandById = useOptionalCompanyBrandScope()?.brandById
-  const brandLogos = useChinaPurchaseBrandLogos()
+  const companyBrands = useChinaPurchaseBrands()
   const factories = preview ? localFactories : editor?.factories ?? []
   const factoryNames = new Map(factories.map(factory => [factory.id, factory.name]))
   const activeFactoryId = factoryNames.has(factoryFilter) ? factoryFilter : ''
@@ -420,7 +417,6 @@ function OutboundProductPanel({
             </thead>
             <tbody>
               {visibleRows.map(({ product, brand, fields, initialFields, revision, draft, missingRequired }) => {
-                const companyBrand = companyBrandById?.get(product.brandId)
                 const savedState = saveStates[product.id]
                 const status = savedState?.kind === 'conflict' && !draft ? undefined : savedState
                 const saving = status?.kind === 'saving'
@@ -430,9 +426,7 @@ function OutboundProductPanel({
                 return <tr key={product.id} className={`border-t border-border${missingRequired ? ' bg-warning/15' : ''}`}>
                   <td className="px-3 py-2"><div className="china-po china-po-outbound-brand">
                     {purchaseHasOpenFirstPlanningRound(product) && <span className="china-po-new" role="img" aria-label="신규발주">N</span>}
-                    {companyBrand
-                      ? <BrandAvatar brand={companyBrand} className="china-po-mark" label={companyBrand.name} />
-                      : <ChinaPurchaseBrandMark brand={brand} logoUrl={brandLogos.get(product.brandId)} />}
+                    <ChinaPurchaseBrandMark brand={brand} companyBrand={companyBrands.get(product.brandId)} />
                   </div></td>
                   <th scope="row" className="px-3 py-2 text-left">
                     <div className="flex items-center gap-2">

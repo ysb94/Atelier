@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { ChinaPurchaseBrandFace, ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
-import { useChinaPurchaseBrandLogos } from './use-china-purchase-brand-logos'
+import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { ChinaPurchaseFactoryFilters } from './ChinaPurchaseFactoryFilters'
 import {
   formatPurchaseQuantity, purchaseElapsedDays, purchaseIsOverdue, purchaseOpenQuantity as openQuantity, purchaseShortDate,
@@ -60,7 +60,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
   const unreadDescriptionPrefix = useId()
 
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
-  const brandLogos = useChinaPurchaseBrandLogos()
+  const companyBrands = useChinaPurchaseBrands()
   const activeFolder = data.folders.find(folder => folder.id === folderId)
   const activeBrand = brands.get(brandId)
   const activeFactory = factories?.find(factory => factory.id === factoryId)
@@ -178,7 +178,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
                 <Button type="button" variant="outline" className="china-po-folder-button"
                   data-unread={unread} aria-pressed={selected} aria-describedby={unread ? unreadDescriptionId : undefined}
                   disabled={hasUnreadFolders && !unread && !selected} onClick={() => setFolderId(folder.id)}>
-                  <ChinaPurchaseBrandMark brand={brands.get(folder.brandId)} logoUrl={brandLogos.get(folder.brandId)} />
+                  <ChinaPurchaseBrandMark brand={brands.get(folder.brandId)} companyBrand={companyBrands.get(folder.brandId)} />
                   <span className="china-po-folder-label">
                     <strong>{folder.name}</strong>
                     <small className={openingPassed ? 'china-po-blue' : undefined}>
@@ -201,7 +201,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
             <Button type="button" variant="ghost" className="china-po-brand" data-tone="neutral" aria-label="전체 브랜드" aria-pressed={!activeBrand} onClick={() => setBrandId('')}>ALL</Button>
             {data.brands.map(brand => (
               <Button key={brand.id} type="button" variant="ghost" className="china-po-brand" data-tone={brand.tone} aria-label={brand.name} title={brand.name} aria-pressed={activeBrand?.id === brand.id} onClick={() => setBrandId(brand.id)}>
-                <ChinaPurchaseBrandFace code={brand.code} logoUrl={brandLogos.get(brand.id)} />
+                <ChinaPurchaseBrandFace code={brand.code} companyBrand={companyBrands.get(brand.id)} />
               </Button>
             ))}
           </div>
@@ -254,7 +254,7 @@ export function ChinaPurchaseOrdersView({ data, today, audience, settingsControl
                 <div className="china-po-summary china-po-summary-columns china-po-cells" role="presentation">
                   {!activeFolder && <>
                     <span className="china-po-new" role="cell" aria-label={isNew ? '신규발주' : undefined}>{isNew ? 'N' : ''}</span>
-                    <span role="cell"><ChinaPurchaseBrandMark brand={brands.get(product.brandId)} logoUrl={brandLogos.get(product.brandId)} /></span>
+                    <div role="cell"><ChinaPurchaseBrandMark brand={brands.get(product.brandId)} companyBrand={companyBrands.get(product.brandId)} /></div>
                   </>}
                   <span role="cell">
                     {product.imageUrl ? <Button type="button" variant="ghost" className="china-po-cell-button" aria-label={`${product.sku} 사진 미리보기`} onClick={() => onOpenPhoto(product)}>

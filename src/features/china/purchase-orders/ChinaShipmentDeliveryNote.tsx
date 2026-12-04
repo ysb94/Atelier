@@ -13,7 +13,7 @@ import { chinaShipmentPriceKey, listChinaShipmentUnitPrices, type ChinaShipmentP
 import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
 import { formatShipmentDeliveryPrice, type ShipmentDeliverySummary } from './china-shipment-delivery-summary'
 import { validLabelImageUrl } from './china-shipment-documents'
-import { useChinaPurchaseBrandLogos } from './use-china-purchase-brand-logos'
+import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { purchaseShortDate, type ChinaPurchaseBrand } from './china-purchase-model'
 import './china-purchase-orders.css'
 import './china-shipment-delivery-note.css'
@@ -74,7 +74,7 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
 }) {
   useRenderWatch('ChinaShipmentDeliveryNote')
   const active = useWorkspaceTabActivity()
-  const brandLogos = useChinaPurchaseBrandLogos()
+  const companyBrands = useChinaPurchaseBrands()
   const preview = usePagePreview()
   const { profile, session } = useAuth()
   const companyId = profile?.companyId ?? ''
@@ -178,7 +178,7 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
                 return <tr key={product.key}>
                   <td data-panel-start="product">{index + 1 + (phase === 'ready' ? summary.issued.rows.length : 0)}</td>
                   <td className="china-delivery-note__brand">
-                    <ChinaPurchaseBrandMark brand={brand} logoUrl={brandId ? brandLogos.get(brandId) : undefined} />
+                    <ChinaPurchaseBrandMark brand={brand} companyBrand={brandId ? companyBrands.get(brandId) : undefined} />
                   </td>
                   <td><span className="china-delivery-note__photo">
                     <span className="china-delivery-note__thumb">

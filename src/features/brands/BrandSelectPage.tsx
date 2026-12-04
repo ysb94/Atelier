@@ -30,6 +30,7 @@ import { usePagePreview } from '@/lib/company/page-preview-context'
 import { hasPermission } from '@/lib/company/permissions'
 import { canAccessBrandManagement } from '@/lib/company/capabilities'
 import { useRenderWatch } from '@/lib/diagnostics'
+import { refreshBrandProfilesAfterSave } from '@/lib/query/brand-profile-cache'
 import { emptyList } from '@/lib/utils'
 import { WorkspaceFeedback, workspaceReadError } from '@/components/layout/WorkspaceFeedback'
 import { operationWriteFeedback } from '@/features/operations-support/operation-feedback'
@@ -101,11 +102,6 @@ function BrandSelectPageContent() {
       ? null
       : (brands.find((brand) => brand.id === selectedBrandId) ?? null)
 
-  const invalidateBrands = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['brands'] })
-    await queryClient.invalidateQueries({ queryKey: ['brand'] })
-  }
-
   const orderMutation = useMutation({
     mutationFn: (edit: NonNullable<typeof orderEdit>) => {
       if (!orderScope || orderScope !== edit.scope) throw new Error('로그인 계정의 브랜드 관리 권한을 확인해 주세요.')
@@ -149,7 +145,7 @@ function BrandSelectPageContent() {
       setFormError(null)
       setDialogOpen(false)
       setEditingBrand(null)
-      await invalidateBrands()
+      await refreshBrandProfilesAfterSave(queryClient)
     },
     onError: (err) => {
       if (err instanceof BrandStoreError) {
@@ -173,7 +169,7 @@ function BrandSelectPageContent() {
     },
     onSuccess: async (_data, id) => {
       setSelectedBrandId((openId) => (openId === id ? null : openId))
-      await invalidateBrands()
+      await refreshBrandProfilesAfterSave(queryClient)
     },
     onError: (err) => {
       setDeleteError(

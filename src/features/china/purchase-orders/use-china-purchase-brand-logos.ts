@@ -4,28 +4,26 @@ import type { Brand } from '@/lib/types'
 
 const previewAliases = [
   ['mas', ['mas', 'masmarulez', 'm']],
-  ['nee', ['nee', 'neeoru', 'n']],
+  ['nee', ['nee', 'neeoru', 'neeorn', 'n']],
   ['voy', ['voy', 'voyatton', 'v']],
   ['kb', ['kb', 'kinkblack']],
 ] as const
 
 const normalizeBrand = (value?: string | null) => value?.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
-function chinaPurchaseBrandLogos(brands: readonly Brand[]): ReadonlyMap<string, string> {
-  const logos = new Map<string, string>()
-  for (const brand of brands) {
-    if (brand.logoUrl?.trim()) logos.set(brand.id, brand.logoUrl)
-  }
+function chinaPurchaseBrands(brands: readonly Brand[]): ReadonlyMap<string, Brand> {
+  const byId = new Map(brands.map(brand => [brand.id, brand]))
   for (const [id, aliases] of previewAliases) {
+    if (byId.has(id)) continue
     const keys = new Set<string>(aliases)
     const matches = brands.filter(brand => [brand.name, brand.slug, brand.styleNumberPrefix]
       .some(value => keys.has(normalizeBrand(value) ?? '')))
-    if (matches.length === 1 && matches[0].logoUrl?.trim()) logos.set(id, matches[0].logoUrl)
+    if (matches.length === 1) byId.set(id, matches[0])
   }
-  return logos
+  return byId
 }
 
-export function useChinaPurchaseBrandLogos(): ReadonlyMap<string, string> {
+export function useChinaPurchaseBrands(): ReadonlyMap<string, Brand> {
   const brands = useOptionalCompanyBrandScope()?.brands
-  return useMemo(() => chinaPurchaseBrandLogos(brands ?? []), [brands])
+  return useMemo(() => chinaPurchaseBrands(brands ?? []), [brands])
 }

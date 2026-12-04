@@ -10,7 +10,7 @@ import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { chinaOutboundPurchasePhotoKey, chinaOutboundPurchaseProductsKey, getChinaOutboundPurchasePhoto } from '@/lib/supabase/china-outbound-purchases'
 import { formatPurchaseQuantity, purchaseIsOverdue, purchaseOpenQuantity, purchaseShortDate, type ChinaPurchaseBrand, type ChinaPurchaseData } from './china-purchase-model'
 import { ChinaPurchaseBrandFace, ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
-import { useChinaPurchaseBrandLogos } from './use-china-purchase-brand-logos'
+import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { purchasePreviewDate } from './china-purchase-preview-state'
 import { purchaseCatalogMatches } from './china-purchase-factory-filter'
 import { useChinaOutboundCatalog, useChinaOutboundFactories } from './use-china-outbound-catalog'
@@ -275,7 +275,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const [manualName, setManualName] = useState<string | null>(null)
   const manualEntryCell = useRef<HTMLTableCellElement>(null)
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
-  const brandLogos = useChinaPurchaseBrandLogos()
+  const companyBrands = useChinaPurchaseBrands()
   const products = useMemo(() => new Map(data.products.map(product => [product.id, product])), [data.products])
   const productsByNameAndSku = useMemo(() => new Map(data.products.map(product => [JSON.stringify([product.sku, product.name]), product])), [data.products])
   const issuedBatches = useMemo(() => issuedShipmentBatches(currentDocument), [currentDocument])
@@ -551,7 +551,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
       <div className="china-po-brands" role="group" aria-label="브랜드">
         {[allBrands, ...data.brands].map(item => <Button key={item.id} type="button" variant="ghost" className="china-po-brand"
           data-tone={item.tone} aria-label={item.name} aria-pressed={brand === item.id} onClick={() => setBrand(item.id)}>
-          <ChinaPurchaseBrandFace code={item.code} logoUrl={item.id === 'all' ? undefined : brandLogos.get(item.id)} />
+          <ChinaPurchaseBrandFace code={item.code} companyBrand={item.id === 'all' ? undefined : companyBrands.get(item.id)} />
         </Button>)}
       </div>
       <div className="shipment-file-heading">
@@ -591,7 +591,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               <th scope="col">남은수량</th><th scope="col">+60</th>
             </tr></thead>
             <tbody>{visible.map(({ product, remaining, overdue, isNew }) => <tr key={product.id}>
-              <td><ChinaPurchaseBrandMark brand={brands.get(product.brandId)} logoUrl={brandLogos.get(product.brandId)} /></td>
+              <td><ChinaPurchaseBrandMark brand={brands.get(product.brandId)} companyBrand={companyBrands.get(product.brandId)} /></td>
               <td>{isNew && <span className="china-po-new" role="img" aria-label="신규발주">N</span>}</td>
               <th scope="row"><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th><td className="shipment-file-name">{product.name}</td>
               <td><input type="checkbox" checked={catalogLines.has(product.id)}
@@ -653,7 +653,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                   {row.packs.map((pack, index) => <tr key={pack.perBox.toString()} className="shipment-file-issued-row">
                     {index === 0 && <>
                       <td rowSpan={rowSpan}><Lock className="shipment-file-issued-lock" aria-hidden="true" /></td>
-                      <td rowSpan={rowSpan}>{product && <ChinaPurchaseBrandMark brand={brands.get(product.brandId)} logoUrl={brandLogos.get(product.brandId)} />}</td>
+                      <td rowSpan={rowSpan}>{product && <ChinaPurchaseBrandMark brand={brands.get(product.brandId)} companyBrand={companyBrands.get(product.brandId)} />}</td>
                       <td rowSpan={rowSpan}>{row.sku && <ProductPhoto sku={row.sku} imageUrl={product?.imageUrl} />}</td>
                       <th scope="row" rowSpan={rowSpan} className="shipment-file-name">{row.name}</th>
                       <td rowSpan={rowSpan} className="shipment-file-divider">{row.quantity.toLocaleString('ko-KR')}</td>
@@ -683,7 +683,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                 <tr>
                   <td rowSpan={rowSpan}><button type="button" aria-label={`${itemLabel} 빼기`}
                     onClick={() => removeLine(productId)}><Trash2 size={12} aria-hidden="true" /></button></td>
-                  <td rowSpan={rowSpan}>{product && <ChinaPurchaseBrandMark brand={brands.get(product.brandId)} logoUrl={brandLogos.get(product.brandId)} />}</td>
+                  <td rowSpan={rowSpan}>{product && <ChinaPurchaseBrandMark brand={brands.get(product.brandId)} companyBrand={companyBrands.get(product.brandId)} />}</td>
                   {product ? <>
                     <th scope="row" rowSpan={rowSpan}><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th>
                     <td className="shipment-file-name" rowSpan={rowSpan}>{name}</td>

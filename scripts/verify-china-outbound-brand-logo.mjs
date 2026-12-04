@@ -44,12 +44,32 @@ const output = await build({
         import { CompanyBrandScopeProvider } from '@/components/layout/company-brand-scope';
         import { BrandAvatar } from '@/components/brand/BrandAvatar';
         import { ChinaPurchaseOutboundView } from '@/features/china/purchase-orders/ChinaPurchaseOutboundView';
+        import { ChinaPurchaseOrdersView } from '@/features/china/purchase-orders/ChinaPurchaseOrdersView';
+        import { ChinaShipmentFilePreview } from '@/features/china/purchase-orders/ChinaShipmentFilePreview';
+        import { ChinaShipmentDeliveryNote } from '@/features/china/purchase-orders/ChinaShipmentDeliveryNote';
+        import { createShipmentDocument } from '@/features/china/purchase-orders/china-shipment-documents';
         export { BrandAvatar };
         export { withState } from 'outbound-brand-logo-state';
-        export function render(data, brands) {
+        export function render(data, brands, screen = 'outbound') {
           const client = new QueryClient();
           if (brands) client.setQueryData(['brands'], brands);
-          const view = h(ChinaPurchaseOutboundView, { data, preview: false, loading: false });
+          const shipment = { fileId:'file', shipmentRegion:'이우', shippedOn:'2026-12-04', createdOn:'2026-12-04' };
+          let view;
+          if (screen === 'orders') {
+            view = h(ChinaPurchaseOrdersView, { data, today:'2026-12-04', audience:'manager', unreadFolderIds:[], onOpenHistory:()=>{}, onOpenPhoto:()=>{} });
+          } else if (screen === 'shipment') {
+            view = h(ChinaShipmentFilePreview, { ...shipment, data, document:createShipmentDocument(shipment), factories:[], storageScope:{companyId:'c',accountId:'u'} });
+          } else if (screen === 'note') {
+            const product = data.products[0];
+            const issued = { quantity:5n, boxCount:1n, rows:[{
+              key:product.id, brandId:product.brandId, sku:product.sku, name:product.name,
+              quantity:5n, packSizes:new Map([[5n,1n]]),
+            }] };
+            view = h(ChinaShipmentDeliveryNote, { ...shipment, brands:data.brands,
+              summary:{ issued, ready:{rows:[], quantity:0n, boxCount:0n} }, onBack:()=>{} });
+          } else {
+            view = h(ChinaPurchaseOutboundView, { data, preview:false, loading:false });
+          }
           return renderToStaticMarkup(h(MemoryRouter, null, h(QueryClientProvider, { client },
             brands ? h(CompanyBrandScopeProvider, null, view) : view)));
         }
@@ -92,6 +112,26 @@ try {
   assert.match(row(logo, 'M0000'), /src="\/configured.svg"/)
   assert.doesNotMatch(row(logo, 'M0001'), /configured.svg/)
   assert.match(row(render(data), 'M0000'), />MAS</)
+
+  const orderData = { ...data, folders:[{ id:'open', name:'Open order', brandId }],
+    products:data.products.map((product, index) => index === 0 ? { ...product, rounds:[{
+      id:'order', folderId:'open', number:1, orderedOn:'2026-12-01', orderedQuantity:5, source:'planning', receipts:[],
+    }] } : product) }
+  for (const screen of ['orders', 'shipment']) {
+    const html = render(orderData, [{ ...brand, logoUrl:'/configured.svg' }], screen)
+    assert.match(html, /class="[^"]*china-po-brand-face[^"]*"><img src="\/configured.svg"/)
+    assert.match(html, /aria-label="전체 브랜드" aria-pressed="true">ALL<\/button>/)
+    assert.ok((html.match(/class="[^"]*china-po-mark[^"]*"><img src="\/configured.svg"/g) ?? []).length >= (screen === 'orders' ? 2 : 1))
+    assert.match(render(orderData, [brand], screen), /class="[^"]*china-po-brand-face[^"]*" style="background-color:#245678"><span>MA<\/span>/)
+  }
+  const deliveryNote = render(orderData, [{ ...brand, logoUrl: '/configured.svg' }], 'note')
+  assert.match(row(deliveryNote, 'M0000'), /class="[^"]*china-po-mark[^"]*"><img src="\/configured.svg"/)
+  assert.match(row(render(orderData, [{ ...brand, logoUrl: '/new-logo.svg' }], 'note'), 'M0000'), /src="\/new-logo.svg"/)
+  assert.match(row(render(orderData, [brand], 'note'), 'M0000'), /style="background-color:#245678"><span>MA<\/span>/)
+  const ambiguous = render(data, [brand, { ...preview, id: 'company-voy' },
+    { ...preview, id: 'a-different-brand', slug:'different', name:'Different Brand', styleNumberPrefix:'V', logoUrl:'/different.svg' }])
+  assert.match(row(ambiguous, 'M0002'), />VOY</)
+  assert.doesNotMatch(row(ambiguous, 'M0002'), /alias.svg|different.svg/)
 
   withState(() => {
     const configured = { ...brand, logoUrl: '/broken.svg' }

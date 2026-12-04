@@ -1,4 +1,5 @@
 import type { Brand, BrandInput } from '@/lib/types'
+import { createDefaultBrandLogo, isDefaultBrandLogo } from '@/lib/brand-logo'
 import { getSupabase } from '@/lib/supabase/client'
 
 /**
@@ -81,11 +82,15 @@ function toRowInput(input: BrandInput) {
     description: input.description.trim(),
     color: input.color.trim().toUpperCase() || '#1A1A1A',
     founded_year: clampFoundedYear(input.foundedYear),
-    logo_url: normalizeLogoUrl(input.logoUrl),
     ...(input.styleNumberPrefix === undefined ? {} : {
       style_number_prefix: input.styleNumberPrefix?.trim().toUpperCase() || null,
     }),
   }
+}
+
+function logoForSave(logoUrl: string | null | undefined, name: string, color: string) {
+  const logo = normalizeLogoUrl(logoUrl)
+  return !logo || isDefaultBrandLogo(logo) ? createDefaultBrandLogo(name, color) : logo
 }
 
 /** Postgres 오류를 화면에서 쓸 수 있는 메시지로 바꾼다. */
@@ -162,7 +167,7 @@ export async function createBrand(
 
   const { data, error } = await getSupabase()
     .from(BRANDS_TABLE)
-    .insert({ ...row, company_id: DEFAULT_COMPANY_ID })
+    .insert({ ...row, logo_url: logoForSave(input.logoUrl, row.name, row.color), company_id: DEFAULT_COMPANY_ID })
     .select()
     .single()
 
@@ -181,7 +186,7 @@ export async function updateBrand(
 
   const { data, error } = await getSupabase()
     .from(BRANDS_TABLE)
-    .update(row)
+    .update(input.logoUrl === undefined ? row : { ...row, logo_url: logoForSave(input.logoUrl, row.name, row.color) })
     .eq('id', id)
     .select()
     .maybeSingle()
