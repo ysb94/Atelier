@@ -170,6 +170,12 @@ function componentSummary(
     .join(' + ')
 }
 
+function styleListsForBrand(brandId: string) {
+  return ({ queryKey: [domain, scope, brands] }: { queryKey: readonly unknown[] }) =>
+    (domain === 'styles' || domain === 'styles-page' || domain === 'styles-sorted') &&
+    (scope === brandId || (scope === 'company' && Array.isArray(brands) && brands.includes(brandId)))
+}
+
 function ProductNameEditor({ style, canEdit }: { style: Style; canEdit: boolean }) {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<string | null>(null)
@@ -198,9 +204,7 @@ function ProductNameEditor({ style, canEdit }: { style: Style; canEdit: boolean 
               styles?.map((row) => row.id === style.id ? { ...row, name: updated.name } : row),
           )
           await queryClient.invalidateQueries({
-            predicate: ({ queryKey: [domain, scope, brands] }) =>
-              (domain === 'styles' || domain === 'styles-page' || domain === 'styles-sorted') &&
-              (scope === style.brandId || (scope === 'company' && Array.isArray(brands) && brands.includes(style.brandId))),
+            predicate: styleListsForBrand(style.brandId),
           })
         }, { writeOutcome: 'committed' })
         trace.done({ writeOutcome: 'committed' })
@@ -418,10 +422,7 @@ export function ProductDetailDrawer() {
     },
     onSuccess: async (updated) => {
       setSaveError(null)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['styles', brandId] }),
-        queryClient.invalidateQueries({ queryKey: ['styles-page', brandId] }),
-      ])
+      await queryClient.invalidateQueries({ predicate: styleListsForBrand(updated.brandId) })
       if (updated.styleNo !== decodedParam) {
         navigate(
           `${detailBasePath}/${encodeURIComponent(updated.styleNo)}${listQuery}`,

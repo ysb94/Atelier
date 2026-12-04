@@ -5,6 +5,7 @@ export type SheetSortDirection = 'asc' | 'desc'
 export type SheetSort = {
   key: string
   direction: SheetSortDirection
+  numeric?: boolean
 }
 
 export function isSheetCellBlank(row: SheetRow, key: string): boolean {
@@ -23,10 +24,11 @@ export function compareSheetRows(
   const rightEmpty = rightText.length === 0
   if (leftEmpty !== rightEmpty) return leftEmpty ? 1 : -1
 
-  let result = leftText.localeCompare(rightText, 'ko', {
-    numeric: true,
-    sensitivity: 'base',
-  })
+  const leftNumber = sort.numeric && !leftEmpty ? Number(leftText.replaceAll(',', '')) : NaN
+  const rightNumber = sort.numeric && !rightEmpty ? Number(rightText.replaceAll(',', '')) : NaN
+  let result = Number.isFinite(leftNumber) && Number.isFinite(rightNumber)
+    ? leftNumber - rightNumber
+    : leftText.localeCompare(rightText, 'ko', { numeric: true, sensitivity: 'base' })
   if (result === 0) {
     result = left.styleNo.localeCompare(right.styleNo, 'en', { numeric: true })
   }

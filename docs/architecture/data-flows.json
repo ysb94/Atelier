@@ -778,6 +778,25 @@
     ]
   },
   {
+    "id": "data-sheet-cost-and-manual-stock",
+    "label": "상품 데이터 중국 단가와 수동 총재고",
+    "origin": "상품 행은 styles의 브랜드 ID와 SKU ID로 구분한다. 중국 단가는 해당 상품 브랜드의 brand_fields에 등록된 중국 단가 항목과 styles.values의 해당 필드 ID 값이 기준이다. 이전 상품에 필드 ID 값이 없으면 기존 항목 조회와 같이 같은 이름의 styles.custom_fields 값을 사용한다. 수동 총재고는 기존 상품 재고수량 필드인 styles.values.onHand가 기준이며 빈값과 0을 구분한다.",
+    "write": "수동 총재고는 기존 상품 상세의 재고수량 수정 또는 브랜드를 하나 선택한 상품 데이터 일괄 업로드로 갱신한다. 엑셀의 총재고와 기존 재고수량 헤더를 같은 필드로 해석한다.",
+    "propagation": "상품 데이터 전체 브랜드와 단일 브랜드의 해당 열은 조회한 각 상품의 값으로 표시하고 같은 값을 엑셀에 내보낸다. 상품 정보와 단가는 해당 브랜드 범위로 조회한다. 상품 상세 저장 후에는 변경한 상품의 브랜드가 포함된 회사 목록과 정렬 조회를 갱신한다.",
+    "copies": "수동 총재고는 상품 값으로 저장하고 창고 위치별 재고와는 연결하지 않는다.",
+    "reason": "창고 개편이 끝날 때까지 상품 데이터에서 주기적으로 입력한 재고를 조회한다.",
+    "resources": ["table:public.styles", "table:public.brand_fields"],
+    "evidence": [
+      "src/features/data/DataSheetPage.tsx",
+      "src/features/data/DataUploadPage.tsx",
+      "src/features/products/ProductDetailDrawer.tsx",
+      "src/lib/export/styles-export.ts",
+      "src/lib/import/fields.ts",
+      "src/lib/products/style-fields.ts",
+      "src/lib/supabase/styles.ts"
+    ]
+  },
+  {
     "id": "data-sheet-linked-codes",
     "label": "데이터 전체 시트의 SKU별 연결 코드",
     "origin": "상품 행의 기준은 styles의 브랜드 ID와 SKU ID다. 자사 88코드와 거래처 코드의 원본은 product_codes 및 product_code_components이고, 거래처는 브랜드와 usage_target_id로 구분한다. 사방넷의 원본은 sabangnet_products 및 sabangnet_product_styles다. 각 등록 항목은 barcode_fields, sabangnet_fields, partner_barcode_fields에 있는 정의와 코드의 필드 ID별 값을 사용한다.",

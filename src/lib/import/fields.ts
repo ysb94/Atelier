@@ -167,7 +167,7 @@ export const IMPORT_FIELDS: ImportField[] = [
     label: '재고수량',
     owner: 'logistics',
     type: 'number',
-    aliases: ['재고', '재고수량', '보유재고', 'onhand', 'stock', 'inventory'],
+    aliases: ['재고', '재고수량', '총재고', '보유재고', 'onhand', 'stock', 'inventory'],
   },
   {
     key: 'weightG',
