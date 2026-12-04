@@ -787,6 +787,31 @@
     ]
   },
   {
+    "id": "draft-issued-style-prices",
+    "label": "기획안 수량 확정과 신규 SKU 생산 단가",
+    "origin": "기획안 PRICE에서 현재 확정한 컬러별 생산 단가와 통화의 기준은 최신 유효 수동 단가 또는 확인한 중국팀 회신이다. 기획안 컬러 UUID와 발급된 브랜드·품번을 사용한다.",
+    "write": "기획안 수량 확정에서 SKU를 처음 발급하는 같은 트랜잭션에 생산 단가를 저장한다. CNY는 중국 단가에, KRW와 USD는 생산 단가와 단가 통화에 저장한다. 브랜드에 상품 열이 없으면 기본 상품 열을 먼저 초기화한다. 이미 발급된 SKU의 단가와 수동 수정값은 재확정에서 유지한다.",
+    "propagation": "상품 데이터는 발급된 SKU의 단가 필드에서 값을 읽고, 중국 납품서는 상품 데이터의 중국 단가를 기존 경로로 읽는다.",
+    "copies": "발급 당시 확정 단가를 SKU의 상품 필드 값에 저장한다.",
+    "reason": "기획안에서 상품으로 넘어갈 때 컬러별 확정 원가를 유지하고, 발급 이후 상품 단가를 개별 관리한다.",
+    "resources": [
+      "table:public.product_drafts",
+      "table:public.draft_colors",
+      "table:public.draft_team_work",
+      "table:app.draft_price_requests",
+      "table:public.brand_fields",
+      "table:public.styles",
+      "rpc:app.confirm_draft_order_with_style_numbers"
+    ],
+    "evidence": [
+      "src/features/drafts/DraftMdTeamCell.tsx",
+      "src/lib/import/fields.ts",
+      "src/lib/supabase/draft-team-work.ts",
+      "src/lib/supabase/china-shipment-unit-prices.ts",
+      "supabase/migrations/20261204070000_draft_issued_style_prices.sql"
+    ]
+  },
+  {
     "id": "draft-md-style-code",
     "label": "기획안 MD 스타일 코드",
     "origin": "기획안 UUID와 md-options 구역으로 식별하는 draft_team_work 행의 payload.styleCode를 기준값으로 사용한다.",
