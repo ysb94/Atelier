@@ -14,6 +14,7 @@ import { purchaseCatalogMatches } from './china-purchase-factory-filter'
 import { useChinaOutboundCatalog, useChinaOutboundFactories } from './use-china-outbound-catalog'
 import { ChinaShipmentOutputPreviewDialog, type ShipmentOutputMode } from './ChinaShipmentOutputPreviewDialog'
 import { ChinaShipmentIssuedBoxes } from './ChinaShipmentIssuedBoxes'
+import { ChinaShipmentDeliveryNote } from './ChinaShipmentDeliveryNote'
 import { commitShipmentDocument } from './china-shipment-document-storage'
 import { SHIPMENT_LABEL_BATCH_LIMIT, validLabelImageUrl, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
 import { printShipmentLabels } from './ChinaShipmentLabelPrint'
@@ -263,6 +264,14 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   useRenderWatch('ChinaShipmentFilePreview')
   const queryClient = useQueryClient()
   const active = useWorkspaceTabActivity()
+  const [deliveryNoteOpen, setDeliveryNoteOpen] = useState(false)
+  const deliveryNoteButtonId = useId()
+  const restoreDeliveryFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!active || deliveryNoteOpen || !restoreDeliveryFocus.current) return
+    restoreDeliveryFocus.current = false
+    window.document.getElementById(deliveryNoteButtonId)?.focus({ preventScroll: true })
+  }, [active, deliveryNoteButtonId, deliveryNoteOpen])
   const canFinishIssue = useRef(false)
   useLayoutEffect(() => {
     canFinishIssue.current = active
@@ -558,7 +567,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     },
   }
 
-  return <section className="china-po shipment-file-preview" aria-label="출고 파일 미리보기">
+  return <>
+    <section className="china-po shipment-file-preview" aria-label="출고 파일 미리보기" hidden={deliveryNoteOpen}>
     <header className="shipment-file-header">
       <div className="china-po-brands" role="group" aria-label="브랜드">
         {[allBrands, ...data.brands].map(item => <Button key={item.id} type="button" variant="ghost" className="china-po-brand"
@@ -568,7 +578,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         <h2 title={createdOn ? `작성일 ${purchaseShortDate(createdOn)}` : undefined}>
           납품서 No_ <time dateTime={shippedOn}>{purchaseShortDate(shippedOn)}</time> [{shipmentRegion}]
         </h2>
-        <Button type="button" size="sm" variant="outline" disabled>납품서 바로가기</Button>
+        <Button id={deliveryNoteButtonId} type="button" size="sm" variant="outline" onClick={() => setDeliveryNoteOpen(true)}>납품서 바로가기</Button>
       </div>
       <Button type="button" size="sm" className="shipment-file-save" disabled={locked} onClick={() => void persist({ type: 'save' })}>
         <Save aria-hidden="true" />{busy ? '저장 중' : '저장'}
@@ -742,7 +752,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         <p className="shipment-file-note">SD는 발행 전 예상 번호입니다.</p>
       </section>
     </div>
-    {outputMode && <WorkspaceTabOverlay>
+    {!deliveryNoteOpen && outputMode && <WorkspaceTabOverlay>
       <ChinaShipmentOutputPreviewDialog model={issueLines.size ? issueModel : outputModel} busy={busy || printing}
         mode={outputMode} onModeChange={setOutputMode} canPreviewDraft={canPreviewDraft}
         hasIssuedSummary={hasIssuedSummary} onClose={() => setOutputMode(null)}
@@ -795,5 +805,10 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
           </Button>
         </div>} />
     </WorkspaceTabOverlay>}
-  </section>
+    </section>
+    {deliveryNoteOpen && <ChinaShipmentDeliveryNote shipmentRegion={shipmentRegion} shippedOn={shippedOn} onBack={() => {
+      restoreDeliveryFocus.current = true
+      setDeliveryNoteOpen(false)
+    }} />}
+  </>
 }

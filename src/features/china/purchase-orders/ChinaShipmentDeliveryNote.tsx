@@ -1,0 +1,157 @@
+import { useLayoutEffect, useRef } from 'react'
+import { ImageOff, Save } from 'lucide-react'
+import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { useRenderWatch } from '@/lib/diagnostics'
+import { purchaseShortDate } from './china-purchase-model'
+import './china-purchase-orders.css'
+import './china-shipment-delivery-note.css'
+
+type DeliveryOrder = { orderedOn: string; outstanding: number; delivered: number }
+type DeliveryProduct = {
+  sku: string
+  name: string
+  price: number
+  quantity: number
+  boxCount: number
+  perBox: number
+  lastBox: number
+  orders: readonly DeliveryOrder[]
+}
+
+const products: readonly DeliveryProduct[] = [
+  {
+    sku: 'M0211', name: '데일리 포켓 백팩 / 블랙', price: 12.80,
+    quantity: 6400, boxCount: 48, perBox: 135, lastBox: 55,
+    orders: [
+      { orderedOn: '2026-07-31', outstanding: 0, delivered: 3000 },
+      { orderedOn: '2026-08-31', outstanding: 200, delivered: 2200 },
+      { orderedOn: '2026-09-30', outstanding: 350, delivered: 1200 },
+    ],
+  },
+  {
+    sku: 'M0248', name: '라운드 미니 크로스백 / 아이보리', price: 8.50,
+    quantity: 6000, boxCount: 42, perBox: 145, lastBox: 55,
+    orders: [
+      { orderedOn: '2026-08-31', outstanding: 150, delivered: 3600 },
+      { orderedOn: '2026-09-30', outstanding: 0, delivered: 2400 },
+    ],
+  },
+  {
+    sku: 'M0264', name: '나일론 지퍼 파우치 / 네이비', price: 4.20,
+    quantity: 4000, boxCount: 30, perBox: 134, lastBox: 114,
+    orders: [{ orderedOn: '2026-09-30', outstanding: 300, delivered: 4000 }],
+  },
+]
+const orderSlots = [1, 2, 3] as const
+const productHeadings = ['No.', 'BRAND', 'Photo', '상품명', '단가', '총수량', 'BOX', '/BOX', 'Last box', 'Total price', '납품수량 확인']
+const productWidths = [30, 52, 77, 145, 56, 65, 40, 48, 58, 78, 89]
+const orderWidths = [76, 78, 86]
+const quantityText = new Intl.NumberFormat('ko-KR')
+const moneyText = new Intl.NumberFormat('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }: {
+  shipmentRegion: string
+  shippedOn: string
+  onBack: () => void
+}) {
+  useRenderWatch('ChinaShipmentDeliveryNote')
+  const active = useWorkspaceTabActivity()
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const headingFocused = useRef(false)
+  useLayoutEffect(() => {
+    if (!active || headingFocused.current || !headingRef.current) return
+    headingFocused.current = true
+    headingRef.current?.focus()
+  }, [active])
+  const noteName = <>납품서 No_ <time dateTime={shippedOn}>{purchaseShortDate(shippedOn)}</time> [{shipmentRegion}]</>
+  const totalBoxes = products.reduce((total, product) => total + product.boxCount, 0)
+  const totalQuantity = products.reduce((total, product) => total + product.quantity, 0)
+
+  return <section className="china-po china-delivery-note" aria-label="납품서 미리보기">
+    <header className="china-delivery-note__header">
+      <span className="china-delivery-note__sample">시안 · 예시 데이터</span>
+      <div className="china-delivery-note__heading">
+        <h1 ref={headingRef} tabIndex={-1}>{noteName}</h1>
+        <div className="china-delivery-note__buttons">
+          <Button type="button" size="sm" variant="outline" onClick={onBack}>출고작업</Button>
+          <Button type="button" size="sm" variant="outline" disabled>한국으로 납품서 전송</Button>
+        </div>
+      </div>
+      <div className="china-delivery-note__save">
+        <Button type="button" size="sm" disabled><Save aria-hidden="true" />저장</Button>
+        <span>4 style 250 box 출력완료</span>
+      </div>
+    </header>
+
+    <Card className="china-delivery-note__sheet">
+      <div className="china-delivery-note__summary">
+        <p>{noteName}</p>
+        <p>Total : <strong>{quantityText.format(totalBoxes)} BOX</strong> <strong>{quantityText.format(totalQuantity)}ea</strong></p>
+      </div>
+      <div className="china-delivery-note__scroll" role="region" aria-label="납품서 시트 가로 스크롤" tabIndex={0}>
+        <table className="china-delivery-note__table">
+          <caption className="sr-only">브랜드별 납품 상품과 차수별 발주 수량</caption>
+          <colgroup>{productWidths.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
+          {orderSlots.map(slot => <colgroup key={slot}>{orderWidths.map(width => <col key={width} style={{ width }} />)}</colgroup>)}
+          <thead>
+            <tr>
+              {productHeadings.map((label, index) => <th key={label} scope="col"
+                className={index === productHeadings.length - 1
+                  ? 'china-delivery-note__product-heading china-delivery-note__section-start'
+                  : 'china-delivery-note__product-heading'}>{label}</th>)}
+              {orderSlots.flatMap(slot => ['발주일', '미납품', '납품수량'].map((label, index) =>
+                <th key={slot + label} scope="col" aria-label={slot + '차 ' + label}
+                  className={index === 0 ? 'bg-neutral-600 text-white china-delivery-note__section-start' : 'bg-neutral-600 text-white'}>{label}</th>))}
+            </tr>
+          </thead>
+          <tbody>
+            {products.map((product, index) => <tr key={product.sku}>
+              <td>{index + 1}</td>
+              <td className="china-delivery-note__brand"><span className="china-po-mark" data-tone="mas">MAS</span></td>
+              <td><span className="china-delivery-note__photo">
+                <span className="china-delivery-note__thumb"><ImageOff size={15} aria-hidden="true" /></span>
+                {product.sku}
+              </span></td>
+              <th scope="row" title={product.name} className="china-delivery-note__product-name">{product.name}</th>
+              <td className="china-delivery-note__number">{moneyText.format(product.price)}</td>
+              <td className="china-delivery-note__number font-semibold text-blue-700 dark:text-blue-300">{quantityText.format(product.quantity)}</td>
+              <td className="china-delivery-note__number">{product.boxCount}</td>
+              <td className="china-delivery-note__number">{product.perBox}</td>
+              <td className="china-delivery-note__number">{product.lastBox}</td>
+              <td className="china-delivery-note__number">{moneyText.format(product.price * product.quantity)}</td>
+              <td className="china-delivery-note__quantity china-delivery-note__section-start">
+                <Input disabled size={1} className="text-blue-700 dark:text-blue-300"
+                  value={quantityText.format(product.quantity)} aria-label={product.sku + ' 납품수량 확인'} />
+              </td>
+              {orderSlots.flatMap(slot => {
+                const order = product.orders[slot - 1]
+                return [
+                  <td key={slot + '-date'} className="china-delivery-note__section-start china-delivery-note__date">
+                    {order ? <time dateTime={order.orderedOn}>{purchaseShortDate(order.orderedOn)}</time> : '—'}
+                  </td>,
+                  <td key={slot + '-outstanding'} className="china-delivery-note__number china-delivery-note__outstanding">
+                    {order ? quantityText.format(order.outstanding) : '—'}
+                  </td>,
+                  <td key={slot + '-delivered'} className="china-delivery-note__quantity">
+                    {order ? <Input disabled size={1} className="text-blue-700 dark:text-blue-300"
+                      value={quantityText.format(order.delivered)} aria-label={product.sku + ' ' + slot + '차 납품수량'} /> : '—'}
+                  </td>,
+                ]
+              })}
+            </tr>)}
+          </tbody>
+          {['VOY', 'NEE'].map(brand => <tbody key={brand}><tr>
+            <td>—</td>
+            <th scope="row" className="china-delivery-note__brand"><span className="china-po-mark" data-tone={brand.toLowerCase()}>{brand}</span></th>
+            <td colSpan={8} className="china-delivery-note__empty">—</td>
+            <td className="china-delivery-note__empty china-delivery-note__section-start">—</td>
+            {orderSlots.map(slot => <td key={slot} colSpan={3} className="china-delivery-note__empty china-delivery-note__section-start">—</td>)}
+          </tr></tbody>)}
+        </table>
+      </div>
+    </Card>
+  </section>
+}
