@@ -53,6 +53,7 @@ export type ChinaPurchaseProduct = {
   sku: string
   name: string
   imageUrl?: string
+  representativeImagePath?: string
   chineseName?: string
   boxQuantities?: ChinaOutboundBoxQuantities
   factoryIds?: readonly string[]

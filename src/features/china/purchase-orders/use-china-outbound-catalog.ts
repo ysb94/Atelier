@@ -33,6 +33,7 @@ function toOutboundCatalog(rows: ChinaOutboundPurchaseProduct[]) {
     return {
       id: row.id, brandId: row.brandId, sku: row.sku, name: row.name ?? '', chineseName: row.chineseName?.trim() ?? '',
       imageUrl: row.imageUrl ?? undefined, photoAvailable: row.photoAvailable, lookupPending: row.lookupPending, rounds: [],
+      representativeImagePath: row.representativeImagePath,
       boxQuantities: row.boxQuantities, factoryIds: row.factoryIds, settingsRevision: row.settingsRevision,
     }
   })

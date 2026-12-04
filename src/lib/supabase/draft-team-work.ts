@@ -6,7 +6,7 @@ export type DraftTeamValues = {
   amd: { collection: string; colors: Record<string, { sabangnet: string; barcode: string }> }
   'md-quantity': { quantities: Record<string, string>; arrival: string }
   'md-price': { retail: string; discount: string; extraDiscount: string; auto: boolean }
-  'md-options': { type: { id: string; label: string } | null; entries: { id: string; name: string; price: string }[] }
+  'md-options': { type: { id: string; label: string } | null; entries: { id: string; name: string; price: string }[]; styleCode?: string }
   'md-listing': {
     registerType: string; registerLabel: string; openType: string; openLabel: string
     partnerId: string | null; partner: string; from: string; to: string; assignee: string

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Image as ImageIcon, RefreshCw, Search, X } from 'lucide-react'
+import { RefreshCw, Search, X } from 'lucide-react'
 import { useBrand } from '@/components/layout/brand-context'
 import { SingleBrandOrList } from '@/components/layout/SingleBrandOrList'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
@@ -18,11 +18,6 @@ import {
   subscribeWarehouseInventorySetChanges,
 } from '@/lib/api'
 import { useRenderWatch } from '@/lib/diagnostics'
-import {
-  LOGISTICS_IMAGE_KEY,
-  PRODUCT_IMAGE_KEY,
-  ruleImageUrls,
-} from '@/lib/products/product-image'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
 import {
   WAREHOUSE_FINDER_SEARCH_MODE_LABEL,
@@ -39,6 +34,7 @@ import {
   type WarehouseFinderHistoryItem,
   type WarehouseFinderSearchMode,
 } from '@/lib/warehouse/finder'
+import { LogisticsProductPhoto, useLogisticsProductPhotos, type LogisticsProductPhotoMatch } from './logistics-product-photo'
 
 function formatImportedAt(value: string) {
   return new Date(value).toLocaleString('ko-KR', {
@@ -50,46 +46,16 @@ function formatImportedAt(value: string) {
   })
 }
 
-function FinderImage({
-  styleNo,
-  fit = 'cover',
-}: {
-  styleNo: string
-  fit?: 'cover' | 'contain'
-}) {
-  const sources = useMemo(() => {
-    const logistics = ruleImageUrls(styleNo, LOGISTICS_IMAGE_KEY)
-    const product = ruleImageUrls(styleNo, PRODUCT_IMAGE_KEY)
-    return [...logistics, ...product]
-  }, [styleNo])
-  const [index, setIndex] = useState(0)
-  const src = sources[index]
-  if (!src) {
-    return (
-      <div className="flex size-full items-center justify-center text-muted-foreground">
-        <ImageIcon className="size-8" />
-      </div>
-    )
-  }
-  return (
-    <img
-      src={src}
-      alt=""
-      className={cn(
-        'size-full',
-        fit === 'contain' ? 'object-contain' : 'object-cover',
-      )}
-      onError={() => setIndex((current) => current + 1)}
-    />
-  )
-}
-
 function FinderCard({
   item,
+  product,
+  productPending,
   onLocationClick,
   onImageClick,
 }: {
   item: WarehouseFinderCard
+  product?: LogisticsProductPhotoMatch
+  productPending: boolean
   onLocationClick: (locationBase: string) => void
   onImageClick: (item: WarehouseFinderCard) => void
 }) {
@@ -115,7 +81,7 @@ function FinderCard({
           className="size-10 shrink-0 rounded-md border border-border bg-muted/40"
           aria-label="상품 이미지"
         >
-          <FinderImage styleNo={item.styleNo} />
+          <LogisticsProductPhoto styleNo={item.styleNo} product={product} productPending={productPending} alt="" />
         </button>
       </div>
 
@@ -263,6 +229,11 @@ export function WarehouseFinderPage() {
 
   const items = searchQuery.data?.items ?? emptyList<WarehouseFinderCard>()
   const inboundItems = inboundQuery.data ?? emptyList<WarehouseFinderCard>()
+  const photoIds = useMemo(() => [
+    ...items.map(item => item.styleId), ...inboundItems.map(item => item.styleId), imageItem?.styleId ?? null,
+  ], [items, inboundItems, imageItem])
+  const photos = useLogisticsProductPhotos(brand.id, 'id', photoIds, brand.companyId)
+  const photoFor = (item: WarehouseFinderCard) => item.styleId ? photos.matches?.get(item.styleId) : undefined
   const modeHistory = useMemo(
     () => warehouseFinderHistoryForMode(history, mode),
     [history, mode],
@@ -477,6 +448,8 @@ export function WarehouseFinderPage() {
           <FinderCard
             key={item.positionId}
             item={item}
+            product={photoFor(item)}
+            productPending={Boolean(item.styleId) && photos.pending}
             onLocationClick={setLocationBase}
             onImageClick={setImageItem}
           />
@@ -509,6 +482,8 @@ export function WarehouseFinderPage() {
                   <FinderCard
                     key={item.positionId}
                     item={item}
+                    product={photoFor(item)}
+                    productPending={Boolean(item.styleId) && photos.pending}
                     onLocationClick={() => undefined}
                     onImageClick={setImageItem}
                   />
@@ -535,7 +510,8 @@ export function WarehouseFinderPage() {
                 </Button>
               </div>
               <div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30">
-                <FinderImage styleNo={imageItem.styleNo} fit="contain" />
+                <LogisticsProductPhoto styleNo={imageItem.styleNo} product={photoFor(imageItem)}
+                  productPending={Boolean(imageItem.styleId) && photos.pending} alt="" fit="contain" />
               </div>
             </div>
           </div>

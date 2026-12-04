@@ -8,6 +8,7 @@ import { SabangnetChannelDescriptionEdit } from './SabangnetChannelDescriptionEd
 import { SabangnetLiveProduct } from './SabangnetLiveProduct'
 import { SabangnetLiveProductEdit } from './SabangnetLiveProductEdit'
 import { SabangnetLiveReads } from './SabangnetLiveReads'
+import { SabangnetOrderLinks } from './SabangnetOrderLinks'
 import { SabangnetOrderMatrix } from './SabangnetOrderMatrix'
 import { SabangnetSalesChannels } from './SabangnetSalesChannels'
 import { liveOrderMatrixPath, type LiveOrderMatrixResult } from './live-order-matrix-contract'
@@ -17,6 +18,7 @@ import { editableLiveProductCode } from './live-product-edit-contract'
 const lookupTabs = [
   { value: 'reads', label: '사방넷 운영 데이터 조회' },
   { value: 'product', label: '운영 상품 단건 조회' },
+  { value: 'order-links', label: '주문 품번·단품 연결' },
 ] as const
 type LookupTab = typeof lookupTabs[number]['value']
 
@@ -38,7 +40,7 @@ export function SabangnetTestPage() {
   useRenderWatch('SabangnetTestPage')
   const lookupTabsId = useId()
   const [activeTab, setActiveTab] = useState<LookupTab>('reads')
-  const [loading, setLoading] = useState<'live' | 'reads' | 'edit' | 'matrix' | 'channel-malls' | 'channel-save' | null>(null)
+  const [loading, setLoading] = useState<'live' | 'reads' | 'edit' | 'matrix' | 'channel-malls' | 'channel-save' | 'order-links' | null>(null)
   const lookupInProgress = useRef(false)
   const matrixRequest = useRef<AbortController | null>(null)
   const [liveCode, setLiveCode] = useState('')
@@ -229,6 +231,11 @@ export function SabangnetTestPage() {
             )}
             <SabangnetLiveProduct product={liveResult.product} />
           </>}
+        </div>
+        <div id={`${lookupTabsId}-panel-order-links`} role="tabpanel" aria-labelledby={`${lookupTabsId}-tab-order-links`}
+          hidden={activeTab !== 'order-links'}>
+          <SabangnetOrderLinks localDev={localDev} busy={loading !== null} loading={loading === 'order-links'}
+            beginLookup={() => beginLookup('order-links')} endLookup={endLookup} />
         </div>
       </div>
     </>

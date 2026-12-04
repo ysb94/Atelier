@@ -209,6 +209,7 @@ export function CargoInboundDetailPanel({
             <div className="flex flex-wrap gap-2">
               <CargoInspectionButton
                 title={title}
+                brandId={item.brandId}
                 brandName={item.brandName}
                 lines={item.lines}
               />
@@ -506,6 +507,7 @@ export function CargoInboundDetailPanel({
       {requestOpen ? (
         <CargoInboundRequestDialog
           title={title}
+          brandId={item.brandId}
           brandName={item.brandName}
           lines={item.lines}
           onClose={() => setRequestOpen(false)}

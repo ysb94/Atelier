@@ -1,7 +1,9 @@
 import type { BrandField, Style } from '@/lib/types'
+import { productRepresentativeImageMarker } from '@/lib/supabase/product-representative-images'
 
 /** 대표 이미지 주소를 담는 시스템 항목 키 */
 export const PRODUCT_IMAGE_KEY = 'imageUrl'
+export const PRODUCT_IMAGE_PATH_KEY = 'productImagePath'
 
 /** 물류 이미지 주소를 담는 시스템 항목 키 */
 export const LOGISTICS_IMAGE_KEY = 'logisticsImageUrl'
@@ -32,12 +34,6 @@ export type ProductImageRule = {
 export const IMAGE_RULES: Record<string, ProductImageRule> = {
   [PRODUCT_IMAGE_KEY]: {
     folderUrl: 'https://cdn2.auchee.com/Prod_Images/Clean',
-    extensions: ['jpg', 'png'],
-    letterCase: 'upper',
-  },
-  [LOGISTICS_IMAGE_KEY]: {
-    folderUrl: 'https://cdn2.auchee.com/Prod_Images/M_code',
-    suffix: '_code',
     extensions: ['jpg', 'png'],
     letterCase: 'upper',
   },
@@ -77,10 +73,14 @@ export function pickImageSources(
   rawValue: string | undefined,
   styleNo: string,
   fieldKey: string,
+  representativePath?: string,
 ): string[] {
   const raw = rawValue?.trim()
-  if (raw && /^https?:\/\//i.test(raw)) return [raw]
-  return ruleImageUrls(styleNo, fieldKey)
+  const representative = fieldKey === PRODUCT_IMAGE_KEY
+    ? productRepresentativeImageMarker(representativePath) ?? productRepresentativeImageMarker(raw)
+    : null
+  if (representative) return [representative]
+  return raw && /^(https?:\/\/|data:image\/)/i.test(raw) ? [raw] : ruleImageUrls(styleNo, fieldKey)
 }
 
 /** 상품 목록 썸네일에 쓸 대표 이미지 주소 후보 */
@@ -89,6 +89,7 @@ export function resolveProductImageSources(style: Style): string[] {
     style.values?.[PRODUCT_IMAGE_KEY],
     style.styleNo,
     PRODUCT_IMAGE_KEY,
+    style.values?.[PRODUCT_IMAGE_PATH_KEY],
   )
 }
 

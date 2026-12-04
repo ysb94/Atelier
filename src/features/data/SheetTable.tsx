@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { ProductThumb } from '@/components/products/ProductThumb'
 import { OWNER_LABEL } from '@/lib/import/fields'
 import { pickImageSources } from '@/lib/products/product-image'
+import { productRepresentativeImagePath } from '@/lib/supabase/product-representative-images'
 import { fieldValueKey } from '@/lib/products/style-fields'
 import { cn } from '@/lib/utils'
 import type { SheetColumn } from './sheet-linked-codes'
@@ -13,6 +14,7 @@ export type SheetRow = {
   styleNo: string
   /** fieldValueKey -> 화면에 보일 문자열 */
   values: Record<string, string>
+  productImagePath?: string
   /** 관리 출처별 같은 코드의 값은 모든 열에서 같은 줄에 표시한다. */
   linked?: Record<string, string[]>
 }
@@ -228,6 +230,8 @@ export function SheetTable({
                     : MAX_CELL_WIDTH
                   const display = row.values[key] ?? ''
                   const codeLines = row.linked?.[key]
+                  const imageSources = column.type === 'image'
+                    ? pickImageSources(display, row.styleNo, key, row.productImagePath) : []
 
                   return (
                     <td
@@ -243,16 +247,12 @@ export function SheetTable({
                       {column.type === 'image' ? (
                         <div className="flex h-8 items-center gap-2 px-2">
                           <ProductThumb
-                            sources={pickImageSources(
-                              display,
-                              row.styleNo,
-                              key,
-                            )}
+                            sources={imageSources}
                             alt={row.styleNo}
                           />
-                          <span className="truncate text-muted-foreground">
+                          {!productRepresentativeImagePath(imageSources[0]) && <span className="truncate text-muted-foreground">
                             {display}
-                          </span>
+                          </span>}
                         </div>
                       ) : codeLines ? codeLines.map((line, index) => (
                         <div key={index} className={cn('h-8 truncate px-2 leading-8', index > 0 && 'border-t border-border/50')}

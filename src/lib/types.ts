@@ -1,5 +1,6 @@
 export type Brand = {
   id: string
+  companyId?: string
   slug: string
   name: string
   nameKo: string

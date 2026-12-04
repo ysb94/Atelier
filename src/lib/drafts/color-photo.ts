@@ -13,6 +13,15 @@ const MAX_FILE_BYTES = 15 * 1024 * 1024
 const MAX_DATA_LENGTH = 96 * 1024
 
 export const DRAFT_COLOR_PHOTO_ACCEPT = [...ALLOWED_TYPES].join(',')
+export const DRAFT_CATALOG_PHOTO_PREFIX = 'storage://product-representative-images/'
+
+const uuid = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+const draftCatalogPhotoPath = new RegExp(`^${uuid}/draft/${uuid}/${uuid}/[0-9a-f]{64}\\.webp$`)
+
+export function isDraftCatalogPhoto(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith(DRAFT_CATALOG_PHOTO_PREFIX) &&
+    draftCatalogPhotoPath.test(value.slice(DRAFT_CATALOG_PHOTO_PREFIX.length))
+}
 
 export function resolveDraftVisualPhoto(visualPhoto?: string, colorPhoto?: string) {
   return { src: visualPhoto || colorPhoto, temporary: !visualPhoto && Boolean(colorPhoto) }
@@ -46,7 +55,7 @@ export function normalizeColorPhotoUrls(
   const urls: Record<string, string> = {}
   for (const { id } of colors) {
     const photo = specs.colorPhotoUrls[id]
-    if (specs.colorImageChoices?.[id] === 'Image' && isColorPhotoDataUrl(photo)) urls[id] = photo
+    if (specs.colorImageChoices?.[id] === 'Image' && (isColorPhotoDataUrl(photo) || isDraftCatalogPhoto(photo))) urls[id] = photo
   }
   return Object.keys(urls).length ? urls : undefined
 }

@@ -51,7 +51,10 @@ export function useDraftTeamWork(actorId: string | undefined, drafts: readonly {
           void client.invalidateQueries({ queryKey: ['draft-team-work', actorId], refetchType: 'none' })
           if (styleNumbers) {
             const brandId = drafts.find(draft => draft.id === draftId)?.brandId
-            if (brandId) void client.invalidateQueries({ queryKey: ['styles', brandId] })
+            if (brandId) void client.invalidateQueries({ predicate: ({ queryKey: [kind, scope, brands] }) =>
+              (kind === 'styles' || kind === 'styles-page' || kind === 'styles-sorted') &&
+              (scope === brandId || (scope === 'company' && Array.isArray(brands) && brands.includes(brandId))),
+            })
             void client.invalidateQueries({ queryKey: ['brands'] })
           }
           if (sendToChina) {

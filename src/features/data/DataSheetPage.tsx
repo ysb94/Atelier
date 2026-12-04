@@ -42,6 +42,7 @@ import {
   getStyleFieldDisplay,
 } from '@/lib/products/style-fields'
 import { styleCategoryFieldLabel } from '@/lib/products/product-categories'
+import { LOGISTICS_IMAGE_KEY, PRODUCT_IMAGE_PATH_KEY } from '@/lib/products/product-image'
 import { useStyleCategoryIndexes } from '@/lib/products/use-style-category-index'
 import {
   STYLE_STATUS_LABEL,
@@ -60,6 +61,7 @@ import {
 } from '@/lib/workspace/company-paths'
 import { companyQueryKey } from '@/lib/workspace/query-keys'
 import { useRenderWatch } from '@/lib/diagnostics'
+import { normalizeHeader } from '@/lib/import/fields'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
 import { SheetTable, type SheetRow } from './SheetTable'
 import { useSheetLinkedCodes } from './use-sheet-linked-codes'
@@ -117,6 +119,18 @@ const NAME_COLUMN: BrandField = {
   order: -1.8,
   level: 'style',
   options: [],
+}
+
+const CHINA_UNIT_COST_COLUMN: BrandField = {
+  ...NAME_COLUMN, id: '_chinaUnitCost', label: '중국 단가', systemKey: null, type: 'number', order: 0,
+}
+const TOTAL_STOCK_COLUMN: BrandField = {
+  ...NAME_COLUMN, id: '_totalStock', label: '총재고', systemKey: 'onHand', type: 'number', owner: 'logistics', order: 1,
+}
+
+function isChinaUnitCostField(field: BrandField) {
+  return !field.systemKey && field.level === 'style' && field.type === 'number'
+    && normalizeHeader(field.label) === '중국단가'
 }
 
 /** 시트 표시 전용. 항목 관리·엑셀 내보내기 대상이 아니다. */
@@ -200,6 +214,7 @@ function styleToRow(
     sabangnetCode?: string
     brandName?: string
     categoryLabel?: string
+    fieldValue?: (style: Style, field: BrandField) => string | undefined
   },
 ): SheetRow {
   const values: Record<string, string> = {}
@@ -216,7 +231,7 @@ function styleToRow(
       values[fieldValueKey(column)] = options?.sabangnetCode ?? ''
       continue
     }
-    values[fieldValueKey(column)] = getStyleFieldDisplay(style, column, {
+    values[fieldValueKey(column)] = options?.fieldValue?.(style, column) ?? getStyleFieldDisplay(style, column, {
       seasonCode: options?.seasonLabel,
       categoryLabel: options?.categoryLabel,
     })
@@ -343,7 +358,7 @@ export function DataSheetPage() {
   const sortParam = searchParams.get('sort')
   const sortDirection = searchParams.get('dir') === 'desc' ? 'desc' : 'asc'
   const blankParam = searchParams.get('blank')
-  const needsCatalog = Boolean(sortParam || blankParam)
+  const needsCatalog = Boolean((sortParam && sortParam !== LOGISTICS_IMAGE_KEY) || (blankParam && blankParam !== LOGISTICS_IMAGE_KEY))
   const pageQuery = useQuery({
     queryKey: companyQueryKey(
       'styles-page',
@@ -386,9 +401,29 @@ export function DataSheetPage() {
     })
     return map
   }, [fieldQueries.data, selectedBrands])
-  const fields =
+  const registeredFields =
     (singleBrand ? fieldsByBrand.get(singleBrand.id) : undefined) ??
     emptyList<BrandField>()
+  const fields = useMemo(() => registeredFields.map((field) => field.systemKey === 'onHand'
+    ? { ...field, label: TOTAL_STOCK_COLUMN.label } : field), [registeredFields])
+  const displayFields = useMemo(() => fields.filter(field => field.systemKey !== LOGISTICS_IMAGE_KEY), [fields])
+  const chinaUnitCostFieldByBrand = useMemo(() => {
+    const result = new Map<string, BrandField>()
+    for (const [brandId, definitions] of fieldsByBrand) {
+      const field = definitions.find((item) => item.label === CHINA_UNIT_COST_COLUMN.label && isChinaUnitCostField(item))
+        ?? definitions.find(isChinaUnitCostField)
+      if (field) result.set(brandId, field)
+    }
+    return result
+  }, [fieldsByBrand])
+  const sheetFieldValue = useCallback((style: Style, field: BrandField) => {
+    if (field.systemKey === 'brand') return brandById.get(style.brandId)?.name ?? ''
+    if (field.systemKey === 'onHand') return String(style.values.onHand ?? '')
+    if (!isChinaUnitCostField(field)) return undefined
+    const registered = field.id === CHINA_UNIT_COST_COLUMN.id ? chinaUnitCostFieldByBrand.get(style.brandId)
+      : field.brandId === style.brandId ? field : undefined
+    return registered ? String(getStyleFieldDisplay(style, registered)) : ''
+  }, [brandById, chinaUnitCostFieldByBrand])
   const seasons = useMemo(
     () => flattenListQueries(seasonQueries),
     [seasonQueries],
@@ -400,18 +435,18 @@ export function DataSheetPage() {
   const legacyColumns = useMemo(() => {
     if (!owner) return []
     if (singleBrand) {
-      return withBrandColumn(withOwnBarcodeColumn(columnsForSheet(fields, owner)))
+      return withBrandColumn(withOwnBarcodeColumn(columnsForSheet(displayFields, owner)))
     }
-    return withBrandColumn(
-      withOwnBarcodeColumn([STYLE_NO_COLUMN, NAME_COLUMN]),
-    )
-  }, [fields, owner, singleBrand])
+    return withBrandColumn(withOwnBarcodeColumn([
+      STYLE_NO_COLUMN, NAME_COLUMN, ...(wholeSheet ? [CHINA_UNIT_COST_COLUMN, TOTAL_STOCK_COLUMN] : []),
+    ]))
+  }, [displayFields, owner, singleBrand, wholeSheet])
   const productColumns = useMemo(() => {
     if (!wholeSheet) return legacyColumns
-    const base = singleBrand ? columnsForSheet(fields, 'all') : [STYLE_NO_COLUMN, NAME_COLUMN]
+    const base = singleBrand ? columnsForSheet(displayFields, 'all') : [STYLE_NO_COLUMN, NAME_COLUMN, CHINA_UNIT_COST_COLUMN, TOTAL_STOCK_COLUMN]
     return [...base.slice(0, 2), BRAND_COLUMN, ...base.slice(2).filter((column) =>
       !isSabangnetCodeField(column) && column.systemKey !== 'brand' && column.systemKey !== 'ownBarcode')]
-  }, [fields, legacyColumns, singleBrand, wholeSheet])
+  }, [displayFields, legacyColumns, singleBrand, wholeSheet])
   const columns = useMemo(() => [...productColumns, ...linkedCodes.display.columns], [productColumns, linkedCodes.display])
 
   const seasonById = useMemo(
@@ -431,7 +466,7 @@ export function DataSheetPage() {
     if (!sortParam) return null
     const column = columns.find((item) => fieldValueKey(item) === sortParam)
     if (!column) return null
-    return { key: fieldValueKey(column), direction: sortDirection }
+    return { key: fieldValueKey(column), direction: sortDirection, numeric: column.systemKey === 'onHand' || isChinaUnitCostField(column) }
   }, [columns, sortDirection, sortParam])
   const blankKey = useMemo(() => {
     if (!blankParam) return null
@@ -452,11 +487,13 @@ export function DataSheetPage() {
             ownBarcode: ownBarcodeByStyleId.get(style.id) ?? '',
             sabangnetCode: sabangnetCodeByStyle.get(style.id) ?? '',
             brandName: brandById.get(style.brandId)?.name,
+            fieldValue: sheetFieldValue,
             categoryLabel: styleCategoryFieldLabel(
               categoryIndexes.get(style.brandId),
               style.id,
             ),
           })
+          row.productImagePath = style.values?.[PRODUCT_IMAGE_PATH_KEY]
           if (wholeSheet) row.linked = linkedCodes.display.append(style.brandId, style.id, row.values)
           return row
         })
@@ -479,6 +516,7 @@ export function DataSheetPage() {
     pageQuery.data,
     sabangnetCodeByStyle,
     seasonById,
+    sheetFieldValue,
     productColumns,
     sort,
     sortedQuery.data,
@@ -579,19 +617,23 @@ export function DataSheetPage() {
         )
         if (label !== undefined) categoryLabels.set(style.id, label)
       }
-      const visibleStyles = blankKey
-        ? styles.filter((style) => {
+      const visibleStyles = blankKey || sort?.numeric
+        ? styles.map((style) => {
             const season = seasonById.get(style.seasonId)
             const row = styleToRow(style, productColumns, {
               seasonLabel: season ? formatSeasonLabel(season) : undefined,
               ownBarcode: ownBarcodeByStyleId.get(style.id) ?? '',
               sabangnetCode: codeByStyle.get(style.id) ?? '',
               brandName: brandById.get(style.brandId)?.name,
+              fieldValue: sheetFieldValue,
               categoryLabel: categoryLabels.get(style.id),
             })
             if (wholeSheet) linkedCodes.display.append(style.brandId, style.id, row.values)
-            return isSheetCellBlank(row, blankKey)
+            return { row, style }
           })
+          .filter(({ row }) => !blankKey || isSheetCellBlank(row, blankKey))
+          .sort((left, right) => sort?.numeric ? compareSheetRows(left.row, right.row, sort) : 0)
+          .map(({ style }) => style)
         : styles
       await downloadStylesExport({
         brandName: singleBrand?.name ?? 'E&J',
@@ -604,6 +646,7 @@ export function DataSheetPage() {
         ),
         seasons,
         categoryLabels,
+        fieldValue: sheetFieldValue,
       })
     } catch (error) {
       setBanner(

@@ -125,6 +125,7 @@ function buildExportGrid(options: {
   seasons: Season[]
   editable: boolean
   categoryLabels?: ReadonlyMap<string, string>
+  fieldValue?: (style: Style, field: BrandField) => string | undefined
 }) {
   const columns = columnsForSheet(options.fields, options.owner)
   if (columns.length === 0) {
@@ -138,6 +139,8 @@ function buildExportGrid(options: {
   const rows = options.styles.map((style) => {
     const season = seasonById.get(style.seasonId)
     const values = columns.map((field) => {
+      const suppliedValue = options.fieldValue?.(style, field)
+      if (suppliedValue !== undefined) return suppliedValue
       if (field.systemKey === 'seasonCode' || field.systemKey === 'seasonId') {
         return season?.code ?? ''
       }
@@ -182,6 +185,8 @@ export async function downloadStylesExport(options: {
   editable?: boolean
   /** style id → 카테고리 트리 연결 경로(` | ` 구분). 없는 M번호는 예전 카테고리 글자를 쓴다. */
   categoryLabels?: ReadonlyMap<string, string>
+  /** 화면 열의 값을 엑셀에도 같은 방식으로 읽는다. undefined는 기존 읽기 방식으로 처리한다. */
+  fieldValue?: (style: Style, field: BrandField) => string | undefined
 }) {
   const editable = options.editable !== false
   const grid = buildExportGrid({
@@ -191,6 +196,7 @@ export async function downloadStylesExport(options: {
     seasons: options.seasons,
     editable,
     categoryLabels: options.categoryLabels,
+    fieldValue: options.fieldValue,
   })
   const columns = columnsForSheet(options.fields, options.owner)
   const workbook = await createProductWorkbook({

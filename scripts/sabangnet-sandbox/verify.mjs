@@ -29,8 +29,10 @@ import { editableLiveProductCode, liveProductEditPath } from '../../src/features
 import { maxLiveProductEditBytes } from './live-product-edit.ts'
 import { liveProductPath } from '../../src/features/sabangnet/live-product-contract.ts'
 import { liveOrderMatrixPath } from '../../src/features/sabangnet/live-order-matrix-contract.ts'
+import { liveOrderLinksPath, parseOrderLinksQuery } from '../../src/features/sabangnet/live-order-links-contract.ts'
 import { liveReadOperations, liveReadsPath } from '../../src/features/sabangnet/live-read-contract.ts'
 import { planLiveReads } from './live-read.ts'
+import { collectLiveOrderLinks } from './live-order-matrix.ts'
 import {
   getSabangnetSendHistoryUrl, parseSabangnetSendHistoryPaste,
   readSabangnetSendHistory, saveSabangnetSendHistory,
@@ -1152,6 +1154,74 @@ test('order matrix middleware rejects body and query parameters and aborts upstr
   assert.equal(tokens, 1)
   assert.equal(orders, 1)
   assert.equal(active.res.listenerCount('close'), 0)
+})
+
+test('order links read exact shop codes, retain differing SKU links, and group only identical order rows', async () => {
+  const match = { SHOP_NM: '예제 몰', SHOP_LOGIN_ID: '예제 판매계정', SHOP_PRD_CD: '0007',
+    CT_SKU_NM: '크림 / M', SB_PRD_CD: '001234', SB_SKU_CD: '0002', CM_SKU_NM: '크림 / L' }
+  const upstream = mockUpstream([Response.json({ access_token: token }), Response.json({
+    data: { page: 1, totalPage: 1, hasNext: false, results: [
+      { ...match, RECEIVER_NM: 'do not forward' }, match, { ...match, SB_SKU_CD: '0003' },
+      { ...match, SB_SKU_CD: null }, { ...match, SHOP_PRD_CD: '007' },
+    ] },
+  })])
+  const handler = sandboxProductMiddleware(() => assert.fail('Sandbox credentials loaded'), 'https',
+    upstream.fetcher, () => liveCredentials)
+  const url = liveOrderLinksPath + '?mallProductCode=0007&startDate=2026-01-01&endDate=2026-01-07'
+  async function request(path, method = 'POST') {
+    const req = { url: path, method, socket: { remoteAddress: '127.0.0.1' },
+      headers: { host: 'localhost:5173', origin: 'https://localhost:5173', 'sec-fetch-site': 'same-origin' } }
+    const res = Object.assign(new EventEmitter(), {
+      writeHead(status) { this.status = status },
+      end(body) { this.body = body },
+    })
+    await handler(req, res, () => assert.fail('Links request delegated'))
+    return res
+  }
+  assert.equal((await request(url + '&mallProductCode=0008')).status, 400)
+  assert.equal((await request(url, 'GET')).status, 405)
+  assert.equal(upstream.requests.length, 0)
+  const res = await request(url)
+  assert.equal(res.status, 200)
+  const result = JSON.parse(res.body)
+  assert.equal(result.status, 'complete')
+  assert.deepEqual(result.rows.map(row => [row.productCode, row.unitCode, row.count]), [
+    ['001234', '0002', 2], ['001234', '0003', 1], ['001234', '', 1],
+  ])
+  assert.equal(result.rows[0].collectedOption, '크림 / M')
+  assert.equal(result.rows[0].confirmedOption, '크림 / L')
+  assert.ok(!res.body.includes('do not forward'))
+  const order = upstream.requests[1]
+  assert.equal(new URL(order.input).pathname, '/v3/sb/order')
+  assert.deepEqual(JSON.parse(order.init.body), {
+    startDate: '20260101', endDate: '20260107', dateSearchCondition: 2, perPage: 1_000,
+    shopPrdCdList: ['0007'], updateOrderStsYn: 'N', page: 1,
+    responseItems: ['SHOP_NM', 'SHOP_LOGIN_ID', 'SHOP_PRD_CD', 'CT_SKU_NM', 'SB_PRD_CD', 'SB_SKU_CD', 'CM_SKU_NM'],
+  })
+})
+
+test('order-link dates reject invalid dates, future days and longer ranges', () => {
+  const now = Date.parse('2026-12-01T15:00:00Z')
+  const query = (startDate, endDate) => new URLSearchParams({ mallProductCode: ' 0007 ', startDate, endDate })
+  assert.equal(parseOrderLinksQuery(query('2026-11-03', '2026-12-02'), now)?.mallProductCode, '0007')
+  for (const invalid of [
+    query('2026-11-02', '2026-12-02'), query('2026-11-03', '2026-12-03'),
+    query('2026-11-31', '2026-12-02'), query('2026-12-02', '2026-11-30'),
+  ]) assert.equal(parseOrderLinksQuery(invalid, now), undefined)
+})
+
+test('order links distinguish a verified empty response from missing keys and later page failures', async () => {
+  const query = { mallProductCode: '0007', startDate: '2026-01-01', endDate: '2026-01-07' }
+  const redact = value => value
+  const empty = await collectLiveOrderLinks(query, async () => emptyOrderMatrixPage(), redact)
+  assert.deepEqual(empty, { status: 'complete', rows: [] })
+  const missing = await collectLiveOrderLinks(query, async () => Response.json({ results: [{ SB_PRD_CD: '001234' }] }), redact)
+  assert.deepEqual(missing, { status: 'partial', rows: [] })
+  const partial = await collectLiveOrderLinks(query, async body => JSON.parse(body).page === 1
+    ? Response.json({ data: { page: 1, hasNext: true, totalPage: 2, results: [{ SHOP_PRD_CD: '0007', SB_PRD_CD: '001234' }] } })
+    : new Response(null, { status: 403 }), redact)
+  assert.equal(partial.status, 'partial')
+  assert.equal(partial.rows[0].productCode, '001234')
 })
 
 const channelPatch = {

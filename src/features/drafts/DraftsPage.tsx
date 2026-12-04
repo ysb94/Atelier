@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { Activity, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Plus } from 'lucide-react'
@@ -78,6 +78,8 @@ const folderViewTabs: FilterTab<FolderView>[] = [
   { value: 'completed', label: '완료 (0)' },
 ]
 
+const normalizeDraftSearch = (value: string) => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ')
+
 function emptyMessage(
   hasAny: boolean,
   myOnly: boolean,
@@ -121,6 +123,7 @@ function CompanyDraftsContent() {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
+  const [search, setSearch] = useState('')
   const [myOnly, setMyOnly] = useState(false)
   const [completedFolderId, setCompletedFolderId] = useState<string | null>(null)
   const [rowOrderFailure, setRowOrderFailure] = useState<{ folderId: string; message: string } | null>(null)
@@ -465,6 +468,29 @@ function CompanyDraftsContent() {
   const editableVisible = useMemo(() => showingCompleted ? [] : visible.filter(draft => canWriteDraft(workAccess.access, draft)),
     [showingCompleted, visible, workAccess.access])
   const specDocumentTemporarySources = useDraftSpecDocumentTemporary(profileId, editableVisible)
+  const searchIndex = useMemo(() => {
+    const byDraft = new Map(visible.map(draft => [draft.id, [draft.nameKo, draft.nameEn, draft.draftNo,
+      draft.draftNo.replaceAll('-', ''),
+    ].map(normalizeDraftSearch)]))
+    for (const record of teamWork.query.data ?? []) {
+      if (record.section !== 'md-quantity') continue
+      const fields = byDraft.get(record.draft_id)
+      if (!fields) continue
+      for (const issued of Object.values(record.issued_style_numbers ?? {})) {
+        if (typeof issued?.number === 'string') fields.push(normalizeDraftSearch(issued.number))
+      }
+    }
+    return byDraft
+  }, [visible, teamWork.query.data])
+  const searchTerm = normalizeDraftSearch(search)
+  const searchResults = useMemo(() => {
+    if (!searchTerm) return visible
+    const compactNumber = /^[a-z]+[- ]\d+$/.test(searchTerm) ? searchTerm.replace(/[- ]/g, '') : searchTerm
+    return visible.filter(draft => searchIndex.get(draft.id)?.some(field => field.includes(searchTerm) || field.includes(compactNumber)))
+  }, [searchIndex, searchTerm, visible])
+  const searchPositions = useMemo(() => new Map(searchResults.map((draft, index) => [draft.id, index])), [searchResults])
+  const searchEmpty = Boolean(!showingCompleted && searchTerm && searchResults.length === 0)
+  const canDragSearchRows = canDragRows && (!searchTerm || searchResults.length > 1)
 
   const loading =
     draftsQuery.isLoading || seasonQueries.loading
@@ -645,10 +671,14 @@ function CompanyDraftsContent() {
         accountId={profileId}
         layout={sheetLayout}
         showRowOrder={Boolean(rowFolderId)}
-        onMoveRow={canDragRows ? (id, target, after) => { void moveDraftPosition(id, target, after) } : undefined}
+        search={search}
+        searchEmpty={searchEmpty}
+        onSearchChange={setSearch}
+        onMoveRow={canDragSearchRows ? (id, target, after) => { void moveDraftPosition(id, target, after) } : undefined}
         label={showingCompleted ? '완료된 기획안 목록' : '기획안 목록'}
         emptyMessage={showingCompleted ? '이 폴더에 완료된 기획안이 없습니다.'
           : loading ? '불러오는 중...'
+          : searchEmpty ? '검색 결과가 없습니다.'
           : visible.length === 0 ? emptyMessage(folderDrafts.length > 0, myOnly, folderFilter, boardFilter, brandScope, ownerScope)
           : undefined}
         folderControls={activeFolder ? <>
@@ -708,26 +738,29 @@ function CompanyDraftsContent() {
               onClick={() => { void visualBoard.query.refetch() }}>Visual 다시 조회</Button>
           </div>}
         </>}
-        renderRows={mode => visible.map(draft => {
+        renderRows={mode => (mode === 'table' ? visible : searchResults).map(draft => {
                 const brand = draft.brandId ? brandById.get(draft.brandId) : undefined
                 const price = priceByDraft.get(draft.id)
                 const position = rowRanks.get(draft.id)
+                const searchPosition = searchPositions.get(draft.id)
                 return (
-                  <DraftSheetRow
-                    key={draft.id}
+                  <Activity key={draft.id} mode={searchPosition === undefined ? 'hidden' : 'visible'}><DraftSheetRow
                     mode={mode}
                     layout={sheetLayout}
                     draft={draft}
                     rowPosition={rowFolderId && (canReorderRows && position && folderRowIds.length > 1
-                      ? <button type="button" className="draft-row-position-handle" draggable={canDragRows} data-draft-order-handle
-                          aria-disabled={!canDragRows}
+                      ? <button type="button" className="draft-row-position-handle" draggable={canDragSearchRows} data-draft-order-handle
+                          aria-disabled={!canDragSearchRows}
                           aria-label={`${draft.draftNo} 순번 ${position}`} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                           title="끌어서 순서 변경 · Alt + 위/아래 방향키"
                           onKeyDown={event => {
                             const after = event.key === 'ArrowDown'
-                            if (!event.altKey || (!after && event.key !== 'ArrowUp')) return
+                            if (!canDragSearchRows || !event.altKey || (!after && event.key !== 'ArrowUp')) return
                             event.preventDefault()
-                            const target = folderRowIds[position - 1 + (after ? 1 : -1)]
+                            const offset = after ? 1 : -1
+                            const target = searchTerm && searchPosition !== undefined
+                              ? searchResults[searchPosition + offset]?.id
+                              : folderRowIds[position - 1 + offset]
                             if (target) void moveDraftPosition(draft.id, target, after)
                           }}>{position}</button>
                       : <span className="tabular-nums" aria-label={`${draft.draftNo} 순번 ${position ?? ''}`}>{position}</span>)}
@@ -919,7 +952,7 @@ function CompanyDraftsContent() {
                         }
                       })
                     }}
-                  />
+                  /></Activity>
                 )
         })}
       />

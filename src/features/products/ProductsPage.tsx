@@ -60,10 +60,13 @@ import {
 import { OWNER_LABEL } from '@/lib/import/fields'
 import { normalizeStyleNo } from '@/lib/import/transform'
 import {
+  LOGISTICS_IMAGE_KEY,
+  PRODUCT_IMAGE_PATH_KEY,
   isImageField,
   pickImageSources,
   resolveProductImageSources,
 } from '@/lib/products/product-image'
+import { productRepresentativeImagePath } from '@/lib/supabase/product-representative-images'
 import {
   fieldValueKey,
   getStyleFieldDisplay,
@@ -273,6 +276,10 @@ function EditableFieldCell({
     : getStyleFieldRaw(style, field, { seasonCode })
   const filled = isFieldFilled(style, field)
   const display = getStyleFieldDisplay(style, field, { seasonCode })
+  const imageSources = isImageField(field) ? pickImageSources(raw, style.styleNo, key, style.values?.[PRODUCT_IMAGE_PATH_KEY]) : []
+  if (productRepresentativeImagePath(imageSources[0])) {
+    return <div className="px-2 py-1"><ProductThumb sources={imageSources} alt={style.styleNo} size={28} /></div>
+  }
 
   function begin() {
     setDraft(raw)
@@ -301,7 +308,7 @@ function EditableFieldCell({
         {isImageField(field) ? (
           <span className="flex items-center gap-2">
             <ProductThumb
-              sources={pickImageSources(raw, style.styleNo, key)}
+              sources={imageSources}
               alt={style.styleNo}
               size={28}
             />
@@ -456,7 +463,7 @@ function styleMatchesSearch(
     style.colors.join(' '),
     seasonCode,
     style.weightG != null ? String(style.weightG) : '',
-    ...Object.values(style.values ?? {}),
+    ...Object.entries(style.values ?? {}).filter(([key]) => key !== LOGISTICS_IMAGE_KEY).map(([, value]) => value),
     ...Object.values(style.customFields ?? {}),
   ]
     .filter(Boolean)
@@ -542,7 +549,8 @@ export function ProductsPage({
   const requestedPreset = lockedOwner ?? parseColumnPreset(searchParams.get('cols'))
   const columnPreset =
     isCompany && !singleCompanyBrand ? 'all' : requestedPreset
-  const emptyFilterKey = searchParams.get('empty')
+  const requestedEmptyFilterKey = searchParams.get('empty')
+  const emptyFilterKey = requestedEmptyFilterKey === LOGISTICS_IMAGE_KEY ? null : requestedEmptyFilterKey
   const pageSize =
     categoryView && !searchParams.has('size')
       ? 20
@@ -649,10 +657,10 @@ export function ProductsPage({
     const map = new Map<string, BrandField[]>()
     if (isCompany) {
       selectedBrands.forEach((item, index) => {
-        map.set(item.id, companyFieldQueries.data[index] ?? [])
+        map.set(item.id, companyFieldQueries.data[index]?.filter(field => field.systemKey !== LOGISTICS_IMAGE_KEY) ?? [])
       })
     } else if (scopedBrand) {
-      map.set(scopedBrand.id, fieldsQuery.data ?? [])
+      map.set(scopedBrand.id, fieldsQuery.data?.filter(field => field.systemKey !== LOGISTICS_IMAGE_KEY) ?? [])
     }
     return map
   }, [

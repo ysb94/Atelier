@@ -1,9 +1,29 @@
 import type { Profile } from '../supabase/profiles'
 import type { PermissionCode, PermissionGrant } from './permissions'
+import { usesDeveloperDelegation } from './developer-delegate'
 
 /** DB와 Edge 전환을 승인한 뒤에만 켠다. 조회 실패를 전환 신호로 사용하지 않는다. */
 export function assignedPermissionsEnabled() {
   return import.meta.env?.VITE_ASSIGNED_PERMISSIONS_ENABLED === 'true'
+}
+
+export function mergeLegacyStoredGrants(
+  profile: Pick<Profile, 'id' | 'status' | 'companyId'>,
+  legacy: readonly PermissionGrant[],
+  stored: readonly PermissionGrant[],
+): PermissionGrant[] {
+  const grants = [...legacy]
+  if (profile.status !== 'active') return grants
+  const delegated = usesDeveloperDelegation(profile)
+  for (const grant of stored) {
+    if (!grant) continue
+    const employeePreview = grant.permission === 'preview.use' && grant.scopeKind === 'company'
+      && Boolean(profile.companyId) && grant.scopeId === profile.companyId
+    if (!delegated && !employeePreview) continue
+    if (!grants.some(existing => existing.permission === grant.permission
+      && existing.scopeKind === grant.scopeKind && existing.scopeId === grant.scopeId)) grants.push(grant)
+  }
+  return grants
 }
 
 /** 이전 DB와 동작하는 동안만 기존 권한을 화면의 공통 형식으로 표현한다. */

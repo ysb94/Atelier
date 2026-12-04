@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { DRAFT_COLOR_PHOTO_ACCEPT, prepareDraftColorPhoto, resolveDraftVisualPhoto } from '@/lib/drafts/color-photo'
 import { draftVisualSaveError, type DraftVisualContent } from '@/lib/supabase/draft-visual-content'
 import type { DraftInformationTemporary } from '@/lib/supabase/draft-information-temporary'
+import { useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 import type { DraftColorRow } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -42,6 +43,7 @@ function DraftVisualImageCard({ name, visualPhoto, revision, colorPhoto, draftRe
   const versionChanged = Boolean(localSelection &&
     (localSelection.revision !== (revision ?? null) || localSelection.draftRevision !== draftRevision))
   const preview = localSelection?.photo ?? shared.src
+  const previewUrl = useProductRepresentativeUrl(preview)
   const showingTemporaryPhoto = !localSelection && shared.temporary
 
   async function chooseImage(file: File) {
@@ -84,7 +86,7 @@ function DraftVisualImageCard({ name, visualPhoto, revision, colorPhoto, draftRe
       className={cn('relative grid aspect-square h-auto w-full place-items-center overflow-hidden rounded-xl bg-muted/35 p-0 disabled:opacity-100',
         localSelection && 'draft-visual-image-pending',
         showingTemporaryPhoto && 'draft-visual-image-temporary')}>
-      {preview ? <img src={preview} alt={`${name} 이미지 미리보기`} className="absolute inset-0 size-full object-contain" />
+      {previewUrl ? <img src={previewUrl} alt={`${name} 이미지 미리보기`} className="absolute inset-0 size-full object-contain" />
         : <ImagePlus size={30} aria-hidden="true" className="text-muted-foreground" />}
     </Button>
     <div className="flex h-full min-w-0 flex-col justify-between gap-3 @[720px]:py-2">

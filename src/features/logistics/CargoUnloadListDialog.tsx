@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
-import { ProductThumb } from '@/components/products/ProductThumb'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -25,6 +24,11 @@ import {
   CARGO_WAREHOUSE_PREVIEW_COLUMNS,
 } from '@/features/logistics/cargo-line-list-columns'
 import type { CargoLineListColumnKey } from '@/features/logistics/cargo-line-list-columns'
+import {
+  LogisticsProductPhoto,
+  type LogisticsProductPhotoMatch,
+  useLogisticsProductPhotos,
+} from '@/features/logistics/logistics-product-photo'
 import {
   getActiveWarehouseInventorySet,
   getCargoInboundTidyRows,
@@ -70,10 +74,6 @@ import { resolveWarehouseTidyShippedOn } from '@/lib/cargo/warehouse-tidy'
 import { buildWarehouseTidyPreviewRows } from '@/lib/cargo/warehouse-tidy-preview'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { normalizeStyleNo } from '@/lib/import/transform'
-import {
-  LOGISTICS_IMAGE_KEY,
-  ruleImageUrls,
-} from '@/lib/products/product-image'
 import { listWarehousePopularProductLabels } from '@/lib/supabase/warehouse-popular-product-labels'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
 import { createLatestReceivedStockLookup } from '@/lib/warehouse/stock'
@@ -174,6 +174,18 @@ function formatTidySavedAt(value: string) {
 function listCell(row: CargoListDisplayRow, key: CargoLineListColumnKey) {
   if (key === 'photo') return ''
   return row.cells[key]
+}
+
+async function waitForCargoPrintPhotos(root: HTMLElement, maxWaitMs = 15_000) {
+  const deadline = performance.now() + maxWaitMs
+  // Give failed images time to render the next source or the placeholder.
+  let readyChecks = 0
+  while (root.isConnected && performance.now() < deadline && readyChecks < 2) {
+    const loading = root.querySelector('.photo-thumb[aria-busy="true"]') ||
+      Array.from(root.querySelectorAll<HTMLImageElement>('td.photo img')).some((image) => !image.complete)
+    readyChecks = loading ? 0 : readyChecks + 1
+    if (readyChecks < 2) await new Promise<void>((resolve) => window.setTimeout(resolve, 80))
+  }
 }
 
 function applyUnloadPrintMode(
@@ -321,18 +333,26 @@ function safeExcelFileName(value: string) {
 export function CargoLinePhoto({
   styleNo,
   name,
+  product,
+  productPending,
+  loading = 'lazy',
   size = 36,
 }: {
   styleNo: string
   name: string
+  product?: LogisticsProductPhotoMatch
+  productPending?: boolean
+  loading?: 'lazy' | 'eager'
   size?: number
 }) {
-  const sources = styleNo ? ruleImageUrls(styleNo, LOGISTICS_IMAGE_KEY) : []
   return (
     <div className="flex items-center justify-center">
-      <ProductThumb
-        sources={sources}
+      <LogisticsProductPhoto
+        styleNo={styleNo}
+        product={product}
+        productPending={productPending}
         alt={name || styleNo || '상품 사진'}
+        loading={loading}
         size={size}
         className="photo-thumb"
       />
@@ -370,6 +390,8 @@ export function CargoUnloadListDialog({
   )
   const [listPersisted, setListPersisted] = useState(false)
   const [savingList, setSavingList] = useState(false)
+  const [preparingPrint, setPreparingPrint] = useState(false)
+  const printRootRef = useRef<HTMLDivElement>(null)
   const [refreshingRequests, setRefreshingRequests] = useState(false)
   const [requestRefreshStatus, setRequestRefreshStatus] = useState<string | null>(null)
   const [listError, setListError] = useState<string | null>(null)
@@ -546,6 +568,8 @@ export function CargoUnloadListDialog({
     [savedData],
   )
   const sourceRows = listSource === 'saved' ? savedRows : liveRows
+  const styleNos = useMemo(() => sourceRows.map((row) => row.cells.styleNo), [sourceRows])
+  const photos = useLogisticsProductPhotos(brandId, 'style_no', styleNos)
   const rows = useMemo(
     () => previewOnly ? [...sourceRows].sort((left, right) => compareCargoListRows(left, right, sort)) : sourceRows,
     [previewOnly, sourceRows, sort],
@@ -715,19 +739,23 @@ export function CargoUnloadListDialog({
   }
 
   async function handlePrint() {
-    if (previewStockUnavailable || loading || popularLabelsLoading || savingList || refreshingRequests || printRows.length === 0) return
+    if (previewStockUnavailable || loading || popularLabelsLoading || savingList || refreshingRequests || preparingPrint || printRows.length === 0) return
     if (!requestNotesReady()) return
-    const saved = await ensureWarehouseListSaved()
-    if (!saved) return
-    applyUnloadPrintMode(
-      printLayout,
-      copy.printClass,
-      copy.printStyleId,
-      copy.printNodeClass,
-    )
-    window.requestAnimationFrame(() =>
-      window.requestAnimationFrame(() => window.print()),
-    )
+    setPreparingPrint(true)
+    try {
+      if (!await ensureWarehouseListSaved()) return
+      const printRoot = printRootRef.current
+      if (!printRoot) return
+      await waitForCargoPrintPhotos(printRoot)
+      if (!printRoot.isConnected) return
+      applyUnloadPrintMode(printLayout, copy.printClass, copy.printStyleId, copy.printNodeClass)
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
+      })
+      if (printRoot.isConnected) window.print()
+    } finally {
+      setPreparingPrint(false)
+    }
   }
 
   async function handleDownloadExcel() {
@@ -743,14 +771,7 @@ export function CargoUnloadListDialog({
         column.key === 'photo' ? '사진 URL' : column.label,
       )
       const body = printRows.map((row) =>
-        listColumns.map((column) => {
-          if (column.key === 'photo') {
-            return (
-              ruleImageUrls(row.cells.styleNo, LOGISTICS_IMAGE_KEY)[0] ?? ''
-            )
-          }
-          return listCell(row, column.key)
-        }),
+        listColumns.map((column) => listCell(row, column.key)),
       )
       const sheet = XLSX.utils.aoa_to_sheet([headers, ...body])
       sheet['!cols'] = listColumns.map(column => ({ wch: column.excelWidth }))
@@ -949,15 +970,15 @@ export function CargoUnloadListDialog({
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={previewStockUnavailable || loading || popularLabelsLoading || savingList || refreshingRequests || printRows.length === 0}
+                disabled={previewStockUnavailable || loading || popularLabelsLoading || savingList || refreshingRequests || preparingPrint || printRows.length === 0}
                 onClick={() => void handlePrint()}
               >
-                {savingList ? (
+                {savingList || preparingPrint ? (
                   <Loader2 className="size-3.5 animate-spin" />
                 ) : (
                   <Printer className="size-3.5" />
                 )}
-                {savingList ? '저장 중...' : previewOnly ? '미리보기 인쇄' : '인쇄'}
+                {savingList ? '저장 중...' : preparingPrint ? '인쇄 준비 중...' : previewOnly ? '미리보기 인쇄' : '인쇄'}
               </Button>
               {purpose === 'warehouse' ? (
                 <Button
@@ -1115,6 +1136,8 @@ export function CargoUnloadListDialog({
                               <CargoLinePhoto
                                 styleNo={row.cells.styleNo}
                                 name={row.cells.name}
+                                product={photos.matches?.get(row.cells.styleNo)}
+                                productPending={photos.pending}
                               />
                             </td>
                           )
@@ -1174,7 +1197,7 @@ export function CargoUnloadListDialog({
           </div>
         </div>
       </div>
-      <div className={`${copy.printNodeClass} hidden`} aria-hidden>
+      <div ref={printRootRef} className={`${copy.printNodeClass} hidden`} aria-hidden>
         {printLayout.pages.map((page, pageIndex) => (
           <section className="print-page" key={`print-page-${page.start}`}>
             <h1>
@@ -1224,6 +1247,9 @@ export function CargoUnloadListDialog({
                               <CargoLinePhoto
                                 styleNo={row.cells.styleNo}
                                 name={row.cells.name}
+                                product={photos.matches?.get(row.cells.styleNo)}
+                                productPending={photos.pending}
+                                loading={preparingPrint ? 'eager' : 'lazy'}
                                 size={printPhotoPx}
                               />
                             ) : (

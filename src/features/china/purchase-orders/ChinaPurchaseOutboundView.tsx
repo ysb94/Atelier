@@ -7,10 +7,13 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
 import { useAuth } from '@/lib/supabase/auth'
+import { productRepresentativeImagePath, useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type ChinaOutboundEditor, type ChinaOutboundProductSettings } from '@/lib/supabase/china-outbound-purchases'
 import { chinaSavedShipmentPreviewHref, chinaShipmentPreviewBrowserIdentity, chinaShipmentPreviewTitle } from '@/lib/workspace/china-shipment-preview-navigation'
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
 import { ChinaPurchaseFactoryFilters } from './ChinaPurchaseFactoryFilters'
+import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
+import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { ChinaShipmentStartDialog } from './ChinaShipmentStartDialog'
 import { ChinaShipmentRegionDirectoryDialog } from './ChinaShipmentRegionDirectoryDialog'
 import { readLocalShipmentRegions, saveLocalShipmentRegions, shipmentRegionDirectoryKey } from './china-outbound-local-shipment-regions'
@@ -144,6 +147,7 @@ function OutboundProductPanel({
   const focusBeforeEdit = useRef<HTMLElement | null>(null)
   const panelId = useId()
   const brands = new Map(data.brands.map(brand => [brand.id, brand]))
+  const companyBrands = useChinaPurchaseBrands()
   const factories = preview ? localFactories : editor?.factories ?? []
   const factoryNames = new Map(factories.map(factory => [factory.id, factory.name]))
   const activeFactoryId = factoryNames.has(factoryFilter) ? factoryFilter : ''
@@ -421,13 +425,14 @@ function OutboundProductPanel({
                 const conflict = status?.kind === 'conflict' || differentRevision
                 const canEdit = (preview || Boolean(editor)) && !saving
                 return <tr key={product.id} className={`border-t border-border${missingRequired ? ' bg-warning/15' : ''}`}>
-                  <td className="px-3 py-2"><span className="china-po china-po-outbound-brand">
+                  <td className="px-3 py-2"><div className="china-po china-po-outbound-brand">
                     {purchaseHasOpenFirstPlanningRound(product) && <span className="china-po-new" role="img" aria-label="신규발주">N</span>}
-                    <span className="china-po-mark" data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code ?? '—'}</span>
-                  </span></td>
+                    <ChinaPurchaseBrandMark brand={brand} companyBrand={companyBrands.get(product.brandId)} />
+                  </div></td>
                   <th scope="row" className="px-3 py-2 text-left">
                     <div className="flex items-center gap-2">
                       <OutboundProductPhoto productId={product.id} imageUrl={product.imageUrl}
+                        representativeImagePath={preview ? undefined : product.representativeImagePath}
                         canLoad={!preview && product.photoAvailable === true} />
                       <span className="font-semibold text-primary">{product.sku}</span>
                     </div>
@@ -545,20 +550,24 @@ function SavedShipmentList({ documents, loading, error, onRefresh }: SavedShipme
 const photoVisibility = new WeakMap<Element, (visible: boolean) => void>()
 let photoObserver: IntersectionObserver | undefined
 
-function OutboundProductPhoto({ productId, imageUrl, canLoad }: {
+type OutboundPhotoProps = {
   productId: string
   imageUrl?: string
+  representativeImagePath?: string
   canLoad: boolean
-}) {
+}
+
+function OutboundProductPhoto({ productId, imageUrl, representativeImagePath, canLoad }: OutboundPhotoProps) {
   const active = useWorkspaceTabActivity()
+  const deferred = representativeImagePath || (!imageUrl && canLoad)
   return <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-muted-foreground">
-    {!imageUrl && canLoad && active
-      ? <DeferredOutboundProductPhoto productId={productId} />
-      : <OutboundPhotoImage imageUrl={imageUrl} />}
+    {deferred && active
+      ? <DeferredOutboundProductPhoto productId={productId} imageUrl={imageUrl} representativeImagePath={representativeImagePath} canLoad={canLoad} />
+      : <OutboundPhotoImage imageUrl={representativeImagePath ? undefined : imageUrl} />}
   </span>
 }
 
-function DeferredOutboundProductPhoto({ productId }: { productId: string }) {
+function DeferredOutboundProductPhoto({ productId, imageUrl, representativeImagePath, canLoad }: OutboundPhotoProps) {
   const anchor = useRef<HTMLSpanElement>(null)
   const [nearby, setNearby] = useState(false)
 
@@ -577,8 +586,28 @@ function DeferredOutboundProductPhoto({ productId }: { productId: string }) {
   }, [])
 
   return <span ref={anchor} className="grid size-full place-items-center">
-    {nearby ? <QueriedOutboundProductPhoto productId={productId} /> : <OutboundPhotoImage />}
+    {nearby
+      ? representativeImagePath
+        ? <RepresentativeOutboundProductPhoto path={representativeImagePath} />
+        : <LegacyOutboundProductPhoto productId={productId} imageUrl={imageUrl} canLoad={canLoad} />
+      : <OutboundPhotoImage />}
   </span>
+}
+
+function RepresentativeOutboundProductPhoto({ path }: { path: string }) {
+  const url = useProductRepresentativeUrl(productRepresentativeImagePath(path))
+  const [failedUrl, setFailedUrl] = useState<string>()
+  if (url && url !== failedUrl) {
+    return <img src={url} alt="" loading="lazy" decoding="async" className="size-full object-cover"
+      onError={() => setFailedUrl(url)} />
+  }
+  return <OutboundPhotoImage />
+}
+
+function LegacyOutboundProductPhoto({ productId, imageUrl, canLoad }: Omit<OutboundPhotoProps, 'representativeImagePath'>) {
+  return imageUrl || !canLoad
+    ? <OutboundPhotoImage imageUrl={imageUrl} />
+    : <QueriedOutboundProductPhoto productId={productId} />
 }
 
 function QueriedOutboundProductPhoto({ productId }: { productId: string }) {
@@ -587,8 +616,9 @@ function QueriedOutboundProductPhoto({ productId }: { productId: string }) {
 }
 
 function OutboundPhotoImage({ imageUrl }: { imageUrl?: string | null }) {
-  return imageUrl
-    ? <img src={imageUrl} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+  const src = useProductRepresentativeUrl(imageUrl)
+  return src
+    ? <img src={src} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
     : <ImageOff aria-hidden="true" className="size-4" />
 }
 

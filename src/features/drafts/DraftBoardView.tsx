@@ -1,5 +1,8 @@
 import { Activity, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { Search, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { FilterTabs, type FilterTab } from '@/components/ui/filter-tabs'
+import { Input } from '@/components/ui/input'
 import { DraftMdOptionsProvider } from './DraftMdTeamCell'
 import { DraftSheetColumnSettings } from './DraftSheetColumnSettings'
 import { DraftSheetTable } from './DraftSheetTable'
@@ -12,11 +15,14 @@ const viewTabs: FilterTab<DraftBoardMode>[] = [
   { value: 'card', label: '카드 보기' },
 ]
 
-export function DraftBoardView({ layout, accountId, label, emptyMessage, folderControls, tableNotice, showRowOrder, onMoveRow, renderRows }: {
+export function DraftBoardView({ layout, accountId, label, emptyMessage, search = '', searchEmpty, onSearchChange, folderControls, tableNotice, showRowOrder, onMoveRow, renderRows }: {
   layout: DraftSheetLayout
   accountId?: string
   label: string
   emptyMessage?: string
+  search?: string
+  searchEmpty?: boolean
+  onSearchChange?: (value: string) => void
   folderControls?: ReactNode
   tableNotice?: ReactNode
   showRowOrder?: boolean
@@ -28,6 +34,7 @@ export function DraftBoardView({ layout, accountId, label, emptyMessage, folderC
   const visibleColumns = layout.filter(column => column.visible).length + Number(Boolean(showRowOrder))
   const draggedRow = useRef<HTMLElement | null>(null)
   const dropRow = useRef<HTMLElement | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
 
   function clearDrop() {
     dropRow.current?.removeAttribute('data-row-drop')
@@ -92,6 +99,17 @@ export function DraftBoardView({ layout, accountId, label, emptyMessage, folderC
 
   return <>
     <div role="group" aria-label="기획안 목록 도구" className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+      {onSearchChange && <div role="search" className="relative w-full min-w-0 sm:w-56 sm:flex-none">
+        <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input ref={searchInput} type="search" aria-label="기획안 제품 검색" placeholder="상품명 · 기획안 번호 · 품번"
+          value={search} onChange={event => onSearchChange(event.target.value)}
+          className="h-8 pl-8 pr-8 text-xs [&::-webkit-search-cancel-button]:appearance-none" />
+        {search && <Button type="button" size="icon" variant="ghost" aria-label="검색어 지우기"
+          className="absolute inset-y-0 right-0 size-8 text-muted-foreground" onClick={() => {
+            onSearchChange('')
+            searchInput.current?.focus()
+          }}><X aria-hidden="true" className="size-4" /></Button>}
+      </div>}
       {folderControls && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">{folderControls}</div>}
       <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
         <FilterTabs size="compact" tabs={viewTabs} value={mode} onChange={setMode} ariaLabel="기획안 보기 방식" />
@@ -113,7 +131,8 @@ export function DraftBoardView({ layout, accountId, label, emptyMessage, folderC
                 <td colSpan={visibleColumns} className="bg-card px-4 py-10 text-center text-sm text-muted-foreground">
                   {emptyMessage}
                 </td>
-              </tr> : renderRows('table')}
+              </tr> : null}
+              {(!emptyMessage || searchEmpty) && renderRows('table')}
             </tbody></DraftMdOptionsProvider>
           </DraftSheetTable>
         </div>

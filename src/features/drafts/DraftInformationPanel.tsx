@@ -32,6 +32,8 @@ import { draftVisualBoardKey } from './use-draft-visual-board'
 import { draftSpecDocumentTemporaryKey } from './use-draft-spec-document-temporary'
 import type { DraftTeamWork } from './use-draft-team-work'
 import { DraftVisualImagePanel } from './DraftVisualImagePanel'
+import { draftCatalogPhotoWritesEnabled, saveDraftCatalogPhoto } from '@/lib/supabase/draft-catalog-photo'
+import { useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 
 const MEASUREMENT_FIELDS = ['size', 'weight'] as const
 const SIZE_FIELDS = [...MEASUREMENT_FIELDS, 'sizeNote'] as const
@@ -101,10 +103,11 @@ function InformationPhoto({ src, name, className, anchor, placeholder }: {
   src?: string | null; name: string; className?: string
   anchor?: RefObject<HTMLDivElement | null>; placeholder?: string
 }) {
+  const photoUrl = useProductRepresentativeUrl(src)
   return (
     <div ref={anchor} className={cn('grid aspect-square place-items-center overflow-hidden rounded-xl border border-border bg-muted/35', className)}>
-      {src
-        ? <img src={src} alt={name} loading="lazy" className="size-full object-contain" />
+      {photoUrl
+        ? <img src={photoUrl} alt={name} loading="lazy" className="size-full object-contain" />
         : <ImagePlus aria-label={placeholder ?? '등록된 사진 없음'} role="img" className="size-7 text-muted-foreground" />}
     </div>
   )
@@ -631,6 +634,7 @@ function VisualHtmlRow({ color, index, visualPhoto, colorPhoto, readOnly, canSav
 }) {
   const name = color.name.trim() || `컬러 ${index + 1}`
   const { src: photo, temporary: showingTemporaryPhoto } = resolveDraftVisualPhoto(visualPhoto, colorPhoto)
+  const photoUrl = useProductRepresentativeUrl(photo)
   const [edit, setEdit] = useState<{ text: string; revision: string | null }>()
   const [codeOpen, setCodeOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -672,8 +676,8 @@ function VisualHtmlRow({ color, index, visualPhoto, colorPhoto, readOnly, canSav
     <div className="self-center text-center">
       <div className={cn('relative grid aspect-square w-full place-items-center overflow-hidden rounded-xl border border-border bg-muted/35 font-semibold',
         showingTemporaryPhoto && 'draft-visual-image-temporary')}>
-        {photo
-          ? <img src={photo} alt={`${name} 컬러 이미지`} loading="lazy" className="size-full object-contain"
+        {photoUrl
+          ? <img src={photoUrl} alt={`${name} 컬러 이미지`} loading="lazy" className="size-full object-contain"
             aria-description={showingTemporaryPhoto ? '컬러에 등록된 임시 이미지' : undefined} />
           : <span aria-hidden="true" className="text-2xl @[560px]:text-5xl">{name[0]}</span>}
       </div>
@@ -810,7 +814,15 @@ export function DraftInformationPanel({
     ])
     removeConfirmedTemporary(temporaryRevision)
     const photo = saved.find(row => row.kind === 'color-photo')
-    if (photo?.kind === 'color-photo') await onSharedPhotoChange({ colorId: photo.entry_key, photo: photo.payload })
+    if (photo?.kind === 'color-photo') {
+      await onSharedPhotoChange({ colorId: photo.entry_key, photo: photo.payload })
+      if (draftCatalogPhotoWritesEnabled && draft.brandId) {
+        await cache.invalidateQueries({ predicate: ({ queryKey: [kind, scope, brands] }) =>
+          (kind === 'styles' || kind === 'styles-page' || kind === 'styles-sorted') &&
+          (scope === draft.brandId || (scope === 'company' && Array.isArray(brands) && brands.includes(draft.brandId))),
+        })
+      }
+    }
     if (changes.some(change => change.kind === 'color-html' || change.kind === 'color-photo')) {
       void cache.invalidateQueries({ queryKey: draftVisualBoardKey(editorId) })
     }
@@ -954,9 +966,16 @@ export function DraftInformationPanel({
         {field === 'image' ? <DraftVisualImagePanel key={`${editorId ?? ''}:${readOnly}`} colors={colors} draftRevision={draft.updatedAt}
           colorPhotos={draft.specs.colorPhotoUrls} visualPhotos={visualRows} readOnly={visualLocked || loadingTemporary}
           workingCopies={temporaryEnabled ? temporary.data : undefined} canSaveTemporary={canSaveTemporary}
-          onSave={(entry_key, { photo, revision, draftRevision }, asTemporary, temporaryRevision) => asTemporary
-            ? saveTemporary('image', entry_key, { image: { source: revision ?? '', text: photo, draftRevision } })
-            : saveVisual([{ kind: 'color-photo', entry_key, payload: photo, revision, draft_revision: draftRevision }], temporaryRevision)} /> : field === 'html' ? (
+          onSave={async (entry_key, { photo, revision, draftRevision }, asTemporary, temporaryRevision) => {
+            if (asTemporary) {
+              await saveTemporary('image', entry_key, { image: { source: revision ?? '', text: photo, draftRevision } })
+              return
+            }
+            const payload = draftCatalogPhotoWritesEnabled
+              ? await saveDraftCatalogPhoto(draft.companyId, draft.id, entry_key, photo)
+              : photo
+            await saveVisual([{ kind: 'color-photo', entry_key, payload, revision, draft_revision: draftRevision }], temporaryRevision)
+          }} /> : field === 'html' ? (
           <div className="border-t border-border">
             {colors.length ? colors.map((color, index) => {
               const photo = visualRows.find(row => row.kind === 'color-photo' && row.entry_key === color.id)

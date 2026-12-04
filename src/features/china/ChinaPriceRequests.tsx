@@ -10,8 +10,10 @@ import { FilterTabs } from '@/components/ui/filter-tabs'
 import { Input } from '@/components/ui/input'
 import { DraftListPhoto, DraftPhoto } from '@/features/drafts/DraftSheetRow'
 import { useRenderWatch } from '@/lib/diagnostics'
+import { isDraftCatalogPhoto } from '@/lib/drafts/color-photo'
 import { sampleElapsedDays } from '@/lib/drafts/sample-work-order'
 import { useAuth } from '@/lib/supabase/auth'
+import { useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 import { draftPriceError, getDraftPricePhoto, type DraftPriceColor, type DraftPriceRequest } from '@/lib/supabase/draft-price-requests'
 import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
 import { cn } from '@/lib/utils'
@@ -65,17 +67,19 @@ function ChinaPriceThumbnail({ requestId, color, linkedPhoto, expanded, previewI
   const thumbnail = useRef<HTMLSpanElement>(null)
   const [visible, setVisible] = useState(false)
   const useRequestPhoto = linkedPhoto === undefined
+  const loadOnVisibility = useRequestPhoto || isDraftCatalogPhoto(linkedPhoto)
   const query = useRequestColorPhoto(requestId, color.id, useRequestPhoto && (visible || expanded))
-  const image = useRequestPhoto ? query.data : linkedPhoto
+  const source = useRequestPhoto ? query.data : linkedPhoto
+  const image = useProductRepresentativeUrl(!loadOnVisibility || visible || expanded ? source : undefined)
   useEffect(() => {
     const element = thumbnail.current
-    if (!element || !useRequestPhoto || visible) return
+    if (!element || !loadOnVisibility || visible) return
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) setVisible(true)
     }, { rootMargin: '96px' })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [useRequestPhoto, visible])
+  }, [loadOnVisibility, visible])
 
   return <Button type="button" variant="outline" size="icon" className="shrink-0 overflow-hidden"
     aria-label={`${color.name} 컬러 사진 크게 보기`} aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? previewId : undefined} onClick={onClick}>
@@ -92,7 +96,7 @@ function ChinaPricePhoto({ requestId, color, linkedPhoto, previewId, anchor, onC
   const preview = useRef<HTMLDialogElement>(null)
   const useRequestPhoto = linkedPhoto === undefined && color.hasPhoto
   const query = useRequestColorPhoto(requestId, color.id, useRequestPhoto)
-  const image = useRequestPhoto ? query.data : linkedPhoto
+  const image = useProductRepresentativeUrl(useRequestPhoto ? query.data : linkedPhoto)
 
   useLayoutEffect(() => {
     const popup = preview.current

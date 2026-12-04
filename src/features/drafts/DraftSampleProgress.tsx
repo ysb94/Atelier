@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useDraftLoading } from './DraftLoading'
 import { Button } from '@/components/ui/button'
 import type { DraftSampleWorkOrder } from '@/lib/types'
-import { hasSampleWorkOrder, sampleElapsedDays, sampleHistoryDay, sampleTripSpanDays, sampleWorkOrderStartDate, wasLegacySampleReceived } from '@/lib/drafts/sample-work-order'
+import { hasSampleWorkOrder, parseLegacySampleTransfer, sampleElapsedDays, sampleHistoryDay, sampleTripSpanDays, sampleWorkOrderStartDate, wasLegacySampleReceived } from '@/lib/drafts/sample-work-order'
 import { CHINA_EXTERNAL_DESTINATION, canReceiveSample, sampleCountry, sampleReadyForNextStage } from '@/lib/drafts/sample-receipt'
 import { colorSampleLabel, sampleOrderLabel } from '@/lib/drafts/sample-registration'
 import { canReceiveColorSample, colorSampleReadyForNextRound, isColorSampleReceived, isLegacyColorSampleRound } from '@/lib/drafts/draft-flow'
@@ -89,11 +89,13 @@ export function DraftSampleProgress({ orders, kind = 'sample', completedColorRou
       const legacy = !order.url?.trim()
       const receivedFromLegacy = legacy && (kind === 'color' ? isColorSampleReceived(order) : wasLegacySampleReceived(order))
       const completedLegacy = legacy && (receivedFromLegacy || Boolean(order.receivedAt) || order.passed)
-      const startDate = completedLegacy ? null : sampleWorkOrderStartDate(order.shippedAt, legacy ? order.legacyTransfer : undefined)
+      const transfer = legacy ? parseLegacySampleTransfer(order.legacyTransfer) : undefined
+      const startDate = completedLegacy && !order.receivedAt ? null
+        : sampleWorkOrderStartDate(order.shippedAt, transfer) ?? transfer?.sourceDate ?? null
+      const startLabel = startDate === order.shippedAt ? '작업지시서 등록' : '마지막 작업지시서 전달'
       const country = sampleCountry(order.originCountry || originCountry)
       const isExternalSample = country.code === CHINA_EXTERNAL_DESTINATION.value
-      const registered = completedLegacy ? null
-        : order.receivedAt ? sampleTripSpanDays(order.shippedAt, order.receivedAt) : sampleElapsedDays(startDate)
+      const registered = order.receivedAt ? sampleTripSpanDays(startDate, order.receivedAt) : sampleElapsedDays(startDate)
       const received = completedLegacy ? null : sampleElapsedDays(order.receivedAt ?? null)
       const current = order.id === latest?.id
       const awaitingChinaDispatch = country.code === 'CN' && !order.shipped && !order.receivedAt
@@ -117,7 +119,7 @@ export function DraftSampleProgress({ orders, kind = 'sample', completedColorRou
                 onClick={() => void downloadPack(pack, label)}>{title}</button>
               : <a href={order.url!} download={order.name} title="작업지시서 내려받기">{title}</a>}
             {registered !== null && <span className={`draft-sample-registered-elapsed${order.receivedAt ? '' : ' is-pending'}`}
-              title={order.receivedAt ? '작업지시서 등록부터 실물 수령까지 걸린 일수' : startDate !== order.shippedAt ? '마지막 작업지시서 전달 후 경과일' : '작업지시서 등록 후 경과일'}>
+              title={order.receivedAt ? `${startLabel}부터 실물 수령까지 걸린 일수` : `${startLabel} 후 경과일`}>
               {`${order.receivedAt ? '' : '+'}${registered} day`}
             </span>}
           </div>

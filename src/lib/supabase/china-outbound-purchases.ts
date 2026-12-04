@@ -29,6 +29,7 @@ export type ChinaOutboundPurchaseProduct = {
   name: string | null
   chineseName?: string | null
   imageUrl: string | null
+  representativeImagePath?: string
   photoAvailable?: boolean
   lookupPending: boolean
   sentAt: string | null

@@ -12,6 +12,7 @@ import { getStyleByStyleNo } from '@/lib/api'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { resolveProductImageSources } from '@/lib/products/product-image'
 import { useAuth } from '@/lib/supabase/auth'
+import { resolveProductRepresentativeUrl, useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 import type { Style } from '@/lib/types'
 import { formatNumber } from '@/lib/utils'
 import { outboundRackLabelPages } from '@/lib/warehouse/outbound-qr'
@@ -70,7 +71,7 @@ function wholeQuantity(value: string) {
   return Number.isSafeInteger(quantity) && quantity > 0 ? quantity : null
 }
 
-async function lookupLabelProduct(brandIds: string[], styleNo: string) {
+async function lookupLabelProduct(brandIds: string[], styleNo: string, accountId: string) {
   const pattern = styleNo.replace(/[\\%_*]/g, '\\$&')
   const candidates = await Promise.all(brandIds.map(brandId => getStyleByStyleNo(brandId, pattern)))
   const matches = candidates.filter((style): style is Style =>
@@ -79,8 +80,10 @@ async function lookupLabelProduct(brandIds: string[], styleNo: string) {
   const style = matches.length === 1 ? matches[0] : null
   if (style) {
     for (const source of resolveProductImageSources(style)) {
+      const url = await resolveProductRepresentativeUrl(source, accountId)
+      if (!url) continue
       const image = new Image()
-      image.src = source
+      image.src = url
       try {
         await image.decode()
         return { style, photo: source, ambiguous: false }
@@ -90,6 +93,11 @@ async function lookupLabelProduct(brandIds: string[], styleNo: string) {
     }
   }
   return { style, photo: null, ambiguous: matches.length > 1 }
+}
+
+function CartonLabelPhoto({ photo, item }: Pick<CartonLabel, 'photo' | 'item'>) {
+  const url = useProductRepresentativeUrl(photo)
+  return <div className="carton-label-photo">{url && <img src={url} alt={item + ' 대표 사진'} />}</div>
 }
 
 function getLabelRowState(row: LabelRow, product?: Awaited<ReturnType<typeof lookupLabelProduct>>) {
@@ -134,7 +142,7 @@ function CartonLabelSheet({ labels }: { labels: (CartonLabel | null)[] }) {
               <div className="carton-label-row carton-label-image">
                 <span>IMAGE</span>
                 <div className="carton-label-visual">
-                  <div className="carton-label-photo">{label.photo && <img src={label.photo} alt={label.item + ' 대표 사진'} />}</div>
+                  <CartonLabelPhoto photo={label.photo} item={label.item} />
                   <strong className="carton-label-sku" style={{ '--carton-sku-length': Math.max(1, label.styleNo.length) } as CSSProperties}>{label.styleNo}</strong>
                 </div>
               </div>
@@ -181,7 +189,7 @@ function BoxLabelingForm({ userId }: { userId: string }) {
   const productQueries = useQueries({
     queries: rows.map((row, index) => ({
       queryKey: ['warehouse-box-label-product', userId, row.id, row.requestedStyleNo, brandIdsByRow[index]],
-      queryFn: () => lookupLabelProduct(brandIdsByRow[index], row.requestedStyleNo),
+      queryFn: () => lookupLabelProduct(brandIdsByRow[index], row.requestedStyleNo, userId),
       enabled: active && canLookup[index] && Boolean(row.requestedStyleNo),
       retry: false,
     })),

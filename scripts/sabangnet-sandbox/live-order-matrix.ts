@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { LiveOrderMatrixResult, LiveOrderMatrixRow } from '../../src/features/sabangnet/live-order-matrix-contract.ts'
+import type { LiveOrderLink, LiveOrderLinksQuery, LiveOrderLinksResult } from '../../src/features/sabangnet/live-order-links-contract.ts'
 import { isLiveProductCode } from '../../src/features/sabangnet/live-product-contract.ts'
 import { record } from './live-product-edit.ts'
 
@@ -78,6 +79,86 @@ function orderRow(value: unknown): LiveOrderMatrixRow | undefined {
 }
 
 type FetchPage = (body: string) => Promise<Response>
+
+const linkFields = ['SHOP_NM', 'SHOP_LOGIN_ID', 'SHOP_PRD_CD', 'CT_SKU_NM', 'SB_PRD_CD', 'SB_SKU_CD', 'CM_SKU_NM']
+const maxLinkPages = 10
+
+export async function collectLiveOrderLinks(
+  query: LiveOrderLinksQuery,
+  request: FetchPage,
+  redact: (value: string) => string,
+  signal?: AbortSignal,
+): Promise<LiveOrderLinksResult> {
+  const rows = new Map<string, LiveOrderLink>()
+  const filters = {
+    startDate: query.startDate.replaceAll('-', ''), endDate: query.endDate.replaceAll('-', ''),
+    dateSearchCondition: 2, perPage, shopPrdCdList: [query.mallProductCode],
+    updateOrderStsYn: 'N', responseItems: linkFields,
+  }
+  let totalPages: number | undefined
+  let totalCount: number | undefined
+  let previousPage: unknown[] | undefined
+  let missingMatchKey = false
+  const incomplete = (page: number, error: 'authentication' | 'permission' | 'lookup'): LiveOrderLinksResult =>
+    page === 1 ? { error } : { status: 'partial', rows: [...rows.values()] }
+
+  for (let page = 1; page <= maxLinkPages; page++) {
+    try {
+      signal?.throwIfAborted()
+      if (page > 1) await delay(250, undefined, { signal })
+      const response = await request(JSON.stringify({ ...filters, page }))
+      if (response.status === 401 || response.status === 403 || response.status === 429) {
+        await response.body?.cancel().catch(() => undefined)
+        return incomplete(page, response.status === 401 ? 'authentication' : response.status === 403 ? 'permission' : 'lookup')
+      }
+      const payload: unknown = await response.json()
+      signal?.throwIfAborted()
+      const code = responseProductCode(record(payload)?.code)
+      if (code === '401' || code === '403') return incomplete(page, code === '401' ? 'authentication' : 'permission')
+      const parsed = parseOrderPage(response.status, payload, page)
+      if (!parsed || (totalPages !== undefined && parsed.totalPages !== undefined && totalPages !== parsed.totalPages)
+        || (totalCount !== undefined && parsed.totalCount !== undefined && totalCount !== parsed.totalCount)
+        || (!parsed.pageVerified && previousPage && JSON.stringify(parsed.rows) === JSON.stringify(previousPage))) {
+        return incomplete(page, 'lookup')
+      }
+      previousPage = parsed.rows
+      totalPages ??= parsed.totalPages
+      totalCount ??= parsed.totalCount
+      if (totalPages !== undefined && parsed.hasNext !== (page < totalPages)) return incomplete(page, 'lookup')
+      for (const value of parsed.rows) {
+        const row = record(value)
+        const mallProductCode = responseProductCode(row?.SHOP_PRD_CD ?? row?.shopPrdCd)?.trim()
+        if (!mallProductCode) missingMatchKey = true
+        if (mallProductCode !== query.mallProductCode) continue
+        const field = (value: unknown) => responseProductCode(value)?.trim() ?? ''
+        const link = {
+          shopName: field(row?.SHOP_NM ?? row?.shopNm),
+          shopAccount: field(row?.SHOP_LOGIN_ID ?? row?.shopLoginId),
+          collectedOption: field(row?.CT_SKU_NM ?? row?.ctSkuNm),
+          productCode: field(row?.SB_PRD_CD ?? row?.sbPrdCd),
+          unitCode: field(row?.SB_SKU_CD ?? row?.sbSkuCd),
+          confirmedOption: field(row?.CM_SKU_NM ?? row?.cmSkuNm),
+        }
+        const key = JSON.stringify(link)
+        const existing = rows.get(key)
+        if (existing) existing.count++
+        else rows.set(key, {
+          shopName: redact(link.shopName),
+          shopAccount: redact(link.shopAccount),
+          collectedOption: redact(link.collectedOption),
+          productCode: redact(link.productCode),
+          unitCode: redact(link.unitCode),
+          confirmedOption: redact(link.confirmedOption),
+          count: 1,
+        })
+      }
+      if (!parsed.hasNext) return { status: missingMatchKey ? 'partial' : 'complete', rows: [...rows.values()] }
+    } catch {
+      return incomplete(page, 'lookup')
+    }
+  }
+  return incomplete(maxLinkPages + 1, 'lookup')
+}
 
 export async function collectLiveOrderMatrix(
   now: number,

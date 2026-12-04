@@ -1,5 +1,5 @@
 import { useBasicWorkAccess, canWriteProductField } from '@/lib/supabase/basic-work-access'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import {
@@ -34,7 +34,8 @@ import {
   isSabangnetCodeField,
   sabangnetCodeByStyleId,
 } from '@/lib/codes/sabangnet-style-codes'
-import { isImageField, pickImageSources } from '@/lib/products/product-image'
+import { LOGISTICS_IMAGE_KEY, PRODUCT_IMAGE_PATH_KEY, isImageField, pickImageSources } from '@/lib/products/product-image'
+import { productRepresentativeImagePath } from '@/lib/supabase/product-representative-images'
 import {
   hasCategoryTree,
   styleCategoryFieldLabel,
@@ -130,9 +131,12 @@ function ProductImagePreview({
   sources: string[]
   alt: string
 }) {
-  const [currentUrl, setCurrentUrl] = useState<string | null>(
-    sources[0] ?? null,
-  )
+  const source = sources[0]
+  const [loaded, setLoaded] = useState<{ source: string | undefined; url: string | null }>()
+  const onSourceChange = useCallback((url: string | null) => setLoaded({ source, url }), [source])
+  const managed = Boolean(productRepresentativeImagePath(source))
+  const loadedUrl = loaded?.source === source ? loaded?.url : null
+  const currentUrl = managed || (loadedUrl && sources.includes(loadedUrl)) ? loadedUrl : source
 
   return (
     <div className="space-y-2">
@@ -143,19 +147,19 @@ function ProductImagePreview({
           rel="noreferrer"
           className="block break-all text-xs text-primary underline-offset-2 hover:underline"
         >
-          {currentUrl}
+          {managed ? '이미지 크게 보기' : currentUrl}
         </a>
-      ) : (
+      ) : !managed ? (
         <p className="text-xs text-muted-foreground">
           표시할 이미지 주소가 없습니다.
         </p>
-      )}
+      ) : null}
       <ProductThumb
         sources={sources}
         alt={alt}
         size={200}
         className="object-contain"
-        onCurrentSourceChange={setCurrentUrl}
+        onCurrentSourceChange={onSourceChange}
       />
     </div>
   )
@@ -168,6 +172,12 @@ function componentSummary(
   return components
     .map((c) => `${c.styleNo}${c.qty > 1 ? `×${c.qty}` : ''}`)
     .join(' + ')
+}
+
+function styleListsForBrand(brandId: string) {
+  return ({ queryKey: [domain, scope, brands] }: { queryKey: readonly unknown[] }) =>
+    (domain === 'styles' || domain === 'styles-page' || domain === 'styles-sorted') &&
+    (scope === brandId || (scope === 'company' && Array.isArray(brands) && brands.includes(brandId)))
 }
 
 function ProductNameEditor({ style, canEdit }: { style: Style; canEdit: boolean }) {
@@ -198,9 +208,7 @@ function ProductNameEditor({ style, canEdit }: { style: Style; canEdit: boolean 
               styles?.map((row) => row.id === style.id ? { ...row, name: updated.name } : row),
           )
           await queryClient.invalidateQueries({
-            predicate: ({ queryKey: [domain, scope, brands] }) =>
-              (domain === 'styles' || domain === 'styles-page' || domain === 'styles-sorted') &&
-              (scope === style.brandId || (scope === 'company' && Array.isArray(brands) && brands.includes(style.brandId))),
+            predicate: styleListsForBrand(style.brandId),
           })
         }, { writeOutcome: 'committed' })
         trace.done({ writeOutcome: 'committed' })
@@ -341,7 +349,7 @@ export function ProductDetailDrawer() {
   })
 
   const styles = stylesQuery.data ?? emptyList()
-  const fields = fieldsQuery.data ?? emptyList()
+  const fields = useMemo(() => fieldsQuery.data?.filter(field => field.systemKey !== LOGISTICS_IMAGE_KEY) ?? emptyList<BrandField>(), [fieldsQuery.data])
   const seasons = seasonsQuery.data ?? emptyList()
   const ownCodes = codesQuery.data ?? emptyList()
   const assignments = assignmentsQuery.data ?? emptyList()
@@ -418,10 +426,7 @@ export function ProductDetailDrawer() {
     },
     onSuccess: async (updated) => {
       setSaveError(null)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['styles', brandId] }),
-        queryClient.invalidateQueries({ queryKey: ['styles-page', brandId] }),
-      ])
+      await queryClient.invalidateQueries({ predicate: styleListsForBrand(updated.brandId) })
       if (updated.styleNo !== decodedParam) {
         navigate(
           `${detailBasePath}/${encodeURIComponent(updated.styleNo)}${listQuery}`,
@@ -639,6 +644,9 @@ export function ProductDetailDrawer() {
                           const value = sabangnetLinked
                             ? sabangnetCode
                             : draftValue(field)
+                          const imageSources = isImageField(field)
+                            ? pickImageSources(value, style.styleNo, key, style.values?.[PRODUCT_IMAGE_PATH_KEY]) : []
+                          const managedImage = Boolean(productRepresentativeImagePath(imageSources[0]))
 
                           return (
                             <label key={field.id} className="block space-y-1.5">
@@ -675,14 +683,11 @@ export function ProductDetailDrawer() {
                               ) : isImageField(field) ? (
                                 <>
                                   <ProductImagePreview
-                                    sources={pickImageSources(
-                                      value,
-                                      style.styleNo,
-                                      key,
-                                    )}
+                                    key={`${style.id}:${field.id}`}
+                                    sources={imageSources}
                                     alt={`${style.styleNo} ${field.label}`}
                                   />
-                                  <Input
+                                  {!managedImage && <Input
                                     type="url"
                                     value={value}
                                     disabled={!canWriteProductField(workAccess.access,field) || saveMutation.isPending}
@@ -691,7 +696,7 @@ export function ProductDetailDrawer() {
                                       setDraft(field, e.target.value)
                                     }
                                     onBlur={() => saveField(field)}
-                                  />
+                                  />}
                                 </>
                               ) : field.type === 'season' ||
                               field.systemKey === 'seasonCode' ||

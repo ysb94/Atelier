@@ -19,6 +19,7 @@ import {
   type BrandFormValues,
 } from '@/features/brands/BrandFormDialog'
 import { BrandStoreError, deleteBrand, updateBrand } from '@/lib/api'
+import { refreshBrandProfilesAfterSave } from '@/lib/query/brand-profile-cache'
 
 export function BrandSettingsPage() {
   const { brand } = useBrand()
@@ -27,17 +28,12 @@ export function BrandSettingsPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
-  const invalidateBrands = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['brands'] })
-    await queryClient.invalidateQueries({ queryKey: ['brand'] })
-  }
-
   const saveMutation = useMutation({
     mutationFn: (values: BrandFormValues) => updateBrand(brand.id, values),
     onSuccess: async (updated) => {
       setFormError(null)
       setDialogOpen(false)
-      await invalidateBrands()
+      await refreshBrandProfilesAfterSave(queryClient)
       if (updated.slug !== brand.slug) {
         navigate(`/settings/brand?brand=${encodeURIComponent(updated.slug)}`, {
           replace: true,
@@ -58,7 +54,7 @@ export function BrandSettingsPage() {
   const deleteMutation = useMutation({
     mutationFn: () => deleteBrand(brand.id),
     onSuccess: async () => {
-      await invalidateBrands()
+      await refreshBrandProfilesAfterSave(queryClient)
       navigate('/', { replace: true })
     },
   })

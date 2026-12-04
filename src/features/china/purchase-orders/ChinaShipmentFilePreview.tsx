@@ -9,15 +9,19 @@ import { useRenderWatch } from '@/lib/diagnostics'
 import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { chinaOutboundPurchasePhotoKey, chinaOutboundPurchaseProductsKey, getChinaOutboundPurchasePhoto } from '@/lib/supabase/china-outbound-purchases'
 import { formatPurchaseQuantity, purchaseIsOverdue, purchaseOpenQuantity, purchaseShortDate, type ChinaPurchaseBrand, type ChinaPurchaseData } from './china-purchase-model'
+import { ChinaPurchaseBrandFace, ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
+import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { purchasePreviewDate } from './china-purchase-preview-state'
 import { purchaseCatalogMatches } from './china-purchase-factory-filter'
 import { useChinaOutboundCatalog, useChinaOutboundFactories } from './use-china-outbound-catalog'
 import { ChinaShipmentOutputPreviewDialog, type ShipmentOutputMode } from './ChinaShipmentOutputPreviewDialog'
 import { ChinaShipmentIssuedBoxes } from './ChinaShipmentIssuedBoxes'
+import { ChinaShipmentDeliveryNote } from './ChinaShipmentDeliveryNote'
+import { shipmentLineLinks, summarizeShipmentDelivery } from './china-shipment-delivery-summary'
 import { commitShipmentDocument } from './china-shipment-document-storage'
-import { SHIPMENT_LABEL_BATCH_LIMIT, validLabelImageUrl, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
+import { SHIPMENT_LABEL_BATCH_LIMIT, getShipmentManualUnitPrices, validLabelImageUrl, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentManualUnitPrices, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
 import { printShipmentLabels } from './ChinaShipmentLabelPrint'
-import { indexOutputItems, issuedShipmentBatches, outputPage, packingPage, shipmentBoxKey, shipmentPackKey, SHIPMENT_OUTPUT_PAGE_SIZE, SHIPMENT_PACKING_PAGE_SIZE, type ShipmentBoxMerges, type ShipmentBoxRef, type ShipmentOutputModel, type ShipmentSdRange } from './china-shipment-output-boxes'
+import { indexOutputItems, issuedShipmentBatches, outputPage, packingPage, shipmentBoxKey, shipmentPackKey, SHIPMENT_OUTPUT_PAGE_SIZE, SHIPMENT_PACKING_PAGE_SIZE, type ShipmentBoxRef, type ShipmentOutputModel, type ShipmentSdRange } from './china-shipment-output-boxes'
 import './china-purchase-orders.css'
 import './china-shipment-file-preview.css'
 
@@ -74,28 +78,6 @@ function lineTotals(line: Line) {
   }), remaining, complete }
 }
 
-function shipmentLineLinks(merges: ShipmentBoxMerges) {
-  const neighbors = new Map<string, Set<string>>()
-  for (const [first, ...rest] of merges) {
-    const connections = neighbors.get(first.productId) ?? new Set<string>()
-    neighbors.set(first.productId, connections)
-    for (const ref of rest) {
-      const other = neighbors.get(ref.productId) ?? new Set<string>()
-      other.add(first.productId)
-      neighbors.set(ref.productId, other)
-      connections.add(ref.productId)
-    }
-  }
-  const links = new Map<string, ReadonlySet<string>>()
-  for (const id of neighbors.keys()) {
-    if (links.has(id)) continue
-    const linked = new Set([id])
-    for (const connected of linked) neighbors.get(connected)?.forEach(neighbor => linked.add(neighbor))
-    for (const connected of linked) links.set(connected, linked)
-  }
-  return links
-}
-
 function labelBatch(model: ShipmentOutputModel, detailsByLine: ReadonlyMap<string, IssueLabelDetails>) {
   if (model.boxCount > BigInt(SHIPMENT_LABEL_BATCH_LIMIT)) throw new Error('한 번에 1,000박스까지 발행할 수 있습니다.')
   const boxes: (ShipmentLabelItem & { lineId: string })[][] = []
@@ -109,10 +91,6 @@ function labelBatch(model: ShipmentOutputModel, detailsByLine: ReadonlyMap<strin
     }
   }
   return boxes
-}
-
-function BrandMark({ brand }: { brand?: ChinaPurchaseBrand }) {
-  return <span className="china-po-mark" data-tone={brand?.tone ?? 'neutral'} title={brand?.name}>{brand?.code ?? '—'}</span>
 }
 
 function ProductPhoto({ sku, imageUrl }: { sku: string; imageUrl?: string }) {
@@ -263,6 +241,16 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   useRenderWatch('ChinaShipmentFilePreview')
   const queryClient = useQueryClient()
   const active = useWorkspaceTabActivity()
+  const [deliveryNoteOpen, setDeliveryNoteOpen] = useState(false)
+  const [deliveryQuantities, setDeliveryQuantities] = useState<Readonly<Record<string, string>>>({})
+  const [manualUnitPrices, setManualUnitPrices] = useState(() => getShipmentManualUnitPrices(document))
+  const deliveryNoteButtonId = useId()
+  const restoreDeliveryFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!active || deliveryNoteOpen || !restoreDeliveryFocus.current) return
+    restoreDeliveryFocus.current = false
+    window.document.getElementById(deliveryNoteButtonId)?.focus({ preventScroll: true })
+  }, [active, deliveryNoteButtonId, deliveryNoteOpen])
   const canFinishIssue = useRef(false)
   useLayoutEffect(() => {
     canFinishIssue.current = active
@@ -289,6 +277,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const [manualName, setManualName] = useState<string | null>(null)
   const manualEntryCell = useRef<HTMLTableCellElement>(null)
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
+  const companyBrands = useChinaPurchaseBrands()
   const products = useMemo(() => new Map(data.products.map(product => [product.id, product])), [data.products])
   const productsByNameAndSku = useMemo(() => new Map(data.products.map(product => [JSON.stringify([product.sku, product.name]), product])), [data.products])
   const issuedBatches = useMemo(() => issuedShipmentBatches(currentDocument), [currentDocument])
@@ -439,14 +428,17 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     void outboundFactories.refetch()
   }
 
-  async function persist(action: ShipmentDocumentAction): Promise<ShipmentDocument | null> {
+  async function persist(action: ShipmentDocumentAction, unitPrices: ShipmentManualUnitPrices = manualUnitPrices): Promise<ShipmentDocument | null> {
     if (commitLock.current) return null
     commitLock.current = true
     setBusy(true)
     setFeedback(undefined)
     try {
-      const saved = await commitShipmentDocument(storageScope, { ...currentDocument, draft: { lines, merges: outputModel.validMerges } }, action)
+      const saved = await commitShipmentDocument(storageScope, {
+        ...currentDocument, draft: { lines, merges: outputModel.validMerges, manualUnitPrices: unitPrices },
+      }, action)
       setCurrentDocument(saved)
+      setManualUnitPrices(getShipmentManualUnitPrices(saved))
       setLines(saved.draft.lines)
       setMerges(saved.draft.merges)
       setSelected(new Map())
@@ -558,17 +550,20 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     },
   }
 
-  return <section className="china-po shipment-file-preview" aria-label="출고 파일 미리보기">
+  return <>
+    <section className="china-po shipment-file-preview" aria-label="출고 파일 미리보기" hidden={deliveryNoteOpen}>
     <header className="shipment-file-header">
       <div className="china-po-brands" role="group" aria-label="브랜드">
         {[allBrands, ...data.brands].map(item => <Button key={item.id} type="button" variant="ghost" className="china-po-brand"
-          data-tone={item.tone} aria-label={item.name} aria-pressed={brand === item.id} onClick={() => setBrand(item.id)}>{item.code}</Button>)}
+          data-tone={item.tone} aria-label={item.name} aria-pressed={brand === item.id} onClick={() => setBrand(item.id)}>
+          <ChinaPurchaseBrandFace code={item.code} companyBrand={item.id === 'all' ? undefined : companyBrands.get(item.id)} />
+        </Button>)}
       </div>
       <div className="shipment-file-heading">
         <h2 title={createdOn ? `작성일 ${purchaseShortDate(createdOn)}` : undefined}>
           납품서 No_ <time dateTime={shippedOn}>{purchaseShortDate(shippedOn)}</time> [{shipmentRegion}]
         </h2>
-        <Button type="button" size="sm" variant="outline" disabled>납품서 바로가기</Button>
+        <Button id={deliveryNoteButtonId} type="button" size="sm" variant="outline" onClick={() => setDeliveryNoteOpen(true)}>납품서 바로가기</Button>
       </div>
       <Button type="button" size="sm" className="shipment-file-save" disabled={locked} onClick={() => void persist({ type: 'save' })}>
         <Save aria-hidden="true" />{busy ? '저장 중' : '저장'}
@@ -601,7 +596,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               <th scope="col">남은수량</th><th scope="col">+60</th>
             </tr></thead>
             <tbody>{visible.map(({ product, remaining, overdue, isNew }) => <tr key={product.id}>
-              <td><BrandMark brand={brands.get(product.brandId)} /></td>
+              <td><ChinaPurchaseBrandMark brand={brands.get(product.brandId)} companyBrand={companyBrands.get(product.brandId)} /></td>
               <td>{isNew && <span className="china-po-new" role="img" aria-label="신규발주">N</span>}</td>
               <th scope="row"><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th><td className="shipment-file-name">{product.name}</td>
               <td><input type="checkbox" checked={catalogLines.has(product.id)}
@@ -663,7 +658,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                   {row.packs.map((pack, index) => <tr key={pack.perBox.toString()} className="shipment-file-issued-row">
                     {index === 0 && <>
                       <td rowSpan={rowSpan}><Lock className="shipment-file-issued-lock" aria-hidden="true" /></td>
-                      <td rowSpan={rowSpan}>{product && <BrandMark brand={brands.get(product.brandId)} />}</td>
+                      <td rowSpan={rowSpan}>{product && <ChinaPurchaseBrandMark brand={brands.get(product.brandId)} companyBrand={companyBrands.get(product.brandId)} />}</td>
                       <td rowSpan={rowSpan}>{row.sku && <ProductPhoto sku={row.sku} imageUrl={product?.imageUrl} />}</td>
                       <th scope="row" rowSpan={rowSpan} className="shipment-file-name">{row.name}</th>
                       <td rowSpan={rowSpan} className="shipment-file-divider">{row.quantity.toLocaleString('ko-KR')}</td>
@@ -693,7 +688,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                 <tr>
                   <td rowSpan={rowSpan}><button type="button" aria-label={`${itemLabel} 빼기`}
                     onClick={() => removeLine(productId)}><Trash2 size={12} aria-hidden="true" /></button></td>
-                  <td rowSpan={rowSpan}>{product && <BrandMark brand={brands.get(product.brandId)} />}</td>
+                  <td rowSpan={rowSpan}>{product && <ChinaPurchaseBrandMark brand={brands.get(product.brandId)} companyBrand={companyBrands.get(product.brandId)} />}</td>
                   {product ? <>
                     <th scope="row" rowSpan={rowSpan}><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th>
                     <td className="shipment-file-name" rowSpan={rowSpan}>{name}</td>
@@ -742,7 +737,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         <p className="shipment-file-note">SD는 발행 전 예상 번호입니다.</p>
       </section>
     </div>
-    {outputMode && <WorkspaceTabOverlay>
+    {!deliveryNoteOpen && outputMode && <WorkspaceTabOverlay>
       <ChinaShipmentOutputPreviewDialog model={issueLines.size ? issueModel : outputModel} busy={busy || printing}
         mode={outputMode} onModeChange={setOutputMode} canPreviewDraft={canPreviewDraft}
         hasIssuedSummary={hasIssuedSummary} onClose={() => setOutputMode(null)}
@@ -795,5 +790,17 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
           </Button>
         </div>} />
     </WorkspaceTabOverlay>}
-  </section>
+    </section>
+    {deliveryNoteOpen && <ChinaShipmentDeliveryNote shipmentRegion={shipmentRegion} shippedOn={shippedOn} brands={data.brands}
+      summary={summarizeShipmentDelivery({ document: { boxes: currentDocument.boxes, draft: { lines, merges } }, data, outputItems, outputModel })}
+      initialDeliveryQuantities={deliveryQuantities}
+      initialManualUnitPrices={manualUnitPrices} canEditManualPrices={!currentDocument.finalizedAt} saving={busy || printing}
+      saveFeedback={feedback} onSaveManualPrices={prices => { void persist({ type: 'save' }, prices) }}
+      onBack={(quantities, prices) => {
+        setDeliveryQuantities(quantities)
+        setManualUnitPrices(prices)
+        restoreDeliveryFocus.current = true
+        setDeliveryNoteOpen(false)
+      }} />}
+  </>
 }

@@ -11,7 +11,12 @@ export type ShipmentDraftLine = ShipmentPack & {
   additionalPacks?: readonly ShipmentPack[]
   secondPack?: ShipmentPack
 }
-export type ShipmentDraft = { lines: readonly ShipmentDraftLine[]; merges: ShipmentBoxMerges }
+export type ShipmentManualUnitPrices = Readonly<Record<string, number>>
+export type ShipmentDraft = {
+  lines: readonly ShipmentDraftLine[]
+  merges: ShipmentBoxMerges
+  manualUnitPrices?: ShipmentManualUnitPrices
+}
 export type ShipmentDocumentDetails = { fileId: string; shipmentRegion: string; shippedOn: string; createdOn: string }
 export type ShipmentStorageScope = { companyId: string; accountId: string }
 export type ShipmentLabelItem = {
@@ -21,6 +26,7 @@ export type ShipmentLabelItem = {
   factory?: ShipmentFactory
   imageUrl?: string
   shipmentQuantity?: string
+  manualProductId?: string
 }
 export type ShipmentIssuedBox = {
   id: string; sd: number; factory?: ShipmentFactory; items: readonly ShipmentLabelItem[]; issuedAt: string
@@ -34,6 +40,7 @@ export type ShipmentHistoryEntry = {
   factory?: ShipmentFactory
   before?: readonly ShipmentIssuedBox[]
   after?: readonly ShipmentIssuedBox[]
+  manualUnitPrices?: ShipmentManualUnitPrices
 }
 export type ShipmentDocument = ShipmentDocumentDetails & {
   revision: number
@@ -81,6 +88,56 @@ function validFactory(value: ShipmentFactory | undefined): value is ShipmentFact
 
 function isPositiveInteger(value: number) {
   return Number.isSafeInteger(value) && value > 0
+}
+
+function validManualUnitPrice(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER
+}
+
+export function parseShipmentManualUnitPrice(value: string) {
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) return undefined
+  const price = Number(value)
+  return validManualUnitPrice(price) ? price : undefined
+}
+
+export const shipmentManualProductKey = (productId: string) => JSON.stringify(['draft', productId])
+
+export function shipmentManualLabelKey(item: Pick<ShipmentLabelItem, 'sku' | 'name' | 'manualProductId'>) {
+  if (item.sku !== undefined) return undefined
+  return validText(item.manualProductId)
+    ? shipmentManualProductKey(item.manualProductId)
+    : JSON.stringify(['unmatched', null, item.name])
+}
+
+function manualUnitPricesFor(
+  document: Pick<ShipmentDocument, 'draft' | 'boxes'>,
+  prices: ShipmentManualUnitPrices | undefined,
+  strict = false,
+): ShipmentManualUnitPrices {
+  const entries = Object.entries(prices ?? {})
+  if (!entries.length) return {}
+  const allowed = new Set(document.draft.lines
+    .filter(line => line.manualName !== undefined && line.catalogProductId === undefined)
+    .map(line => shipmentManualProductKey(line.productId)))
+  for (const box of document.boxes) {
+    for (const item of box.items) {
+      const key = shipmentManualLabelKey(item)
+      if (key !== undefined) allowed.add(key)
+    }
+  }
+  return Object.fromEntries(entries.filter(([key, price]) => {
+    if (!allowed.has(key)) return false
+    if (validManualUnitPrice(price)) return true
+    if (strict) throw new Error('직접등록 품목의 단가는 0 이상의 숫자로 입력해 주세요.')
+    return false
+  }))
+}
+
+export function getShipmentManualUnitPrices(document: Pick<ShipmentDocument, 'draft' | 'boxes' | 'finalizedAt' | 'history'>) {
+  const prices = document.finalizedAt
+    ? document.history.find(entry => entry.kind === 'finalize')?.manualUnitPrices
+    : document.draft.manualUnitPrices
+  return manualUnitPricesFor(document, prices)
 }
 
 function parseQuantity(value: string) {
@@ -153,7 +210,7 @@ function sameLabelProduct(left: ShipmentLabelItem, right: ShipmentLabelItem) {
   return sku || otherSku ? Boolean(sku && sku === otherSku) : left.name.trim() === right.name.trim()
 }
 
-function correctBoxItems(box: ShipmentIssuedBox, action: Extract<ShipmentDocumentAction, { type: 'correct' }>) {
+function correctBoxItems(box: ShipmentIssuedBox, action: Extract<ShipmentDocumentAction, { type: 'correct' }>, newId: () => string) {
   const items = copyItems(action.items)
   const sources = action.sourceItemIndexes
   if (sources) {
@@ -169,10 +226,15 @@ function correctBoxItems(box: ShipmentIssuedBox, action: Extract<ShipmentDocumen
       ? (sourceIndex == null ? [] : [box.items[sourceIndex]])
       : box.items.filter(previous => sameLabelProduct(previous, item))
     const source = matches.length === 1 && sameLabelProduct(matches[0], item) ? matches[0] : undefined
-    if (!source) return item
+    const manualProductId = sku === undefined
+      ? sources && source ? source.manualProductId : `manual:${newId()}`
+      : undefined
+    const identity = manualProductId ? { manualProductId } : {}
+    if (!source) return { ...item, ...identity }
     const factory = source.factory ?? box.factory
     return {
       ...item,
+      ...identity,
       ...(factory && { factory }),
       ...(source.imageUrl && { imageUrl: source.imageUrl }),
       ...(source.shipmentQuantity && { shipmentQuantity: source.shipmentQuantity }),
@@ -249,6 +311,8 @@ function issueBoxes(draft: ShipmentDraft, lines: Map<string, ShipmentDraftLine>,
       return {
         ...item,
         shipmentQuantity: item.shipmentQuantity ?? line.quantity,
+        ...(line.manualName !== undefined && line.catalogProductId === undefined && item.sku === undefined
+          && { manualProductId: lineId }),
       }
     })
     const key = boxSignature(quantities)
@@ -278,6 +342,7 @@ export function applyShipmentDocumentAction(
     throw new Error('교체한 라벨을 확인한 뒤 계속해 주세요.')
   }
   const savedDraft = current.finalizedAt ? current.draft : draft
+  const priceEdits = savedDraft.manualUnitPrices ?? current.draft.manualUnitPrices
   const lines = validateDraft(savedDraft)
   const next = { ...current, revision: current.revision + 1, updatedAt: at, draft: structuredClone(savedDraft) }
   const addHistory = (entry: Omit<ShipmentHistoryEntry, 'id' | 'at'>) => {
@@ -286,7 +351,7 @@ export function applyShipmentDocumentAction(
 
   switch (action.type) {
     case 'save':
-      return next
+      break
     case 'issue': {
       const { labels, remainingDraft } = issueBoxes(savedDraft, lines, action)
       const added = labels.map((items, index) => ({
@@ -306,7 +371,7 @@ export function applyShipmentDocumentAction(
     }
     case 'correct': {
       const old = boxAt(current.boxes, action.sd)
-      const items = correctBoxItems(old, action)
+      const items = correctBoxItems(old, action, newId)
       const { factory, ...original } = old
       const updated = { ...original, ...(factory && items.every(item => item.factory?.id === factory.id) && { factory }), items }
       next.boxes = current.boxes.map(box => box.id === old.id ? updated : box)
@@ -341,11 +406,21 @@ export function applyShipmentDocumentAction(
         throw new Error('발행된 상자 번호가 1번부터 연속인지 확인해 주세요.')
       }
       next.finalizedAt = at
-      addHistory({ kind: 'finalize', sds: current.boxes.map(box => box.sd) })
+      const manualUnitPrices = manualUnitPricesFor(next, priceEdits, true)
+      next.draft = { lines: [], merges: [] }
+      addHistory({
+        kind: 'finalize', sds: current.boxes.map(box => box.sd),
+        ...(Object.keys(manualUnitPrices).length > 0 && { manualUnitPrices }),
+      })
       break
     }
     default:
       throw new Error('납품서 작업을 확인해 주세요.')
+  }
+  if (!next.finalizedAt) {
+    const manualUnitPrices = manualUnitPricesFor(next, priceEdits, true)
+    const { lines, merges } = next.draft
+    next.draft = { lines, merges, ...(Object.keys(manualUnitPrices).length > 0 && { manualUnitPrices }) }
   }
   return next
 }

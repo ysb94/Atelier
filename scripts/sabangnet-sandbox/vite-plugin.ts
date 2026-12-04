@@ -38,7 +38,8 @@ import { sandboxClaimResponseItems, sandboxOrderResponseItems } from './response
 import { liveReadsPath, type LiveReadItem, type LiveReadsResult } from '../../src/features/sabangnet/live-read-contract.ts'
 import { liveReadResponse, planLiveReads } from './live-read.ts'
 import { liveOrderMatrixPath, type LiveOrderMatrixResult } from '../../src/features/sabangnet/live-order-matrix-contract.ts'
-import { collectLiveOrderMatrix, responseProductCode } from './live-order-matrix.ts'
+import { collectLiveOrderLinks, collectLiveOrderMatrix, responseProductCode } from './live-order-matrix.ts'
+import { liveOrderLinksPath, parseOrderLinksQuery, type LiveOrderLinksResult } from '../../src/features/sabangnet/live-order-links-contract.ts'
 import {
   editableLiveProductCode,
   liveProductEditPath,
@@ -594,6 +595,32 @@ export async function readLiveReads(
   return { results }
 }
 
+async function liveOrderReader(
+  credentials: Credentials | undefined,
+  fetcher: typeof fetch,
+  date: number,
+  signal?: AbortSignal,
+) {
+  if (!credentials) return { error: 'not_configured' } as const
+  const session = await getAccessToken(credentials, 'live', fetcher, () => date, signal)
+  if (signal?.aborted) return { error: 'lookup' } as const
+  if (!session) return { error: 'authentication' } as const
+  const headers = {
+    Authorization: 'Bearer ' + session.accessToken,
+    'X-Svc-Acnt-Id': credentials.serviceAccountId,
+    'Content-Type': 'application/json',
+  }
+  const redact = createRedactor(credentials, session, false)
+  const request = (body: string) => {
+    const timeout = AbortSignal.timeout(outputTimeoutMs)
+    return fetcher(liveOrigin + '/v3/sb/order', {
+      method: 'POST', headers, body, cache: 'no-store', redirect: 'error',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+  }
+  return { request, redact }
+}
+
 export async function readLiveOrderMatrix(
   credentials: Credentials | undefined,
   fetcher: typeof fetch = globalThis.fetch,
@@ -601,24 +628,10 @@ export async function readLiveOrderMatrix(
   signal?: AbortSignal,
   wait?: (ms: number, signal?: AbortSignal) => Promise<void>,
 ): Promise<LiveOrderMatrixResult> {
-  if (!credentials) return { error: 'not_configured' }
   const date = now()
-  const session = await getAccessToken(credentials, 'live', fetcher, () => date, signal)
-  if (signal?.aborted) return { error: 'lookup' }
-  if (!session) return { error: 'authentication' }
-  const headers = {
-    Authorization: 'Bearer ' + session.accessToken,
-    'X-Svc-Acnt-Id': credentials.serviceAccountId,
-    'Content-Type': 'application/json',
-  }
-  const redact = createRedactor(credentials, session, false)
-  return collectLiveOrderMatrix(date, (body) => {
-    const timeout = AbortSignal.timeout(outputTimeoutMs)
-    return fetcher(liveOrigin + '/v3/sb/order', {
-      method: 'POST', headers, body, cache: 'no-store', redirect: 'error',
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    })
-  }, redact, signal, wait)
+  const reader = await liveOrderReader(credentials, fetcher, date, signal)
+  if (reader.error) return { error: reader.error }
+  return collectLiveOrderMatrix(date, reader.request, reader.redact, signal, wait)
 }
 
 function liveChannelApi(credentials: Credentials, accessToken: string, fetcher: typeof fetch) {
@@ -693,7 +706,7 @@ function writeResult(
   res: ServerResponse,
   status: number,
   result: SandboxProductResult | SandboxExamplesResult | LiveProductResult | LiveReadsResult | LiveProductEditResult
-    | LiveOrderMatrixResult | LiveChannelMallsResult | LiveChannelDescriptionResult,
+    | LiveOrderMatrixResult | LiveOrderLinksResult | LiveChannelMallsResult | LiveChannelDescriptionResult,
 ) {
   if (res.destroyed) return
   res.writeHead(status, {
@@ -730,7 +743,7 @@ export function sandboxProductMiddleware(
     const path = req.url?.split('?', 1)[0]
     if (path !== sandboxProductPath && path !== sandboxExamplesPath && path !== liveProductPath
       && path !== liveReadsPath && path !== liveProductEditPath && path !== liveOrderMatrixPath
-      && path !== liveChannelMallsPath && path !== liveChannelDescriptionPath) return next()
+      && path !== liveOrderLinksPath && path !== liveChannelMallsPath && path !== liveChannelDescriptionPath) return next()
     const {
       host, origin, 'sec-fetch-site': fetchSite, 'content-length': length,
       'transfer-encoding': encoding, 'content-type': contentType, 'content-encoding': contentEncoding,
@@ -742,7 +755,7 @@ export function sandboxProductMiddleware(
     }
     const isChannelEdit = path === liveChannelDescriptionPath
     const hasJsonBody = path === liveProductEditPath || isChannelEdit
-    if (req.method !== 'POST' || (path !== liveProductPath && path !== liveReadsPath && req.url !== path)
+    if (req.method !== 'POST' || (path !== liveProductPath && path !== liveReadsPath && path !== liveOrderLinksPath && req.url !== path)
       || encoding || (!hasJsonBody && length && length !== '0')) {
       return writeResult(res, 405, errorResult('unavailable'))
     }
@@ -765,13 +778,22 @@ export function sandboxProductMiddleware(
     if (pending) return writeResult(res, 409, errorResult('busy'))
     pending = true
     try {
-      if (path === liveOrderMatrixPath) {
+      if (path === liveOrderMatrixPath || path === liveOrderLinksPath) {
         const abort = new AbortController()
         const disconnect = () => abort.abort()
         res.once('close', disconnect)
         try {
           if (res.destroyed || req.aborted) return
-          const result = await readLiveOrderMatrix(loadLive(), fetcher, Date.now, abort.signal)
+          let result: LiveOrderMatrixResult | LiveOrderLinksResult
+          if (path === liveOrderLinksPath) {
+            const date = Date.now()
+            const query = parseOrderLinksQuery(new URLSearchParams(req.url?.slice(path.length + 1)), date)
+            if (!query) return writeResult(res, 400, { error: 'invalid_input' })
+            const reader = await liveOrderReader(loadLive(), fetcher ?? globalThis.fetch, date, abort.signal)
+            result = reader.error ? { error: reader.error } : await collectLiveOrderLinks(query, reader.request, reader.redact, abort.signal)
+          } else {
+            result = await readLiveOrderMatrix(loadLive(), fetcher, Date.now, abort.signal)
+          }
           const error = 'error' in result ? result.error : undefined
           const status = error === 'not_configured' ? 503 : error === 'permission' ? 403 : error ? 502 : 200
           return writeResult(res, status, result)
