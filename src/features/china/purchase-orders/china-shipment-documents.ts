@@ -16,7 +16,7 @@ export type ShipmentDocumentDetails = { fileId: string; shipmentRegion: string; 
 export type ShipmentStorageScope = { companyId: string; accountId: string }
 export type ShipmentLabelItem = { sku?: string; name: string; quantity: number }
 export type ShipmentIssuedBox = {
-  id: string; sd: number; factory: ShipmentFactory; items: readonly ShipmentLabelItem[]; issuedAt: string
+  id: string; sd: number; factory?: ShipmentFactory; items: readonly ShipmentLabelItem[]; issuedAt: string
 }
 export type ShipmentPendingLabelChange = { kind: 'correction' | 'replace'; sd: number; previousSd?: number }
 export type ShipmentHistoryEntry = {
@@ -39,7 +39,7 @@ export type ShipmentDocument = ShipmentDocumentDetails & {
 }
 export type ShipmentDocumentAction =
   | { type: 'save' }
-  | { type: 'issue'; factory: ShipmentFactory; consumeLineIds: readonly string[];
+  | { type: 'issue'; consumeLineIds: readonly string[];
       boxes: readonly (readonly (ShipmentLabelItem & { lineId: string })[])[] }
   | { type: 'reprint'; sds: readonly number[] }
   | { type: 'correct'; sd: number; items: readonly ShipmentLabelItem[] }
@@ -133,18 +133,18 @@ function addQuantity(quantities: Map<string, bigint>, id: string, quantity: bigi
 }
 
 function issueBoxes(draft: ShipmentDraft, lines: Map<string, ShipmentDraftLine>,
-  { factory, consumeLineIds, boxes }: Extract<ShipmentDocumentAction, { type: 'issue' }>,
+  { consumeLineIds, boxes }: Extract<ShipmentDocumentAction, { type: 'issue' }>,
 ) {
-  if (!validFactory(factory) || !Array.isArray(consumeLineIds) || !consumeLineIds.length
+  if (!Array.isArray(consumeLineIds) || !consumeLineIds.length
     || !Array.isArray(boxes) || !boxes.length || boxes.length > SHIPMENT_LABEL_BATCH_LIMIT) {
-    throw new Error('공장과 발행할 상자를 확인해 주세요. 한 번에 상자 1,000개까지 발행할 수 있습니다.')
+    throw new Error('발행할 품목과 상자를 확인해 주세요. 한 번에 상자 1,000개까지 발행할 수 있습니다.')
   }
   const selected = new Set(consumeLineIds)
   if (selected.size !== consumeLineIds.length) throw new Error('발행할 품목이 중복되었습니다.')
   const packs = new Map<string, { lineId: string; quantity: bigint; count: bigint; merged: bigint }>()
   for (const id of selected) {
     const line = lines.get(id)
-    if (!line || line.factory?.id !== factory.id) throw new Error('선택한 공장에 배정된 품목만 발행할 수 있습니다.')
+    if (!line) throw new Error('발행할 품목을 찾을 수 없습니다.')
     const quantity = parseQuantity(line.quantity)
     let packed = 0n
     const extraPacks = line.additionalPacks ?? (line.secondPack ? [line.secondPack] : [])
@@ -227,11 +227,11 @@ export function applyShipmentDocumentAction(
     case 'issue': {
       const { labels, remainingDraft } = issueBoxes(savedDraft, lines, action)
       const added = labels.map((items, index) => ({
-        id: newId(), sd: current.boxes.length + index + 1, factory: { ...action.factory }, items, issuedAt: at,
+        id: newId(), sd: current.boxes.length + index + 1, items, issuedAt: at,
       }))
       next.boxes = [...current.boxes, ...added]
       next.draft = structuredClone(remainingDraft)
-      addHistory({ kind: 'issue', factory: action.factory, sds: added.map(box => box.sd), after: added })
+      addHistory({ kind: 'issue', sds: added.map(box => box.sd), after: added })
       break
     }
     case 'reprint': {
@@ -246,7 +246,7 @@ export function applyShipmentDocumentAction(
       const updated = { ...old, items: copyItems(action.items) }
       next.boxes = current.boxes.map(box => box.id === old.id ? updated : box)
       next.pendingLabelChange = { kind: 'correction', sd: old.sd }
-      addHistory({ kind: 'correction', factory: old.factory, sds: [old.sd], before: [old], after: [updated] })
+      addHistory({ kind: 'correction', ...(old.factory && { factory: old.factory }), sds: [old.sd], before: [old], after: [updated] })
       break
     }
     case 'exclude': {
@@ -255,13 +255,13 @@ export function applyShipmentDocumentAction(
       const remaining = current.boxes.filter(box => box.id !== tail.id)
       if (old.id === tail.id) {
         next.boxes = remaining
-        addHistory({ kind: 'exclude', factory: old.factory, sds: [old.sd], before: [old] })
+        addHistory({ kind: 'exclude', ...(old.factory && { factory: old.factory }), sds: [old.sd], before: [old] })
         break
       }
       const moved = { ...tail, sd: old.sd }
       next.boxes = remaining.map(box => box.id === old.id ? moved : box)
       next.pendingLabelChange = { kind: 'replace', sd: old.sd, previousSd: tail.sd }
-      addHistory({ kind: 'replace', factory: tail.factory, sds: [old.sd, tail.sd], before: [old, tail], after: [moved] })
+      addHistory({ kind: 'replace', ...(tail.factory && { factory: tail.factory }), sds: [old.sd, tail.sd], before: [old, tail], after: [moved] })
       break
     }
     case 'confirm':

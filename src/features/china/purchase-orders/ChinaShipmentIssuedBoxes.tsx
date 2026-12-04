@@ -162,7 +162,7 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
     {hasBoxes && <ul className="divide-y divide-border">
       {orderedBoxes.map(box => <li key={box.id} className="grid gap-2 py-3 text-sm sm:grid-cols-[1fr_auto]">
         <div>
-          <p className="mb-1 font-medium"><span className="tabular-nums">SD {box.sd}</span> · {box.factory.name}</p>
+          <p className="mb-1 font-medium"><span className="tabular-nums">SD {box.sd}</span>{box.factory && ` · ${box.factory.name}`}</p>
           <ItemList items={box.items} />
           <time className="text-xs text-muted-foreground" dateTime={box.issuedAt}>{clock.format(new Date(box.issuedAt))}</time>
         </div>
@@ -197,7 +197,7 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
                 aria-label={label} className="space-y-2 rounded-md border border-border bg-card p-2.5">
                 <h4 className="font-medium">{label}</h4>
                 {boxes?.length ? boxes.map(box => <div key={box.id}>
-                  <p>SD {box.sd} · {box.factory.name}</p>
+                  <p>SD {box.sd}{box.factory && ` · ${box.factory.name}`}</p>
                   <ItemList items={box.items} />
                 </div>) : <p className="text-muted-foreground">해당 박스 없음</p>}
               </section>)}
@@ -213,7 +213,7 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
       locked={locked} onClose={() => setDialog(null)}>
       {stale && <p role="alert" className="text-danger">목록이 바뀌었습니다. 창을 닫고 최신 내용을 확인해 주세요.</p>}
       {dialog.kind === 'correct' && selected && <>
-        <p>{selected.factory.name}</p>
+        {selected.factory && <p>{selected.factory.name}</p>}
         {dialog.items.map((item, index) => <div key={item.key} className="grid gap-2 sm:grid-cols-[1fr_2fr_7rem_auto]">
           <label>품번<Input value={item.sku} disabled={locked || stale} onChange={event => changeItem(item.key, { sku: event.target.value })} /></label>
           <label>품목명<Input value={item.name} disabled={locked || stale} onChange={event => changeItem(item.key, { name: event.target.value })} /></label>
@@ -227,9 +227,9 @@ export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onA
           onClick={() => setDialog({ ...dialog, items: [...dialog.items, { key: crypto.randomUUID(), sku: '', name: '', quantity: '' }] })}>품목 추가</Button>
       </>}
       {dialog.kind === 'exclude' && selected && <>
-        <div className="rounded-lg bg-muted p-3"><p className="font-medium">제외할 SD {selected.sd} · {selected.factory.name}</p><ItemList items={selected.items} /></div>
+        <div className="rounded-lg bg-muted p-3"><p className="font-medium">제외할 SD {selected.sd}{selected.factory && ` · ${selected.factory.name}`}</p><ItemList items={selected.items} /></div>
         {replacement && <div className="rounded-lg bg-muted p-3">
-          <p className="font-medium">SD {replacement.sd} → SD {selected.sd} · {replacement.factory.name}</p>
+          <p className="font-medium">SD {replacement.sd} → SD {selected.sd}{replacement.factory && ` · ${replacement.factory.name}`}</p>
           <ItemList items={replacement.items} />
           <p className="mt-1">보정된 번호의 라벨을 인쇄합니다.</p>
         </div>}

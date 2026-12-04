@@ -51,14 +51,18 @@ try {
     const line = (productId, assignedFactory, perBox, boxCount, quantity) => ({ productId, factory: assignedFactory, perBox, boxCount, quantity })
     const a = line('a', factory, '3', '2', '8')
     a.secondPack = { perBox: '2', boxCount: '1' }
-    const b = line('b', factory, '4', '1', '4')
+    const b = { ...line('b', otherFactory, '4', '1', '4'), catalogProductId: 'shared-sku' }
+    a.catalogProductId = 'shared-sku'
     const c = line('c', otherFactory, '2', '2', '4')
+    const d = { productId: 'manual:d', manualName: '직접 등록 견본', perBox: '1', boxCount: '1', quantity: '1' }
     const ref = (productId, packIndex = 0, offset = 0n) => ({ productId, packIndex, offset })
-    const merge = [ref('a'), ref('b')]
+    const merge = [ref('a'), ref('b'), ref(d.productId)]
     const otherMerge = [ref('c'), ref('c', 0, 1n)]
-    const draft = { lines: [a, b, c], merges: [merge, otherMerge] }
+    const draft = { lines: [a, b, c, d], merges: [merge, otherMerge] }
     const item = (lineId, quantity) => ({ lineId, name: lineId, sku: 'SKU-' + lineId, quantity })
-    const issue = { type: 'issue', factory, consumeLineIds: ['a', 'b'], boxes: [[item('a', 3), item('b', 4)], [item('a', 3)], [item('a', 2)]] }
+    const manual = { lineId: d.productId, name: d.manualName, quantity: 1 }
+    const issue = { type: 'issue', consumeLineIds: ['a', 'b', d.productId],
+      boxes: [[item('a', 3), item('b', 4), manual], [item('a', 3)], [item('a', 2)]] }
     const at = '2026-12-04T03:04:05.000Z'
     let sequence = 0
     const context = { at, newId: () => 'record-' + (++sequence) }
@@ -73,22 +77,24 @@ try {
     expectError(() => act(initial, { type: 'finalize' }), /상자/)
     expectError(() => act(saved, issue, { ...draft, lines: [a, a, c] }), /중복/)
     expectError(() => act(saved, { ...issue, consumeLineIds: ['a', 'a'] }), /중복/)
-    expectError(() => act(saved, { ...issue, consumeLineIds: ['a', 'missing'] }), /배정/)
-    expectError(() => act(saved, { ...issue, consumeLineIds: ['a', 'c'] }), /배정/)
+    expectError(() => act(saved, { ...issue, consumeLineIds: ['a', 'missing'] }), /품목을 찾을 수 없습니다/)
+    expectError(() => act(saved, { ...issue, consumeLineIds: ['a', 'c'] }), /발행하지 않는/)
     expectError(() => act(saved, { ...issue, boxes: Array(1001).fill(issue.boxes[0]) }), /1,000/)
     expectError(() => act(saved, { ...issue, boxes: issue.boxes.slice(1) }), /라벨 수/)
     expectError(() => act(saved, issue, { ...draft, merges: [[ref('a'), ref('c')]] }), /발행하지 않는/)
     expectError(() => act(saved, issue, { ...draft, merges: [[ref('a', 0, 2n), ref('b')]] }), /번호/)
-    expectError(() => act(saved, { ...issue, boxes: [[item('a', 4), item('b', 4)], [item('a', 2)], [item('a', 2)]] }), /실제 포장/)
+    expectError(() => act(saved, { ...issue, boxes: [[item('a', 4), item('b', 4), manual], [item('a', 2)], [item('a', 2)]] }), /실제 포장/)
     expectError(() => act(saved, { ...issue, boxes: [[item('c', 3), item('b', 4)], ...issue.boxes.slice(1)] }), /없는 상품/)
-    expectError(() => act(saved, issue, { ...draft, lines: [{ ...a, quantity: '9' }, b, c] }), /출고 수량/)
-    expectError(() => act(saved, issue, { ...draft, lines: [{ ...a, perBox: '1e1' }, b, c] }), /양의 정수/)
+    expectError(() => act(saved, issue, { ...draft, lines: [{ ...a, quantity: '9' }, b, c, d] }), /출고 수량/)
+    expectError(() => act(saved, issue, { ...draft, lines: [{ ...a, perBox: '1e1' }, b, c, d] }), /양의 정수/)
     const issued = act(saved, issue)
     if (issued.boxes.length !== 3 || issued.draft.lines[0].productId !== 'c' || issued.draft.merges[0][1].offset !== 1n)
-      throw Error('Issuing another factory changed retained draft')
-    if ('lineId' in issued.boxes[0].items[0]) throw Error('Draft line ID leaked into label snapshot')
+      throw Error('Issuing selected rows changed retained draft')
+    if (issued.boxes.some(box => 'factory' in box) || 'factory' in issued.history.at(-1)
+      || 'lineId' in issued.boxes[0].items[0] || issued.boxes[0].items[2].name !== d.manualName)
+      throw Error('Mixed issue stored factory or line metadata or lost the manual item')
     expectError(() => act(issued, { type: 'finalize' }), /작성 중/)
-    const more = act(issued, { type: 'issue', factory: otherFactory, consumeLineIds: ['c'], boxes: [[item('c', 2), item('c', 2)]] })
+    const more = act(issued, { type: 'issue', consumeLineIds: ['c'], boxes: [[item('c', 2), item('c', 2)]] })
     if (more.boxes.at(-1).sd !== 4 || more.draft.lines.length || more.draft.merges.length) throw Error('Append invariant failed')
     expectError(() => act(more, { type: 'correct', sd: 1, items: [item('a', 0)] }), /수량/)
     const corrected = act(more, { type: 'correct', sd: 1, items: [{ name: '정정 품목', quantity: 2 }] })
@@ -105,7 +111,7 @@ try {
     const replacedConfirmed = act(replaced, { type: 'confirm' })
     const excluded = act(replacedConfirmed, { type: 'exclude', sd: 3 })
     if (excluded.pendingLabelChange || excluded.history.at(-1).kind !== 'exclude') throw Error('Direct tail exclusion requires no pending label')
-    const nextIssue = act(excluded, { type: 'issue', factory, consumeLineIds: ['new'], boxes: [[item('new', 3)]] },
+    const nextIssue = act(excluded, { type: 'issue', consumeLineIds: ['new'], boxes: [[item('new', 3)]] },
       { lines: [line('new', factory, '3', '1', '3')], merges: [] })
     if (nextIssue.boxes.at(-1).sd !== 3 || nextIssue.boxes.at(-1).id === more.boxes[2].id)
       throw Error('A reused SD must have a newly issued physical ID')
@@ -114,6 +120,10 @@ try {
     expectError(() => act(finalized, { type: 'reprint', sds: [1, 1] }), /상자 번호/)
     expectError(() => act(finalized, { type: 'reprint', sds: [3] }), /상자 번호/)
     const finalReprint = act(finalized, { type: 'reprint', sds: [2, 1] })
+    if (finalReprint.history.some(entry => 'factory' in entry)) throw Error('Factory metadata was added to a new label event')
+    const legacy = { ...finalized, boxes: finalized.boxes.map(box => ({ ...box, factory })) }
+    if (act(legacy, { type: 'reprint', sds: [2] }).history.at(-1).after[0].factory.name !== factory.name)
+      throw Error('Legacy factory metadata was lost on reprint')
     return { events: finalReprint.history.map(event => event.kind), physical: finalReprint.boxes.map(({ id }) => id),
       originallyIssued: [more.boxes[0].id, more.boxes[3].id], printed: finalReprint.history.at(-1).after.map(box => box.sd) }
   })
@@ -165,7 +175,7 @@ try {
     const stored = await fixture.getShipmentDocument(scope, details.fileId)
     const label = (quantity) => ({ lineId: 'p', name: '연결 품목', quantity })
     return fixture.commitShipmentDocument(scope, { ...stored, shipmentRegion: 'changed', boxes: [], history: [], finalizedAt: 'forged' }, {
-      type: 'issue', factory: { id: 'a', name: '함께' }, consumeLineIds: ['p'], boxes: [[label(2)], [label(1)]],
+      type: 'issue', consumeLineIds: ['p'], boxes: [[label(2)], [label(1)]],
     })
   }, { scope, details })
   assert.equal(committed.shipmentRegion, details.shipmentRegion)

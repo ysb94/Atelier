@@ -36,7 +36,7 @@ export async function printShipmentLabels(details: ShipmentDocumentDetails, boxe
       label.className = 'shipment-box-label'
       label.append(
         textElement('h1', 'SD-' + box.sd),
-        textElement('p', box.factory.name),
+        ...(box.factory ? [textElement('p', box.factory.name)] : []),
         textElement('p', `${details.shippedOn} · ${details.shipmentRegion}`),
         textElement('p', '총수량 ' + quantities.format(box.items.reduce((sum, item) => sum + BigInt(item.quantity), 0n)) + '개'),
       )

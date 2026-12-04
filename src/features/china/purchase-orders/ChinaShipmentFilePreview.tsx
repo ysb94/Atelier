@@ -252,7 +252,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   factories: readonly ShipmentFactory[]
 }) {
   const [brand, setBrand] = useState('all')
-  const [factory, setFactory] = useState('')
+  const [factoryFilter, setFactoryFilter] = useState('')
   const [search, setSearch] = useState('')
   const [currentDocument, setCurrentDocument] = useState(document)
   const [lines, setLines] = useState(document.draft.lines)
@@ -273,7 +273,6 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const products = useMemo(() => new Map(data.products.map(product => [product.id, product])), [data.products])
   const productsByNameAndSku = useMemo(() => new Map(data.products.map(product => [JSON.stringify([product.sku, product.name]), product])), [data.products])
   const issuedBatches = useMemo(() => issuedShipmentBatches(currentDocument), [currentDocument])
-  const activeFactory = factories.find(candidate => candidate.id === factory)
   const locked = busy || printing || Boolean(currentDocument.finalizedAt)
   const orders = useMemo(() => data.products.flatMap(product => {
     let remaining = 0
@@ -288,7 +287,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   }), [data.products])
   const query = search.trim().toLocaleLowerCase()
   const visible = orders.filter(({ product }) => (brand === 'all' || product.brandId === brand)
-    && (!factory || product.factoryIds?.includes(factory))
+    && (!factoryFilter || product.factoryIds?.includes(factoryFilter))
     && (!query || [product.sku, product.name].some(value => value.toLocaleLowerCase().includes(query))))
   const totals = useMemo(() => lines.flatMap(line => {
     const product = line.manualName === undefined ? products.get(line.catalogProductId ?? line.productId) : undefined
@@ -296,57 +295,43 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     if (name === undefined) return []
     return [{ line, product, name, ...lineTotals(line) }]
   }), [lines, products])
-  const draftMerges = useMemo(() => {
-    const assignments = new Map(lines.map(line => [line.productId, line.factory?.id]))
-    return merges.filter(group => {
-      const first = assignments.get(group[0]?.productId)
-      return first && group.every(ref => assignments.get(ref.productId) === first)
-    })
-  }, [lines, merges])
+  const catalogLines = useMemo(() => {
+    const byCatalogId = new Map<string, Line[]>()
+    for (const line of lines) {
+      if (line.manualName !== undefined) continue
+      const id = line.catalogProductId ?? line.productId
+      const matches = byCatalogId.get(id)
+      if (matches) matches.push(line)
+      else byCatalogId.set(id, [line])
+    }
+    return byCatalogId
+  }, [lines])
   const outputItems = useMemo(() => totals.map(({ line, product, name, packs, complete }) => ({
     id: line.productId, sku: product?.sku, name, ready: complete,
     packs: packs.map(({ totals: { boxes, perBox } }) => ({ boxes, perBox })),
   })), [totals])
   const previousSd = BigInt(currentDocument.boxes.length)
-  const factoryItems = useMemo(() => {
-    if (!activeFactory) return outputItems
-    const ids = new Set(lines.filter(line => line.factory?.id === activeFactory.id).map(line => line.productId))
-    return outputItems.filter(item => ids.has(item.id))
-  }, [activeFactory, lines, outputItems])
-  const outputModel = useMemo(() => indexOutputItems(factoryItems, draftMerges, previousSd), [draftMerges, factoryItems, previousSd])
-  const fullDraft = useMemo(() => activeFactory ? indexOutputItems(outputItems, draftMerges) : outputModel,
-    [activeFactory, draftMerges, outputItems, outputModel])
+  const outputModel = useMemo(() => indexOutputItems(outputItems, merges, previousSd), [merges, outputItems, previousSd])
   const selectedBoxes = useMemo(() => new Map([...selected].filter(([, ref]) => outputModel.canSelect(ref))), [outputModel, selected])
-  const assignments = useMemo(() => new Map(lines.map(line => [line.productId, line.factory?.id])), [lines])
-  const selectedFactories = new Set([...selectedBoxes.values()].map(ref => assignments.get(ref.productId)))
-  const canMerge = selectedBoxes.size >= 2 && selectedFactories.size === 1 && !selectedFactories.has(undefined)
-  const eligibleIssueLines = new Set(activeFactory ? factoryItems.filter(item => item.ready).map(item => item.id) : [])
+  const canMerge = selectedBoxes.size >= 2
+  const readyItems = outputItems.filter(item => item.ready)
+  const eligibleIssueLines = new Set(readyItems.map(item => item.id))
   const canPreviewDraft = !currentDocument.finalizedAt && totals.length > 0
   const issueLinks = useMemo(() => shipmentLineLinks(outputModel.validMerges), [outputModel.validMerges])
-  const issueModel = useMemo(() => indexOutputItems(factoryItems.filter(item => issueLines.has(item.id)), draftMerges, previousSd),
-    [draftMerges, factoryItems, issueLines, previousSd])
-  const canIssue = Boolean(activeFactory && issueLines.size && [...issueLines].every(id => eligibleIssueLines.has(id))
+  const issueModel = useMemo(() => indexOutputItems(outputItems.filter(item => issueLines.has(item.id)), merges, previousSd),
+    [merges, outputItems, issueLines, previousSd])
+  const canIssue = Boolean(issueLines.size && [...issueLines].every(id => eligibleIssueLines.has(id))
     && !currentDocument.pendingLabelChange && !locked && issueModel.boxCount > 0n && issueModel.boxCount <= BigInt(SHIPMENT_LABEL_BATCH_LIMIT)
     && previousSd + issueModel.boxCount <= maxSafeQuantity)
 
-  function factoryOptions(catalogProductId?: string) {
-    const allowed = catalogProductId ? products.get(catalogProductId)?.factoryIds : undefined
-    return allowed?.length ? factories.filter(candidate => allowed.includes(candidate.id)) : factories
-  }
-
-  function catalogLine(catalogProductId: string) {
-    return lines.find(line => !line.manualName && (line.catalogProductId ?? line.productId) === catalogProductId
-      && (!activeFactory || line.factory?.id === activeFactory.id))
-  }
-
   function toggle(catalogProductId: string) {
-    const existing = catalogLine(catalogProductId)
-    if (existing) return removeLine(existing.productId)
-    const candidates = factoryOptions(catalogProductId)
-    const assigned = activeFactory ? candidates.find(candidate => candidate.id === activeFactory.id)
-      : candidates.length === 1 ? candidates[0] : undefined
+    const existing = catalogLines.get(catalogProductId)
+    if (existing) {
+      if (existing.length === 1) removeLine(existing[0].productId)
+      return
+    }
     const productId = crypto.randomUUID()
-    setLines(current => [...current, { productId, catalogProductId, quantity: '', factory: assigned, ...emptyPack }])
+    setLines(current => [...current, { productId, catalogProductId, quantity: '', ...emptyPack }])
   }
 
   function removeLine(productId: string) {
@@ -363,26 +348,12 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     const name = manualName?.trim()
     if (!name) return
     const productId = `manual:${crypto.randomUUID()}`
-    setLines(current => [...current, { productId, manualName: name, quantity: '', factory: activeFactory, ...emptyPack }])
+    setLines(current => [...current, { productId, manualName: name, quantity: '', ...emptyPack }])
     closeManualEntry()
   }
 
   function productSortKey(line: Line) {
     return line.manualName ?? products.get(line.catalogProductId ?? line.productId)?.sku ?? ''
-  }
-
-  function assignFactory(line: Line, nextId: string) {
-    if (line.factory?.id === nextId) return
-    const catalogId = line.manualName ? undefined : line.catalogProductId ?? line.productId
-    const next = factoryOptions(catalogId).find(candidate => candidate.id === nextId)
-    if (catalogId && next && lines.some(item => item.productId !== line.productId && !item.manualName
-      && (item.catalogProductId ?? item.productId) === catalogId && item.factory?.id === next.id)) {
-      setFeedback({ message: '같은 상품이 이미 이 공장에 배정되어 있습니다.', error: true })
-      return
-    }
-    setFeedback(undefined)
-    updateLine(line.productId, current => ({ ...current, factory: next }))
-    removeBoxes(ref => ref.productId === line.productId)
   }
 
   function toggleIssueLine(lineId: string) {
@@ -401,7 +372,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     setBusy(true)
     setFeedback(undefined)
     try {
-      const saved = await commitShipmentDocument(storageScope, { ...currentDocument, draft: { lines, merges: fullDraft.validMerges } }, action)
+      const saved = await commitShipmentDocument(storageScope, { ...currentDocument, draft: { lines, merges: outputModel.validMerges } }, action)
       setCurrentDocument(saved)
       setLines(saved.draft.lines)
       setMerges(saved.draft.merges)
@@ -418,11 +389,11 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   }
 
   async function issueLabels() {
-    if (!canIssue || !activeFactory || commitLock.current) return
+    if (!canIssue || commitLock.current) return
     const existingIds = new Set(currentDocument.boxes.map(box => box.id))
     setPrinting(true)
     try {
-      const saved = await persist({ type: 'issue', factory: activeFactory, consumeLineIds: [...issueLines], boxes: labelBatch(issueModel) })
+      const saved = await persist({ type: 'issue', consumeLineIds: [...issueLines], boxes: labelBatch(issueModel) })
       if (!saved) return
       setOutputMode('issued')
       setIssueLines(new Set())
@@ -470,7 +441,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
 
   function mergeBoxes() {
     if (!canMerge) return
-    setMerges([...fullDraft.validMerges, [...selectedBoxes.values()]])
+    setMerges([...outputModel.validMerges, [...selectedBoxes.values()]])
     setSelected(new Map())
   }
 
@@ -487,7 +458,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     onSelect: selectBox,
     onSplit: members => {
       const key = shipmentBoxKey(members[0])
-      setMerges(fullDraft.validMerges.filter(group => !group.some(ref => shipmentBoxKey(ref) === key)))
+      setMerges(outputModel.validMerges.filter(group => !group.some(ref => shipmentBoxKey(ref) === key)))
     },
   }
 
@@ -514,11 +485,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         <div className="shipment-file-scroll" role="region" aria-label="상품 표 가로 스크롤" tabIndex={0}>
         <div className="shipment-file-catalog-sheet">
         <div className="shipment-file-tools shipment-file-catalog-tools">
-          <label className="shipment-file-factory">생산공장 선택
-            <Select value={factory} onChange={event => {
-              setFactory(event.currentTarget.value)
-              setSelected(new Map())
-            }}>
+          <label className="shipment-file-factory">생산공장 필터
+            <Select value={factoryFilter} onChange={event => setFactoryFilter(event.currentTarget.value)}>
               <option value="">전체</option>
               {factories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </Select>
@@ -540,7 +508,9 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               <td><BrandMark brand={brands.get(product.brandId)} /></td>
               <td>{isNew && <span className="china-po-new" role="img" aria-label="신규발주">N</span>}</td>
               <th scope="row"><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th><td className="shipment-file-name">{product.name}</td>
-              <td><input type="checkbox" checked={Boolean(catalogLine(product.id))}
+              <td><input type="checkbox" checked={catalogLines.has(product.id)}
+                disabled={(catalogLines.get(product.id)?.length ?? 0) > 1}
+                title={(catalogLines.get(product.id)?.length ?? 0) > 1 ? '담은 상품에서 뺄 줄을 선택해 주세요.' : undefined}
                 aria-label={`${product.sku} 담기`} onChange={() => toggle(product.id)} /></td>
               <td>{formatPurchaseQuantity(remaining)}</td>
               <td className="shipment-file-overdue">{overdue ? formatPurchaseQuantity(overdue) : ''}</td>
@@ -566,13 +536,13 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             setOutputMode(canPreviewDraft && (eligibleIssueLines.size > 0 || !hasIssuedSummary) ? 'new' : 'issued')
           }}><FileDown aria-hidden="true" />출력파일 생성</Button>
             <div className="shipment-file-output-summary">
-              <p className="shipment-file-preparing" title={`${factoryItems.length} style ${outputModel.preparedBoxes} box 준비중`}><strong>{factoryItems.length}</strong> style <strong>{outputModel.preparedBoxes.toString()}</strong> box <em>준비중</em></p>
+              <p className="shipment-file-preparing" title={`${outputItems.length} style ${outputModel.preparedBoxes} box 준비중`}><strong>{outputItems.length}</strong> style <strong>{outputModel.preparedBoxes.toString()}</strong> box <em>준비중</em></p>
               {outputModel.boxCount > 0n && <p className="shipment-file-physical-count" title={`총 ${outputModel.boxCount.toLocaleString('ko-KR')}박스`}>총 {outputModel.boxCount.toLocaleString('ko-KR')}박스</p>}
             </div>
             <span className="sr-only" aria-live="polite">{selectedBoxes.size}박스 선택</span>
           </div>
             <div className="shipment-file-sd-toolbar-controls">
-              <Button type="button" size="sm" variant="outline" disabled={locked || !canMerge} title="같은 생산공장에 배정된 박스만 묶을 수 있습니다."
+              <Button type="button" size="sm" variant="outline" disabled={locked || !canMerge}
                 onClick={mergeBoxes}>한 박스로 묶기</Button>
             </div>
           </div>
@@ -606,13 +576,6 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             }))}{totals.map(({ line, product, name, packs, remaining, complete }) => {
               const { productId } = line
               const itemLabel = product?.sku ?? name
-              const options = factoryOptions(line.manualName ? undefined : line.catalogProductId ?? line.productId)
-              const factoryControl = <Select className="shipment-file-line-factory" aria-label={`${itemLabel} 생산공장`}
-                value={line.factory?.id ?? ''} onChange={event => assignFactory(line, event.currentTarget.value)}>
-                <option value="">공장 미배정</option>
-                {line.factory && !options.some(option => option.id === line.factory?.id) && <option value={line.factory.id} disabled>{line.factory.name}</option>}
-                {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-              </Select>
               const rowSpan = packs.length
               const addPack = () => updateLine(productId, current => ({ ...current, additionalPacks: [...additionalPacksFor(current), emptyPack] }))
               const renderPack = ({ pack, totals: packingTotals, recommendedBoxes }: (typeof packs)[number], index: number) => <ShipmentPackCells
@@ -629,10 +592,10 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                   <td rowSpan={rowSpan}>{product && <BrandMark brand={brands.get(product.brandId)} />}</td>
                   {product ? <>
                     <th scope="row" rowSpan={rowSpan}><ProductPhoto sku={product.sku} imageUrl={product.imageUrl} /></th>
-                    <td className="shipment-file-name" rowSpan={rowSpan}>{name}{factoryControl}</td>
+                    <td className="shipment-file-name" rowSpan={rowSpan}>{name}</td>
                   </> : <>
                     <td rowSpan={rowSpan} />
-                    <th scope="row" className="shipment-file-name" rowSpan={rowSpan}>{name}{factoryControl}</th>
+                    <th scope="row" className="shipment-file-name" rowSpan={rowSpan}>{name}</th>
                   </>}
                   <td className="shipment-file-divider" rowSpan={rowSpan}>
                     <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${itemLabel} 납품수량`} value={line.quantity}
@@ -683,10 +646,10 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         management={<ChinaShipmentIssuedBoxes document={currentDocument} hasDraft={lines.length > 0}
           busy={busy || printing} onAction={persist} />}
         controls={<div className="shipment-file-issue-controls">
-          {activeFactory ? <fieldset disabled={locked || Boolean(currentDocument.pendingLabelChange)}>
-            <legend>{activeFactory.name} · 이번에 발행할 상품 선택</legend>
+          <fieldset disabled={locked || Boolean(currentDocument.pendingLabelChange)}>
+            <legend>이번에 발행할 상품 선택</legend>
             {eligibleIssueLines.size === 0 && <p>납품수량과 포장수량이 맞는 상품을 먼저 입력해 주세요.</p>}
-            {factoryItems.filter(item => item.ready).map(item => {
+            {readyItems.map(item => {
               const linked = [...(issueLinks.get(item.id) ?? [item.id])]
               const unavailable = linked.some(id => !eligibleIssueLines.has(id))
               return <label key={item.id}>
@@ -695,7 +658,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                 <span>{item.sku && `${item.sku} · `}{item.name}{linked.length > 1 && (unavailable ? ' · 합포장 수량 확인 필요' : ' · 합포장 상품 함께 선택')}</span>
               </label>
             })}
-          </fieldset> : <p>발행하려면 생산공장을 선택해 주세요.</p>}
+          </fieldset>
         </div>} footer={<div className="shipment-file-issue-footer">
           {currentDocument.pendingLabelChange && <p>교체한 라벨을 확인한 뒤 발행할 수 있습니다.</p>}
           {issueModel.boxCount > BigInt(SHIPMENT_LABEL_BATCH_LIMIT) && <p>한 번에 {formatPurchaseQuantity(SHIPMENT_LABEL_BATCH_LIMIT)}박스까지 발행할 수 있습니다.</p>}
