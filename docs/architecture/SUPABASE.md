@@ -1986,6 +1986,15 @@ Supabase, PostgreSQL, Auth, Storage, RLS, MCP 또는 데이터 이전 작업 전
   `VITE_ATELIER_DRAFT_VISUAL_STORAGE=true`로 기획안 최종 사진 쓰기를 켠다.
 - 2026-12-04 사용자 승인 후 `20261204075000_product_representative_images.sql`을 공유 DB에
   적용했다. 서버 적용 번호는 `20261204075115`다.
+- 2026-12-04 `20261204081100_china_outbound_representative_images.sql`을 공유 DB에 적용했다.
+  서버 적용 번호는 `20261204081343`이다. `list_china_outbound_purchase_products` 응답에 기존
+  브랜드와 Storage 열람 권한을 통과한 `representativeImagePath`만 추가한다. 인증 조회에서
+  1,257개 중 716개의 경로를 확인했고, 새 필드를 제외한 응답과 기존 사진 상세 함수는
+  적용 전후 동일했다.
+- 같은 Supabase를 사용하는 앱은 `styles.values.productImagePath` 또는 ALL PRODUCT의
+  `representativeImagePath`를 인증된 클라이언트의 `createSignedUrl`로 해석한다. 이 값은
+  버킷 안의 객체 경로다. 만료되는 서명 URL은 화면에서 사용하고, 경로가 없거나 서명·로딩에
+  실패하면 `styles.values.imageUrl` 또는 기존 품번 기반 CDN 주소를 사용한다.
 
 - 새 컬럼을 만들지 않는다. 주소는 `styles.values`의 이미지 항목 키에 담는다. 덕분에
   내보내기 양식과 일괄 업로드가 추가 작업 없이 그대로 동작한다.

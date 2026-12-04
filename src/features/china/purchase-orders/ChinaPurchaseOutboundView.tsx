@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input, Select } from '@/components/ui/input'
 import { useAuth } from '@/lib/supabase/auth'
-import { useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
+import { useProductRepresentativeImage, useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
 import { chinaOutboundWriteErrorCode, type ChinaOutboundBoxQuantities, type ChinaOutboundEditor, type ChinaOutboundProductSettings } from '@/lib/supabase/china-outbound-purchases'
 import { chinaSavedShipmentPreviewHref, chinaShipmentPreviewBrowserIdentity, chinaShipmentPreviewTitle } from '@/lib/workspace/china-shipment-preview-navigation'
 import { ChinaPurchaseFactoryDirectoryDialog } from './ChinaPurchaseFactoryDirectoryDialog'
@@ -432,6 +432,7 @@ function OutboundProductPanel({
                   <th scope="row" className="px-3 py-2 text-left">
                     <div className="flex items-center gap-2">
                       <OutboundProductPhoto productId={product.id} imageUrl={product.imageUrl}
+                        representativeImagePath={preview ? undefined : product.representativeImagePath}
                         canLoad={!preview && product.photoAvailable === true} />
                       <span className="font-semibold text-primary">{product.sku}</span>
                     </div>
@@ -549,20 +550,24 @@ function SavedShipmentList({ documents, loading, error, onRefresh }: SavedShipme
 const photoVisibility = new WeakMap<Element, (visible: boolean) => void>()
 let photoObserver: IntersectionObserver | undefined
 
-function OutboundProductPhoto({ productId, imageUrl, canLoad }: {
+type OutboundPhotoProps = {
   productId: string
   imageUrl?: string
+  representativeImagePath?: string
   canLoad: boolean
-}) {
+}
+
+function OutboundProductPhoto({ productId, imageUrl, representativeImagePath, canLoad }: OutboundPhotoProps) {
   const active = useWorkspaceTabActivity()
+  const deferred = representativeImagePath || (!imageUrl && canLoad)
   return <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-muted-foreground">
-    {!imageUrl && canLoad && active
-      ? <DeferredOutboundProductPhoto productId={productId} />
-      : <OutboundPhotoImage imageUrl={imageUrl} />}
+    {deferred && active
+      ? <DeferredOutboundProductPhoto productId={productId} imageUrl={imageUrl} representativeImagePath={representativeImagePath} canLoad={canLoad} />
+      : <OutboundPhotoImage imageUrl={representativeImagePath ? undefined : imageUrl} />}
   </span>
 }
 
-function DeferredOutboundProductPhoto({ productId }: { productId: string }) {
+function DeferredOutboundProductPhoto({ productId, imageUrl, representativeImagePath, canLoad }: OutboundPhotoProps) {
   const anchor = useRef<HTMLSpanElement>(null)
   const [nearby, setNearby] = useState(false)
 
@@ -581,8 +586,30 @@ function DeferredOutboundProductPhoto({ productId }: { productId: string }) {
   }, [])
 
   return <span ref={anchor} className="grid size-full place-items-center">
-    {nearby ? <QueriedOutboundProductPhoto productId={productId} /> : <OutboundPhotoImage />}
+    {nearby
+      ? representativeImagePath
+        ? <RepresentativeOutboundProductPhoto path={representativeImagePath} productId={productId} imageUrl={imageUrl} canLoad={canLoad} />
+        : <LegacyOutboundProductPhoto productId={productId} imageUrl={imageUrl} canLoad={canLoad} />
+      : <OutboundPhotoImage />}
   </span>
+}
+
+function RepresentativeOutboundProductPhoto({ path, productId, imageUrl, canLoad }: Omit<OutboundPhotoProps, 'representativeImagePath'> & { path: string }) {
+  const { url, pending } = useProductRepresentativeImage(path)
+  const [failedUrl, setFailedUrl] = useState<string>()
+  if (url && url !== failedUrl) {
+    return <img src={url} alt="" loading="lazy" decoding="async" className="size-full object-cover"
+      onError={() => setFailedUrl(url)} />
+  }
+  return pending
+    ? <OutboundPhotoImage />
+    : <LegacyOutboundProductPhoto productId={productId} imageUrl={imageUrl} canLoad={canLoad} />
+}
+
+function LegacyOutboundProductPhoto({ productId, imageUrl, canLoad }: Omit<OutboundPhotoProps, 'representativeImagePath'>) {
+  return imageUrl || !canLoad
+    ? <OutboundPhotoImage imageUrl={imageUrl} />
+    : <QueriedOutboundProductPhoto productId={productId} />
 }
 
 function QueriedOutboundProductPhoto({ productId }: { productId: string }) {

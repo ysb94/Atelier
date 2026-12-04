@@ -2,22 +2,17 @@ import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ClipboardCheck, Printer, X } from 'lucide-react'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
-import { ProductThumb } from '@/components/products/ProductThumb'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { CargoInboundLineDraft } from '@/lib/cargo/inbound'
 import { cargoLineHasContent } from '@/lib/cargo/inbound'
 import { useRenderWatch } from '@/lib/diagnostics'
-import {
-  LOGISTICS_IMAGE_KEY,
-  PRODUCT_IMAGE_KEY,
-  pickImageSources,
-  ruleImageUrls,
-} from '@/lib/products/product-image'
 import { formatNumber } from '@/lib/utils'
+import { LogisticsProductPhoto, useLogisticsProductPhotos, type LogisticsProductPhotoMatch } from './logistics-product-photo'
 
 type CargoInspectionDialogProps = {
   title: string
+  brandId: string
   brandName: string
   lines: CargoInboundLineDraft[]
   onClose: () => void
@@ -159,30 +154,26 @@ function InspectionPhoto({
   photo,
   styleNo,
   name,
+  product,
+  productPending,
   size = SCREEN_PHOTO_SIZE,
   eager = false,
 }: {
   photo: string
   styleNo: string
   name: string
+  product?: LogisticsProductPhotoMatch
+  productPending: boolean
   size?: number
   eager?: boolean
 }) {
-  const sources = useMemo(() => {
-    const logistics = pickImageSources(photo, styleNo, LOGISTICS_IMAGE_KEY)
-    const product = styleNo ? ruleImageUrls(styleNo, PRODUCT_IMAGE_KEY) : []
-    const seen = new Set<string>()
-    return [...logistics, ...product].filter((url) => {
-      if (seen.has(url)) return false
-      seen.add(url)
-      return true
-    })
-  }, [photo, styleNo])
-
   return (
     <div className="flex items-center justify-center">
-      <ProductThumb
-        sources={sources}
+      <LogisticsProductPhoto
+        logisticsPhoto={photo}
+        styleNo={styleNo}
+        product={product}
+        productPending={productPending}
         alt={name || styleNo || '상품 사진'}
         size={size}
         loading={eager ? 'eager' : 'lazy'}
@@ -194,6 +185,7 @@ function InspectionPhoto({
 
 export function CargoInspectionDialog({
   title,
+  brandId,
   brandName,
   lines,
   onClose,
@@ -228,6 +220,8 @@ export function CargoInspectionDialog({
         })),
     [lines],
   )
+  const styleNos = useMemo(() => rows.map(row => row.styleNo), [rows])
+  const photos = useLogisticsProductPhotos(brandId, 'style_no', styleNos)
 
   const autoPrintLandscape = rows.length >= LANDSCAPE_PRINT_MIN_ROWS
   const autoPrintOrientationLabel = autoPrintLandscape ? '가로' : '세로'
@@ -381,6 +375,8 @@ export function CargoInspectionDialog({
                             photo={row.photo}
                             styleNo={row.styleNo}
                             name={row.name}
+                            product={photos.matches?.get(row.styleNo)}
+                            productPending={photos.pending}
                           />
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 font-mono text-xs font-semibold">
@@ -441,6 +437,8 @@ export function CargoInspectionDialog({
                         photo={row.photo}
                         styleNo={row.styleNo}
                         name={row.name}
+                        product={photos.matches?.get(row.styleNo)}
+                        productPending={photos.pending}
                         size={printPhotoSize}
                         eager
                       />
@@ -466,10 +464,12 @@ export function CargoInspectionDialog({
 
 export function CargoInspectionButton({
   title,
+  brandId,
   brandName,
   lines,
 }: {
   title: string
+  brandId: string
   brandName: string
   lines: CargoInboundLineDraft[]
 }) {
@@ -488,6 +488,7 @@ export function CargoInspectionButton({
       {open ? (
         <CargoInspectionDialog
           title={title}
+          brandId={brandId}
           brandName={brandName}
           lines={lines}
           onClose={() => setOpen(false)}

@@ -2,23 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
-import { ProductThumb } from '@/components/products/ProductThumb'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { CargoInboundLineDraft } from '@/lib/cargo/inbound'
 import { cargoLineHasContent } from '@/lib/cargo/inbound'
 import { useRenderWatch } from '@/lib/diagnostics'
-import {
-  LOGISTICS_IMAGE_KEY,
-  PRODUCT_IMAGE_KEY,
-  pickImageSources,
-  ruleImageUrls,
-} from '@/lib/products/product-image'
 import { formatNumber } from '@/lib/utils'
+import { LogisticsProductPhoto, useLogisticsProductPhotos } from './logistics-product-photo'
 
 type CargoInboundRequestDialogProps = {
   title: string
+  brandId: string
   brandName: string
   lines: CargoInboundLineDraft[]
   onClose: () => void
@@ -27,39 +22,9 @@ type CargoInboundRequestDialogProps = {
   ) => Promise<void>
 }
 
-function RequestPhoto({
-  photo,
-  styleNo,
-  name,
-}: {
-  photo: string
-  styleNo: string
-  name: string
-}) {
-  const sources = useMemo(() => {
-    const logistics = pickImageSources(photo, styleNo, LOGISTICS_IMAGE_KEY)
-    const product = styleNo ? ruleImageUrls(styleNo, PRODUCT_IMAGE_KEY) : []
-    const seen = new Set<string>()
-    return [...logistics, ...product].filter((url) => {
-      if (seen.has(url)) return false
-      seen.add(url)
-      return true
-    })
-  }, [photo, styleNo])
-
-  return (
-    <div className="flex items-center justify-center">
-      <ProductThumb
-        sources={sources}
-        alt={name || styleNo || '상품 사진'}
-        size={48}
-      />
-    </div>
-  )
-}
-
 export function CargoInboundRequestDialog({
   title,
+  brandId,
   brandName,
   lines,
   onClose,
@@ -82,6 +47,8 @@ export function CargoInboundRequestDialog({
       })),
     [lines],
   )
+  const styleNos = useMemo(() => rows.map(row => row.styleNo), [rows])
+  const photos = useLogisticsProductPhotos(brandId, 'style_no', styleNos)
   const [notes, setNotes] = useState<Record<string, string>>(() =>
     Object.fromEntries(rows.map((row) => [row.key, row.requestNote])),
   )
@@ -271,11 +238,11 @@ export function CargoInboundRequestDialog({
                         {row.name}
                       </td>
                       <td className="px-2 py-1.5">
-                        <RequestPhoto
-                          photo={row.photo}
-                          styleNo={row.styleNo}
-                          name={row.name}
-                        />
+                        <div className="flex items-center justify-center">
+                          <LogisticsProductPhoto logisticsPhoto={row.photo} styleNo={row.styleNo}
+                            product={photos.matches?.get(row.styleNo)} productPending={photos.pending}
+                            alt={row.name || row.styleNo || '상품 사진'} size={48} loading="lazy" />
+                        </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 font-mono text-xs font-semibold">
                         {row.styleNo || '-'}
