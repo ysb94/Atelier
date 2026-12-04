@@ -17,6 +17,8 @@
 .draft-sample-next-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
 .draft-sample-waiting{color:var(--color-muted-foreground);font-size:11px;line-height:1.5}
 .draft-sample-passed{color:var(--color-primary);font-size:12px}
+.draft-sheet-registered{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px}
+.draft-sample-assignee{margin-inline-start:auto;min-width:0;text-align:right;font-size:12px;font-weight:500;color:var(--color-foreground);overflow-wrap:anywhere}
 .draft-sheet-row .draft-sheet-sample-cell p.draft-sheet-registered{margin-bottom:8px;color:var(--color-primary);font-weight:400}
 .draft-sheet-sample-cell :is(.draft-sample-heading,.draft-sample-dispatch,.draft-sample-received-elapsed){font-size:inherit}
 .draft-board-table:has(col.draft-column-sample){table-layout:auto}

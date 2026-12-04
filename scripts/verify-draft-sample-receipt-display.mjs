@@ -11,6 +11,8 @@ const fixture = await build({
       import { useState } from 'react'
       import { createRoot } from 'react-dom/client'
       import { DraftSampleProgress } from './src/features/drafts/DraftSampleProgress'
+      import { DraftSheetRow } from './src/features/drafts/DraftSheetRow'
+      import { emptyDraftInput } from './src/lib/drafts/empty-draft'
       import { receiveSample } from './src/lib/drafts/sample-receipt'
       import { receiveColorSample } from './src/lib/drafts/draft-flow'
 
@@ -30,6 +32,19 @@ const fixture = await build({
             : receiveSample(orders, id, '중국', receivedAt))} /></article>
       }
 
+      const stub = async () => {}
+      const order = { ...attached, assigneeId: 'regular-worker', assigneeName: '일반 담당' }
+      const color = { ...attached, id: 'color-new', shippedAt: '2026-12-04', assigneeId: 'color-worker', assigneeName: '컬러 담당' }
+      function AssigneeExample({ label, mode = 'table', sampleWorkOrders = [], colorSampleRounds = [], assignment }) {
+        const input = emptyDraftInput()
+        const row = <DraftSheetRow mode={mode} readOnly releaseFolders={[]} teamWork={{ ready: false }} visualBoard={{ ready: false }}
+          draft={{ ...input, id: label, draftNo: 'PL-TEST', nameEn: label, companyId: 'company', createdAt: '2026-12-01',
+            updatedAt: '2026-12-01', originCountry: '중국', colors: [], sampleWorkOrders,
+            specs: { ...input.specs, colorSampleRounds, chinaWorkAssignment: assignment } }}
+          onOpen={stub} onReceiveSample={stub} onReceiveColorSample={stub} />
+        return <article aria-label={label}>{mode === 'card' ? row : <table><tbody>{row}</tbody></table>}</article>
+      }
+
       createRoot(document.getElementById('root')!).render(<>
         <Example label="이관 일반" initial={legacy} />
         <Example label="이관 컬러" kind="color" initial={{ ...legacy, id: 'color', round: 0 }} />
@@ -37,6 +52,15 @@ const fixture = await build({
         <Example label="기수령 이관" initial={{ ...legacy, receivedAt, legacyTransfer: { ...transfer, state: 'received' } }} />
         <Example label="수령일 없는 이전 이력" initial={{ ...legacy, passed: true, legacyTransfer: { ...transfer, state: 'received' } }} />
         <Example label="날짜 없는 이전 이력" initial={{ ...legacy, passed: true, legacyTransfer: { state: 'received', assigneeName: '담당자' } }} />
+        <AssigneeExample label="기획안 실제 배정" sampleWorkOrders={[order]} colorSampleRounds={[color]}
+          assignment={{ assigneeId: 'draft-worker', assigneeName: '기획안 담당' }} />
+        <AssigneeExample label="신규 일반 담당" sampleWorkOrders={[order]} />
+        <AssigneeExample label="신규 컬러 담당" mode="card" sampleWorkOrders={[order]} colorSampleRounds={[color]} />
+        <AssigneeExample label="이관 이름 표시" sampleWorkOrders={[legacy]} />
+        <AssigneeExample label="이관 회차 재배정" sampleWorkOrders={[{ ...legacy, assigneeId: 'worker-new', assigneeName: '재배정 담당' }]} />
+        <AssigneeExample label="최신 미배정" sampleWorkOrders={[{ ...order, receivedAt }, { ...attached, id: 'new', round: 2, assigneeId: null }]}
+          assignment={{ assigneeId: null, assigneeName: '미배정 표시 금지' }} />
+        <AssigneeExample label="외부 샘플" sampleWorkOrders={[{ ...order, originCountry: 'CN-EXT' }]} />
       </>)
     `,
   },
@@ -46,13 +70,17 @@ const fixture = await build({
   write: false,
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
   plugins: [{
-    name: 'isolate-download-and-loading',
+    name: 'isolate-unrelated-draft-services',
     setup(plugin) {
-      plugin.onResolve({ filter: /^\.\/(DraftLoading|useSamplePackDownload)$/ }, ({ path }) => ({ path, namespace: 'fixture' }))
-      plugin.onLoad({ filter: /./, namespace: 'fixture' }, ({ path }) => ({
-        contents: path === './DraftLoading' ? 'export function useDraftLoading() {}'
-          : 'export function useSamplePackDownload() { return { dialog: null } }',
-      }))
+      const mocks = {
+        './DraftLoading': 'export function useDraftLoading() {}',
+        './useSamplePackDownload': 'export function useSamplePackDownload() { return { dialog: null } }',
+        './use-draft-list': 'export function useDraftListPhoto() { return {} }',
+        './DraftMdTeamCell': 'export function DraftMdTeamCell() { return null }',
+        '@/lib/supabase/product-representative-images': 'export function useProductRepresentativeUrl() { return null }',
+      }
+      plugin.onResolve({ filter: /^(\.\/|@\/)/ }, ({ path }) => Object.hasOwn(mocks, path) ? { path, namespace: 'fixture' } : null)
+      plugin.onLoad({ filter: /./, namespace: 'fixture' }, ({ path }) => ({ contents: mocks[path] }))
     },
   }],
   logLevel: 'error',
@@ -98,7 +126,24 @@ try {
   const undated = page.getByRole('article', { name: '날짜 없는 이전 이력', exact: true })
   assert.doesNotMatch(await undated.locator('.draft-sample-heading').innerText(), /\d{2}\.\d{2}/)
   assert.equal(await undated.locator('.draft-sample-registered-elapsed').count(), 0)
-  console.log('PASS draft sample receipt display: regular, color, attached and undated history')
+  for (const [label, name] of [['기획안 실제 배정', '기획안 담당'], ['신규 일반 담당', '일반 담당'],
+    ['신규 컬러 담당', '컬러 담당'], ['이관 이름 표시', '담당자'], ['이관 회차 재배정', '재배정 담당']]) {
+    const row = page.getByRole('article', { name: label, exact: true })
+    const registration = row.locator('.draft-sheet-registered')
+    const assignee = registration.getByText('담당자 : ' + name, { exact: true })
+    await assignee.waitFor()
+    assert.equal(await row.locator('.draft-sample-assignee').count(), 1)
+    assert.equal(await row.locator('.draft-sample-round').getByText('담당자 : ' + name, { exact: true }).count(), 0)
+    const [lineBox, dateBox, nameBox] = await Promise.all([
+      registration.boundingBox(), registration.getByText('등록일 : 26.12.01', { exact: true }).boundingBox(), assignee.boundingBox(),
+    ])
+    assert.ok(nameBox.x > dateBox.x + dateBox.width && Math.abs(nameBox.x + nameBox.width - lineBox.x - lineBox.width) < 1)
+  }
+  for (const label of ['최신 미배정', '외부 샘플']) {
+    const row = page.getByRole('article', { name: label, exact: true })
+    assert.equal(await row.locator('.draft-sample-assignee').count(), 0)
+  }
+  console.log('PASS draft sample receipt and top-level assignee display: table, card, current assignment, old rounds and unassigned')
 } finally {
   await browser.close()
 }
