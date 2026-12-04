@@ -1,10 +1,15 @@
 import { useLayoutEffect, useRef } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { ImageOff, Save } from 'lucide-react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { usePagePreview } from '@/lib/company/page-preview-context'
 import { useRenderWatch } from '@/lib/diagnostics'
+import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
+import { useAuth } from '@/lib/supabase/auth'
+import { listChinaShipmentUnitPrices } from '@/lib/supabase/china-shipment-unit-prices'
 import { purchaseShortDate } from './china-purchase-model'
 import './china-purchase-orders.css'
 import './china-shipment-delivery-note.css'
@@ -13,7 +18,6 @@ type DeliveryOrder = { orderedOn: string; outstanding: number; delivered: number
 type DeliveryProduct = {
   sku: string
   name: string
-  price: number
   quantity: number
   boxCount: number
   perBox: number
@@ -23,7 +27,7 @@ type DeliveryProduct = {
 
 const products: readonly DeliveryProduct[] = [
   {
-    sku: 'M0211', name: '데일리 포켓 백팩 / 블랙', price: 12.80,
+    sku: 'M0211', name: '데일리 포켓 백팩 / 블랙',
     quantity: 6400, boxCount: 48, perBox: 135, lastBox: 55,
     orders: [
       { orderedOn: '2026-07-31', outstanding: 0, delivered: 3000 },
@@ -32,7 +36,7 @@ const products: readonly DeliveryProduct[] = [
     ],
   },
   {
-    sku: 'M0248', name: '라운드 미니 크로스백 / 아이보리', price: 8.50,
+    sku: 'M0248', name: '라운드 미니 크로스백 / 아이보리',
     quantity: 6000, boxCount: 42, perBox: 145, lastBox: 55,
     orders: [
       { orderedOn: '2026-08-31', outstanding: 150, delivered: 3600 },
@@ -40,11 +44,12 @@ const products: readonly DeliveryProduct[] = [
     ],
   },
   {
-    sku: 'M0264', name: '나일론 지퍼 파우치 / 네이비', price: 4.20,
+    sku: 'M0264', name: '나일론 지퍼 파우치 / 네이비',
     quantity: 4000, boxCount: 30, perBox: 134, lastBox: 114,
     orders: [{ orderedOn: '2026-09-30', outstanding: 300, delivered: 4000 }],
   },
 ]
+const productSkus = products.map(product => product.sku)
 const orderSlots = [1, 2, 3] as const
 const productHeadings = ['No.', 'BRAND', 'Photo', '상품명', '단가', '총수량', 'BOX', '/BOX', 'Last box', 'Total price', '납품수량 확인']
 const productWidths = [30, 52, 77, 145, 56, 65, 40, 48, 58, 78, 89]
@@ -59,6 +64,26 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
 }) {
   useRenderWatch('ChinaShipmentDeliveryNote')
   const active = useWorkspaceTabActivity()
+  const preview = usePagePreview()
+  const { profile, session } = useAuth()
+  const companyId = profile?.companyId ?? ''
+  const accountId = profile?.status === 'active' && session?.user.id === profile.id ? profile.id : undefined
+  const canLoadPrices = active && !preview?.active && Boolean(companyId && accountId)
+  const unitPrices = useQuery({
+    ...sharedReadPolicy,
+    queryKey: ['china-shipment-unit-prices', companyId, accountId, productSkus],
+    queryFn: ({ signal }) => listChinaShipmentUnitPrices(companyId, productSkus, signal),
+    enabled: canLoadPrices,
+  })
+  const pricePending = canLoadPrices && (unitPrices.isPending || unitPrices.isFetching)
+  const priceError = canLoadPrices && !pricePending && unitPrices.isError
+  const prices = canLoadPrices && !pricePending && unitPrices.isSuccess ? unitPrices.data : undefined
+  const pricedProducts = products.map(product => {
+    const price = prices?.get(product.sku)
+    const missingPrice = Boolean(prices && price === undefined)
+    const totalPrice = price === undefined ? undefined : price * product.quantity
+    return { product, price, missingPrice, totalPrice }
+  })
   const headingRef = useRef<HTMLHeadingElement>(null)
   const headingFocused = useRef(false)
   useLayoutEffect(() => {
@@ -91,6 +116,10 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
         <p>{noteName}</p>
         <p>Total : <strong>{quantityText.format(totalBoxes)} BOX</strong> <strong>{quantityText.format(totalQuantity)}ea</strong></p>
       </div>
+      {priceError && <div className="china-delivery-note__price-error">
+        <p role="alert">상품 데이터에서 중국 단가를 불러오지 못했습니다.</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => { void unitPrices.refetch() }}>다시 조회</Button>
+      </div>}
       <div className="china-delivery-note__scroll" role="region" aria-label="납품서 시트 가로 스크롤" tabIndex={0}>
         <table className="china-delivery-note__table">
           <caption className="sr-only">브랜드별 납품 상품과 차수별 발주 수량</caption>
@@ -108,7 +137,7 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
             </tr>
           </thead>
           <tbody>
-            {products.map((product, index) => <tr key={product.sku}>
+            {pricedProducts.map(({ product, price, missingPrice, totalPrice }, index) => <tr key={product.sku}>
               <td>{index + 1}</td>
               <td className="china-delivery-note__brand"><span className="china-po-mark" data-tone="mas">MAS</span></td>
               <td><span className="china-delivery-note__photo">
@@ -116,12 +145,14 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
                 {product.sku}
               </span></td>
               <th scope="row" title={product.name} className="china-delivery-note__product-name">{product.name}</th>
-              <td className="china-delivery-note__number">{moneyText.format(product.price)}</td>
+              <td className={missingPrice ? 'china-delivery-note__number china-delivery-note__price-missing' : 'china-delivery-note__number'}>
+                {price !== undefined ? moneyText.format(price) : missingPrice ? '미등록' : pricePending ? '조회 중' : '—'}
+              </td>
               <td className="china-delivery-note__number font-semibold text-blue-700 dark:text-blue-300">{quantityText.format(product.quantity)}</td>
               <td className="china-delivery-note__number">{product.boxCount}</td>
               <td className="china-delivery-note__number">{product.perBox}</td>
               <td className="china-delivery-note__number">{product.lastBox}</td>
-              <td className="china-delivery-note__number">{moneyText.format(product.price * product.quantity)}</td>
+              <td className="china-delivery-note__number">{totalPrice !== undefined && Number.isFinite(totalPrice) ? moneyText.format(totalPrice) : '—'}</td>
               <td className="china-delivery-note__quantity china-delivery-note__section-start">
                 <Input disabled size={1} className="text-blue-700 dark:text-blue-300"
                   value={quantityText.format(product.quantity)} aria-label={product.sku + ' 납품수량 확인'} />

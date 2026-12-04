@@ -167,6 +167,21 @@
   text-align: right;
 }
 
+.china-delivery-note__table .china-delivery-note__price-missing {
+  background: color-mix(in srgb, var(--color-danger) 15%, var(--color-card));
+  color: var(--color-danger);
+  font-weight: 650;
+}
+
+.china-delivery-note__price-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  color: var(--color-danger);
+}
+
 .china-delivery-note__table .china-delivery-note__section-start {
   border-left: 0.4rem solid var(--color-card);
 }
