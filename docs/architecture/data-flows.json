@@ -783,6 +783,26 @@
     ]
   },
   {
+    "id": "draft-md-style-code",
+    "label": "기획안 MD 스타일 코드",
+    "origin": "기획안 UUID와 md-options 구역으로 식별하는 draft_team_work 행의 payload.styleCode를 기준값으로 사용한다.",
+    "write": "기획안 MD의 옵션유무 아래에서 스타일 코드를 자유 입력하고 기존 옵션 저장 또는 확정으로 반영한다. 스타일 코드는 선택 항목이다. 화면에서 기존 값을 지우면 빈 값을 명시적으로 보내고, 키를 생략하는 이전 화면에서 옵션을 저장하면 기존 값을 유지한다. 기존 수정 권한과 리비전 비교를 사용한다.",
+    "propagation": "기획안 MD가 기존 팀별 작업 조회로 코드를 표시한다. 기존에 값이 없는 기획안은 입력칸이 비어 있다.",
+    "copies": "상품 단위 코드는 해당 기획안의 MD 옵션 행 한 곳에 저장한다.",
+    "reason": "시즌·출시·카테고리를 포함한 상품 단위 기획 코드를 담당자가 직접 관리한다. 컬러·사이즈 단위 SKU는 각 상품의 기존 발급 체계를 사용한다.",
+    "resources": [
+      "table:public.draft_team_work",
+      "rpc:public.save_draft_team_work",
+      "rpc:app.save_draft_team_work"
+    ],
+    "evidence": [
+      "src/features/drafts/DraftMdTeamCell.tsx",
+      "src/features/drafts/use-draft-team-work.ts",
+      "src/lib/supabase/draft-team-work.ts",
+      "supabase/migrations/20261204082521_draft_md_style_code.sql"
+    ]
+  },
+  {
     "id": "sample-packs",
     "label": "샘플 회차, 중국 작업지시서, 받기 확인",
     "origin": "기획안 ID, 샘플 종류·회차 ID, 지시서 파일 버전을 기준으로 삼는다. 승인된 현황 시트의 일반 샘플 차수, 일반·컬러 상태, 기록일과 담당자는 비공개 app.legacy_sample_transfers에 남긴다. 관리자 샘플 현황은 기획안과 회차의 담당자 일치 여부, 재직 중국팀 담당자 목록, 회차별 파일 받기·기존 지시서 확인·발송·수령 기록을 사용한다. 재직 중인 파트 직원은 등록된 상위 업무 부서 연결을 기준으로 중국팀 담당자 후보에 포함한다. 담당자는 기획안 전체에 지정하고 발송한 회차의 담당자는 해당 회차에 남긴다. 실제 첨부는 비공개 sample-work-orders 버킷에 있다.",

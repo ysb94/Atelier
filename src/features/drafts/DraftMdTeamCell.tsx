@@ -95,7 +95,7 @@ function MdAssigneeSelect({ actorId, value, disabled, confirmed, onChange }: {
   </label>
 }
 
-function MdField({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+function MdField({ label, className, children }: { label: ReactNode; className?: string; children: ReactNode }) {
   return <div className={`draft-md-field${className ? ` ${className}` : ''}`}><span>{label}</span>{children}</div>
 }
 
@@ -198,6 +198,9 @@ export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, pr
     ? [...optionTypes, selectedOption] : optionTypes
   const hasOptionEntries = Boolean(selectedOption && selectedOption.id !== 'option-none')
   const surcharge = selectedOption?.id === 'option-surcharge'
+  const styleCode = options.value.styleCode ?? ''
+  const savedOptions = teamWork.records?.get('md-options')?.payload
+  const hasSavedStyleCode = savedOptions && 'styleCode' in savedOptions && Boolean(savedOptions.styleCode)
   const { arrival } = quantity.value
   const sendToChina = import.meta.env.DEV && chinaTeamOrder
   const canSendToChina = Boolean(actorId && profile?.status === 'active' && actorId === profile.id
@@ -408,12 +411,21 @@ export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, pr
               {hasOptionEntries && <DraftMdOptionEntries entries={options.value.entries.length ? options.value.entries : [EMPTY_OPTION]} surcharge={surcharge}
                 disabled={optionsLocked} confirmed={options.confirmed} onChange={entries => options.change(previous => ({ ...previous, entries }))} />}
             </MdField>
+            <MdField label={<span style={{ fontSize: 11 }}>스타일 코드</span>}>
+              <Input className="draft-md-input" aria-label="스타일 코드" placeholder="직접등록" maxLength={80}
+                value={styleCode} disabled={optionsLocked}
+                onChange={event => {
+                  const next = event.currentTarget.value
+                  options.change(previous => ({ ...previous, styleCode: next }))
+                }} />
+            </MdField>
             <DraftTeamActions label="제조국 및 옵션" className="draft-md-section-actions" locked={options.locked}
               confirmed={options.confirmed} busy={options.busy} editing={options.editing} conflict={options.conflict}
               onEdit={() => options.change(value => value)} onSave={confirm => void options.save(confirm, {
                 type: selectedOption ?? null, entries: hasOptionEntries ? options.value.entries.map(entry => ({
                   ...entry, price: surcharge ? entry.price : '',
                 })) : [],
+                ...(styleCode || hasSavedStyleCode ? { styleCode } : {}),
               })} onReset={options.reset} />
             <DraftTeamNotice error={options.error} conflict={options.conflict} />
           </section>
