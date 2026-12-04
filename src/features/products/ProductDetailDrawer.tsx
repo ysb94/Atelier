@@ -34,7 +34,7 @@ import {
   isSabangnetCodeField,
   sabangnetCodeByStyleId,
 } from '@/lib/codes/sabangnet-style-codes'
-import { PRODUCT_IMAGE_PATH_KEY, isImageField, pickImageSources } from '@/lib/products/product-image'
+import { LOGISTICS_IMAGE_KEY, PRODUCT_IMAGE_PATH_KEY, isImageField, pickImageSources } from '@/lib/products/product-image'
 import { productRepresentativeImagePath } from '@/lib/supabase/product-representative-images'
 import {
   hasCategoryTree,
@@ -349,7 +349,7 @@ export function ProductDetailDrawer() {
   })
 
   const styles = stylesQuery.data ?? emptyList()
-  const fields = fieldsQuery.data ?? emptyList()
+  const fields = useMemo(() => fieldsQuery.data?.filter(field => field.systemKey !== LOGISTICS_IMAGE_KEY) ?? emptyList<BrandField>(), [fieldsQuery.data])
   const seasons = seasonsQuery.data ?? emptyList()
   const ownCodes = codesQuery.data ?? emptyList()
   const assignments = assignmentsQuery.data ?? emptyList()

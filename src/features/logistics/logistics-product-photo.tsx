@@ -121,15 +121,16 @@ function PhotoSequence({
 }: LogisticsProductPhotoProps) {
   const active = useWorkspaceTabActivity()
   const [failed, setFailed] = useState<string[]>([])
-  const logistics = pickImageSources(logisticsPhoto, styleNo, LOGISTICS_IMAGE_KEY).find(source => !failed.includes(source))
-  const representative = useProductRepresentativeImage(active && !logistics ? product?.path : null)
+  // An empty SKU keeps this lookup limited to the URL attached to the row.
+  const attached = pickImageSources(logisticsPhoto, '', LOGISTICS_IMAGE_KEY).find(source => !failed.includes(source))
+  const representative = useProductRepresentativeImage(active && !attached ? product?.path : null)
   const signed = representative.url && !failed.includes(representative.url) ? representative.url : null
-  const pending = active && !logistics && Boolean(productPending || representative.pending)
+  const pending = active && !attached && Boolean(productPending || representative.pending)
   const original = pending || product?.path !== undefined ? null : [
     ...pickImageSources(product?.originalUrl, styleNo, PRODUCT_IMAGE_KEY),
     ...ruleImageUrls(styleNo, PRODUCT_IMAGE_KEY),
   ].find(source => !source.startsWith('storage://') && !failed.includes(source))
-  const src = logistics ?? signed ?? original
+  const src = attached ?? signed ?? original
   const shell = cn(size ? 'shrink-0 overflow-hidden rounded border border-border bg-muted' : 'size-full', className)
   const style = size ? { width: size, height: size } : undefined
   const Placeholder = size ? ImageOff : Image

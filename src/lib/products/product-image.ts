@@ -37,12 +37,6 @@ export const IMAGE_RULES: Record<string, ProductImageRule> = {
     extensions: ['jpg', 'png'],
     letterCase: 'upper',
   },
-  [LOGISTICS_IMAGE_KEY]: {
-    folderUrl: 'https://cdn2.auchee.com/Prod_Images/M_code',
-    suffix: '_code',
-    extensions: ['jpg', 'png'],
-    letterCase: 'upper',
-  },
 }
 
 function baseName(styleNo: string, rule: ProductImageRule): string {

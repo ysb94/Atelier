@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CargoInboundCompletionDialog } from '@/features/logistics/CargoInboundCompletionDialog'
 import { CargoLinePhoto } from '@/features/logistics/CargoUnloadListDialog'
+import { useLogisticsProductPhotos } from '@/features/logistics/logistics-product-photo'
 import {
   CARGO_WAREHOUSE_LINE_LIST_COLUMNS,
   type CargoLineListColumnKey,
@@ -22,10 +23,6 @@ import {
   storedRowToCargoLineListValues,
 } from '@/lib/cargo/line-list'
 import { useRenderWatch } from '@/lib/diagnostics'
-import {
-  LOGISTICS_IMAGE_KEY,
-  ruleImageUrls,
-} from '@/lib/products/product-image'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
 
 type CargoWarehouseSlotDialogProps = {
@@ -86,6 +83,8 @@ export function CargoWarehouseSlotDialog({
       })),
     [rows],
   )
+  const styleNos = useMemo(() => displayRows.map(({ cells }) => cells.styleNo), [displayRows])
+  const photos = useLogisticsProductPhotos(brandId, 'style_no', styleNos)
   const busy = saving || completing || downloadingExcel
 
   function slotValue(row: CargoInboundTidyRow) {
@@ -129,12 +128,9 @@ export function CargoWarehouseSlotDialog({
           ...storedRowToCargoLineListValues(row),
           warehouseSlot: slotValue(row),
         })
-        return CARGO_WAREHOUSE_LINE_LIST_COLUMNS.map((column) => {
-          if (column.key === 'photo') {
-            return ruleImageUrls(cells.styleNo, LOGISTICS_IMAGE_KEY)[0] ?? ''
-          }
-          return cells[column.key]
-        })
+        return CARGO_WAREHOUSE_LINE_LIST_COLUMNS.map((column) =>
+          column.key === 'photo' ? '' : cells[column.key],
+        )
       })
       const sheet = XLSX.utils.aoa_to_sheet([headers, ...body])
       sheet['!cols'] = [
@@ -325,6 +321,8 @@ export function CargoWarehouseSlotDialog({
                               <CargoLinePhoto
                                 styleNo={cells.styleNo}
                                 name={cells.name}
+                                product={photos.matches?.get(cells.styleNo)}
+                                productPending={photos.pending}
                               />
                             </td>
                           )

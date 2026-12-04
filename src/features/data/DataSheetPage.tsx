@@ -42,7 +42,7 @@ import {
   getStyleFieldDisplay,
 } from '@/lib/products/style-fields'
 import { styleCategoryFieldLabel } from '@/lib/products/product-categories'
-import { PRODUCT_IMAGE_PATH_KEY } from '@/lib/products/product-image'
+import { LOGISTICS_IMAGE_KEY, PRODUCT_IMAGE_PATH_KEY } from '@/lib/products/product-image'
 import { useStyleCategoryIndexes } from '@/lib/products/use-style-category-index'
 import {
   STYLE_STATUS_LABEL,
@@ -358,7 +358,7 @@ export function DataSheetPage() {
   const sortParam = searchParams.get('sort')
   const sortDirection = searchParams.get('dir') === 'desc' ? 'desc' : 'asc'
   const blankParam = searchParams.get('blank')
-  const needsCatalog = Boolean(sortParam || blankParam)
+  const needsCatalog = Boolean((sortParam && sortParam !== LOGISTICS_IMAGE_KEY) || (blankParam && blankParam !== LOGISTICS_IMAGE_KEY))
   const pageQuery = useQuery({
     queryKey: companyQueryKey(
       'styles-page',
@@ -406,6 +406,7 @@ export function DataSheetPage() {
     emptyList<BrandField>()
   const fields = useMemo(() => registeredFields.map((field) => field.systemKey === 'onHand'
     ? { ...field, label: TOTAL_STOCK_COLUMN.label } : field), [registeredFields])
+  const displayFields = useMemo(() => fields.filter(field => field.systemKey !== LOGISTICS_IMAGE_KEY), [fields])
   const chinaUnitCostFieldByBrand = useMemo(() => {
     const result = new Map<string, BrandField>()
     for (const [brandId, definitions] of fieldsByBrand) {
@@ -434,18 +435,18 @@ export function DataSheetPage() {
   const legacyColumns = useMemo(() => {
     if (!owner) return []
     if (singleBrand) {
-      return withBrandColumn(withOwnBarcodeColumn(columnsForSheet(fields, owner)))
+      return withBrandColumn(withOwnBarcodeColumn(columnsForSheet(displayFields, owner)))
     }
     return withBrandColumn(withOwnBarcodeColumn([
       STYLE_NO_COLUMN, NAME_COLUMN, ...(wholeSheet ? [CHINA_UNIT_COST_COLUMN, TOTAL_STOCK_COLUMN] : []),
     ]))
-  }, [fields, owner, singleBrand, wholeSheet])
+  }, [displayFields, owner, singleBrand, wholeSheet])
   const productColumns = useMemo(() => {
     if (!wholeSheet) return legacyColumns
-    const base = singleBrand ? columnsForSheet(fields, 'all') : [STYLE_NO_COLUMN, NAME_COLUMN, CHINA_UNIT_COST_COLUMN, TOTAL_STOCK_COLUMN]
+    const base = singleBrand ? columnsForSheet(displayFields, 'all') : [STYLE_NO_COLUMN, NAME_COLUMN, CHINA_UNIT_COST_COLUMN, TOTAL_STOCK_COLUMN]
     return [...base.slice(0, 2), BRAND_COLUMN, ...base.slice(2).filter((column) =>
       !isSabangnetCodeField(column) && column.systemKey !== 'brand' && column.systemKey !== 'ownBarcode')]
-  }, [fields, legacyColumns, singleBrand, wholeSheet])
+  }, [displayFields, legacyColumns, singleBrand, wholeSheet])
   const columns = useMemo(() => [...productColumns, ...linkedCodes.display.columns], [productColumns, linkedCodes.display])
 
   const seasonById = useMemo(

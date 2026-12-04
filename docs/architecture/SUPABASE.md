@@ -2011,11 +2011,12 @@ Supabase, PostgreSQL, Auth, Storage, RLS, MCP 또는 데이터 이전 작업 전
   실제 목록 유효성 검사를 넣는다. 업로드 파서는 기존 SheetJS로 셀 표시값만 읽는다.
 - `brand_fields.type`에 `image`를 허용한다. 시스템 이미지 항목은 두 개다.
   - `imageUrl`(표시 이름 `대표이미지`, 공통): 품번 바로 뒤에 둔다.
-  - `logisticsImageUrl`(표시 이름 `물류이미지`, 물류): 물류 열 묶음 끝에 둔다.
+  - `logisticsImageUrl`(물류이미지)은 이전 자료와 입력 양식 호환에 남겨 둔다. 상품 화면은
+    대표사진과 품번을 표시한다. 물류 화면의 자동 사진도 같은 상품 대표사진을 사용한다.
+    입고 행에 직접 첨부한 사진은 해당 행에서 우선 표시한다.
   - 항목 관리에서 표시 이름을 바꿀 수 있고 `image` 유형으로 열을 더 만들 수도 있다.
-- 주소는 품번으로 계산한다. 규칙은 `src/lib/products/product-image.ts`의 `IMAGE_RULES`
-  한 곳에 시스템 키별로 둔다. 이미지 항목마다 폴더가 다르기 때문이다. 상품 수천 건에
-  값을 넣지 않아도 적용되고, 폴더나 도메인이 바뀌면 이 상수만 고친다.
+- 아직 이관되지 않은 대표사진의 주소는 품번으로 계산한다. 규칙은
+  `src/lib/products/product-image.ts`의 `IMAGE_RULES`에 둔다.
   - `imageUrl` 폴더: `https://cdn2.auchee.com/Prod_Images/Clean`
   - 파일 이름: 대문자 품번 그대로(`M0001`). 소문자는 열리지 않는다.
   - 확장자: `jpg`를 먼저 시도하고 실패하면 `png`를 시도한다. 같은 폴더에 두 형식이
