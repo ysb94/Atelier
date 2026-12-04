@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 const statePath = fileURLToPath(new URL('../src/features/china/purchase-orders/china-shipment-documents.ts', import.meta.url)).replaceAll('\\', '/')
 const storagePath = fileURLToPath(new URL('../src/features/china/purchase-orders/china-shipment-document-storage.ts', import.meta.url)).replaceAll('\\', '/')
 const issuedBoxesPath = fileURLToPath(new URL('../src/features/china/purchase-orders/ChinaShipmentIssuedBoxes.tsx', import.meta.url)).replaceAll('\\', '/')
+const outputBoxesPath = fileURLToPath(new URL('../src/features/china/purchase-orders/china-shipment-output-boxes.ts', import.meta.url)).replaceAll('\\', '/')
 const output = await build({
   configFile: false, logLevel: 'silent',
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
@@ -19,9 +20,10 @@ const output = await build({
       import * as state from ${JSON.stringify(statePath)};
       import * as storage from ${JSON.stringify(storagePath)};
       import { ChinaShipmentIssuedBoxes } from ${JSON.stringify(issuedBoxesPath)};
+      import { issuedShipmentBatches } from ${JSON.stringify(outputBoxesPath)};
       import { createRoot } from 'react-dom/client';
       import { createElement } from 'react';
-      window.fixture = { ...state, ...storage };
+      window.fixture = { ...state, ...storage, issuedShipmentBatches };
       window.mountIssuedBoxes = doc => createRoot(document.body.appendChild(document.createElement('main')))
         .render(createElement(ChinaShipmentIssuedBoxes, { document: doc, busy: false, onAction: async () => null }));
     ` : undefined,
@@ -53,6 +55,37 @@ try {
     await page.waitForFunction(() => Boolean(window.fixture), undefined, { timeout: 5000 })
       .catch(error => { throw new Error(['납품서 검증 모듈 로드 실패', ...errors].join('\n'), { cause: error }) })
   }
+
+  const issuedRows = await first.evaluate(() => {
+    const product = quantity => ({ sku: 'M0100', name: '검수 가방', quantity })
+    const box = (id, sd, items) => ({ id, sd, items, issuedAt: '2026-12-04T03:00:00Z' })
+    const firstBox = box('first', 1, [product(30)])
+    const secondBox = box('second', 2, [product(10), product(20), { sku: 'M0200', name: '합포장 파우치', quantity: 5 }])
+    const thirdBox = box('third', 3, [product(15)])
+    const lastBox = box('last', 4, [product(30)])
+    const history = [
+      { kind: 'issue', id: 'batch-one', after: [firstBox, secondBox, thirdBox] },
+      { kind: 'issue', id: 'batch-two', after: [lastBox] },
+    ]
+    const rows = boxes => fixture.issuedShipmentBatches({ boxes, history }).map(({ number, rows }) => ({
+      number, rows: rows.map(({ key, sku, quantity, packs }) => [sku, key, quantity,
+        packs.map(({ perBox, boxCount, quantity, sdLabel }) => [perBox, boxCount, quantity, sdLabel])]),
+    }))
+    return {
+      original: rows([firstBox, secondBox, thirdBox, lastBox]),
+      corrected: rows([box('first', 1, [product(15)]), thirdBox, { ...lastBox, sd: 2 }]),
+    }
+  })
+  const bagKey = JSON.stringify(['M0100', '검수 가방'])
+  const pouchKey = JSON.stringify(['M0200', '합포장 파우치'])
+  assert.deepEqual(issuedRows.original, [
+    { number: 1, rows: [['M0100', bagKey, 75n, [[30n, 2, 60n, 'SD 1~2'], [15n, 1, 15n, 'SD 3']]], ['M0200', pouchKey, 5n, [[5n, 1, 5n, 'SD 2']]]] },
+    { number: 2, rows: [['M0100', bagKey, 30n, [[30n, 1, 30n, 'SD 4']]]] },
+  ])
+  assert.deepEqual(issuedRows.corrected, [
+    { number: 1, rows: [['M0100', bagKey, 30n, [[15n, 2, 30n, 'SD 1, 3']]]] },
+    { number: 2, rows: [['M0100', bagKey, 30n, [[30n, 1, 30n, 'SD 2']]]] },
+  ])
 
   const outcome = await first.evaluate(async () => {
     const { applyShipmentDocumentAction: transition, createShipmentDocument: create } = fixture

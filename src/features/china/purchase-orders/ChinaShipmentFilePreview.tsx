@@ -658,19 +658,23 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               </th></tr>
               {batch.rows.map(row => {
                 const product = productsByNameAndSku.get(row.key)
-                const quantity = row.quantity.toLocaleString('ko-KR')
-                return <tr key={row.key} className="shipment-file-issued-row">
-                  <td><Lock className="shipment-file-issued-lock" aria-hidden="true" /></td>
-                  <td>{product && <BrandMark brand={brands.get(product.brandId)} />}</td>
-                  <td>{row.sku && <ProductPhoto sku={row.sku} imageUrl={product?.imageUrl} />}</td>
-                  <th scope="row" className="shipment-file-name">{row.name}</th>
-                  <td className="shipment-file-divider">{quantity}</td>
-                  <td>{row.perBox?.toLocaleString('ko-KR') ?? '혼합'}</td>
-                  <td>{formatPurchaseQuantity(row.boxCount)}</td>
-                  <td>{quantity}개</td>
-                  <td className="shipment-file-sd" title={row.sdLabel}>{row.sdLabel}</td>
-                  <td>발행 완료</td>
-                </tr>
+                const rowSpan = row.packs.length
+                return <Fragment key={row.key}>
+                  {row.packs.map((pack, index) => <tr key={pack.perBox.toString()} className="shipment-file-issued-row">
+                    {index === 0 && <>
+                      <td rowSpan={rowSpan}><Lock className="shipment-file-issued-lock" aria-hidden="true" /></td>
+                      <td rowSpan={rowSpan}>{product && <BrandMark brand={brands.get(product.brandId)} />}</td>
+                      <td rowSpan={rowSpan}>{row.sku && <ProductPhoto sku={row.sku} imageUrl={product?.imageUrl} />}</td>
+                      <th scope="row" rowSpan={rowSpan} className="shipment-file-name">{row.name}</th>
+                      <td rowSpan={rowSpan} className="shipment-file-divider">{row.quantity.toLocaleString('ko-KR')}</td>
+                    </>}
+                    <td>{pack.perBox.toLocaleString('ko-KR')}</td>
+                    <td>{formatPurchaseQuantity(pack.boxCount)}</td>
+                    <td>{pack.quantity.toLocaleString('ko-KR')}개</td>
+                    <td className="shipment-file-sd" title={pack.sdLabel}>{pack.sdLabel}</td>
+                    {index === 0 && <td rowSpan={rowSpan}>발행 완료</td>}
+                  </tr>)}
+                </Fragment>
               })}
             </tbody>)}
             <tbody>{totals.map(({ line, product, name, packs, remaining, complete }) => {
