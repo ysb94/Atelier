@@ -1,12 +1,16 @@
+import type { ChinaOutboundBoxQuantities } from '@/lib/supabase/china-outbound-purchases'
+
 export type ChinaPurchaseTab = 'purchase' | 'outbound' | 'purchaseRequests'
 export type ChinaPurchaseAudience = 'manager' | 'worker'
 
 export const CHINA_PURCHASE_PREVIEW_AVAILABLE = import.meta.env?.DEV === true
-export const CHINA_PURCHASE_PREVIEW_TABS: readonly { value: ChinaPurchaseTab; label: string }[] = [
+  || import.meta.env?.VITE_CHINA_PURCHASE_TEST_PREVIEW === true
+export const CHINA_PURCHASE_TABS = ([
   { value: 'purchase', label: '발주서' },
   { value: 'outbound', label: '출고작업' },
   { value: 'purchaseRequests', label: '확인요청' },
-]
+] satisfies { value: ChinaPurchaseTab; label: string }[])
+  .filter(tab => CHINA_PURCHASE_PREVIEW_AVAILABLE || tab.value === 'outbound')
 
 export type ChinaPurchaseBrand = {
   id: string
@@ -29,6 +33,7 @@ export type ChinaPurchaseReceipt = {
   quantity: number
   documentNo?: string
   trackingNumber?: string
+  shipmentRegion?: ChinaShipmentRegion
 }
 
 export type ChinaPurchaseRound = {
@@ -48,6 +53,10 @@ export type ChinaPurchaseProduct = {
   sku: string
   name: string
   imageUrl?: string
+  chineseName?: string
+  boxQuantities?: ChinaOutboundBoxQuantities
+  factoryIds?: readonly string[]
+  settingsRevision?: string | null
   rounds: readonly ChinaPurchaseRound[]
 }
 
@@ -64,8 +73,12 @@ export type ChinaPurchaseData = {
   requests: readonly ChinaPurchaseRequest[]
 }
 
+export type ChinaShipmentRegion = { id: string; name: string }
+export type ChinaShipmentStart = { shippedOn: string; shipmentRegion: ChinaShipmentRegion }
+
 export type ChinaPurchaseDeliveryDraft = {
   shippedOn: string
+  shipmentRegion?: ChinaShipmentRegion
   trackingNumber: string
   items: { key: string; roundId: string; quantity: string }[]
 }
@@ -75,12 +88,27 @@ export const PURCHASE_OVERDUE_DAYS = 60
 const quantityFormat = new Intl.NumberFormat('ko-KR')
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
 
+export function validPurchaseShippingDate(value: string) {
+  if (!isoDate.test(value)) return false
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
 export function purchaseReceived(round: ChinaPurchaseRound) {
   return round.receipts.reduce((sum, receipt) => sum + receipt.quantity, 0)
 }
 
 export function purchaseRemaining(round: ChinaPurchaseRound) {
   return Math.max(0, round.orderedQuantity - purchaseReceived(round))
+}
+
+export function purchaseOpenQuantity(round: ChinaPurchaseRound) {
+  return round.closed ? 0 : purchaseRemaining(round)
+}
+
+export function purchaseHasOpenFirstPlanningRound(product: ChinaPurchaseProduct) {
+  return product.rounds.some(round =>
+    round.number === 1 && round.source === 'planning' && purchaseOpenQuantity(round) > 0)
 }
 
 export function purchaseElapsedDays(startDate: string, endDate: string) {

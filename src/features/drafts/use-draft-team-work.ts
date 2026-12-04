@@ -1,14 +1,16 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
+import { chinaOutboundPurchaseProductsPrefix } from '@/lib/supabase/china-outbound-purchases'
 import {
-  listDraftTeamWork, saveDraftTeamWork, type DraftOrderNumbers, type DraftTeamRecord, type DraftTeamSection, type DraftTeamValues,
+  listDraftTeamWork, saveDraftTeamWork, type DraftOrderAction, type DraftOrderNumbers, type DraftTeamRecord, type DraftTeamSection, type DraftTeamValues,
 } from '@/lib/supabase/draft-team-work'
 
 export type DraftTeamWork = {
   ready: boolean
   records?: ReadonlyMap<DraftTeamSection, DraftTeamRecord>
-  save: <S extends DraftTeamSection>(section: S, value: DraftTeamValues[S], confirmed: boolean, revision: string | null, styleNumbers?: DraftOrderNumbers) => Promise<string>
+  reload?: () => Promise<void>
+  save: <S extends DraftTeamSection>(section: S, value: DraftTeamValues[S], confirmed: boolean, revision: string | null, styleNumbers?: DraftOrderNumbers, orderAction?: DraftOrderAction) => Promise<string>
 }
 
 export function useDraftTeamWork(actorId: string | undefined, drafts: readonly { id: string; brandId?: string | null }[], enabled = true) {
@@ -37,9 +39,11 @@ export function useDraftTeamWork(actorId: string | undefined, drafts: readonly {
     return {
       ready: query.isSuccess,
       records: byDraft.get(draftId),
-      async save(section, value, confirmed, revision, styleNumbers) {
+      reload: () => client.invalidateQueries({ queryKey: key, exact: true }),
+      async save(section, value, confirmed, revision, styleNumbers, orderAction) {
+        const sendToChina = orderAction === 'confirm-and-send-china'
         try {
-          const row = await saveDraftTeamWork(draftId, section, value, confirmed, revision, styleNumbers)
+          const row = await saveDraftTeamWork(draftId, section, value, confirmed, revision, styleNumbers, orderAction)
           await client.cancelQueries({ queryKey: key, exact: true })
           client.setQueryData<DraftTeamRecord[]>(key, current => [
             ...(current ?? []).filter(item => item.draft_id !== draftId || item.section !== section), row,
@@ -50,9 +54,18 @@ export function useDraftTeamWork(actorId: string | undefined, drafts: readonly {
             if (brandId) void client.invalidateQueries({ queryKey: ['styles', brandId] })
             void client.invalidateQueries({ queryKey: ['brands'] })
           }
+          if (sendToChina) {
+            void client.invalidateQueries({
+              queryKey: chinaOutboundPurchaseProductsPrefix,
+              predicate: ({ queryKey }) => queryKey[2] === actorId,
+            })
+          }
           return row.revision
         } catch (error) {
-          if ((error as { code?: string })?.code === '40001') void client.invalidateQueries({ queryKey: key, exact: true })
+          const code = (error as { code?: string })?.code
+          if (code === '40001' || (sendToChina && code === 'PT409')) {
+            void client.invalidateQueries({ queryKey: key, exact: true })
+          }
           throw error
         }
       },
@@ -82,22 +95,30 @@ export function useDraftTeamSection<S extends DraftTeamSection>(
     setError('')
   }
 
-  async function save(confirmed: boolean, payload = value, mode: 'manual' | 'temporary' = 'manual', styleNumbers?: DraftOrderNumbers) {
-    if (locked || conflict || inFlight.current) return
+  async function save(
+    confirmed: boolean, payload = value, mode: 'manual' | 'temporary' = 'manual',
+    styleNumbers?: DraftOrderNumbers, orderAction?: DraftOrderAction,
+  ) {
+    if (locked || conflict || inFlight.current) return false
     inFlight.current = true
     setSaving(mode)
     setError('')
     try {
-      const savedRevision = await work.save(section, payload, confirmed, edit ? edit.revision : revision, styleNumbers)
+      const savedRevision = await work.save(section, payload, confirmed, edit ? edit.revision : revision, styleNumbers, orderAction)
       setEdit(current => current && current !== edit ? { ...current, revision: savedRevision } : undefined)
+      return true
     } catch (failure) {
       const { code, message } = (failure ?? {}) as { code?: string; message?: string }
+      const sendToChina = orderAction === 'confirm-and-send-china'
       setError(code === '42501' ? '기획안을 편집할 권한이 없습니다.'
-        : code === '40001' ? '다른 화면에서 먼저 저장했습니다.'
+        : code === '40001' || (sendToChina && code === 'PT409') ? '다른 화면에서 먼저 저장했습니다.'
           : section === 'md-quantity' && code === 'P0001' && message ? message
-          : section === 'md-quantity' && code === 'PGRST202' ? '공유 DB 적용 후 발주 수량을 확정할 수 있습니다.'
+          : section === 'md-quantity' && code === 'PGRST202' ? sendToChina
+            ? '공유 DB 적용 후 중국 발주를 확정 및 전송할 수 있습니다.' : '공유 DB 적용 후 발주 수량을 확정할 수 있습니다.'
           : ['22023', '22007', '22008'].includes(code ?? '') ? '컬러 구성 또는 입력값을 다시 확인해 주세요.'
+            : sendToChina ? '확정 및 전송 결과를 확인하지 못했습니다. 최신 상태를 다시 조회한 뒤 시도해 주세요.'
             : '저장하지 못했습니다. 입력값을 유지했습니다.')
+      return false
     } finally {
       inFlight.current = false
       setSaving(undefined)

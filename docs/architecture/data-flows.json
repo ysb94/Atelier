@@ -976,12 +976,150 @@
     ]
   },
   {
+    "id": "china-outbound-purchase-products",
+    "label": "중국 신규 발주 전송과 출고 품목 목록",
+    "origin": "중국팀의 최신 회신 단가가 확정된 기획안에서 MD 발주 수량을 확정할 때 현재 컬러의 발급 품번을 사용한다. 전송 식별자는 회사·기획안·확정 버전이며 출고 품목 식별자는 회사·브랜드·품번이다.",
+    "write": "기획안 확인 창의 확정 및 전송은 수량 확정, 품번 발급, 중국팀 전송 이력과 출고 품목 추가를 한 DB 트랜잭션에서 처리한다. 같은 요청을 다시 보내면 처리된 버전을 반환하고, 이미 목록에 있는 품번은 기존 행을 유지한다.",
+    "propagation": "중국 업무의 출고작업 탭은 기존 중국 업무·브랜드 조회 권한으로 전송 품목과 상품 정보를 읽는다. 조회에서 브랜드·상품·사진 정보를 확인할 수 없어도 접근 가능한 품번은 목록에 남긴다. 페이지를 새로고침하면 원본 정보를 다시 불러온다. 목록 응답에 인라인 사진 원본을 싣지 않으며 화면에 가까워진 행의 사진을 품목 ID와 동일한 권한으로 따로 읽는다. 필수 공장값이 비어 있는 행은 헤더 정렬과 관계없이 상단에 표시한다. 전송 UI는 개발 빌드에서 제공하고 실제 출고 품목은 일반 화면에서도 조회한다.",
+    "copies": "발급 당시 품번과 회사·브랜드·기획안·컬러·발급 상품 ID를 출고 목록에 보관한다. 전송자, 전송 시각, 확정 버전, 동일 요청 판정값을 전송 이력으로 보관한다. 브랜드·상품명·사진은 조회 시 연결한다.",
+    "reason": "상품 정보를 읽을 수 없는 상황에도 전송 품번을 잃지 않고, 호출 실패나 재시도로 품목을 중복 등록하지 않도록 한다.",
+    "resources": [
+      "table:public.product_drafts",
+      "table:public.draft_team_work",
+      "table:public.styles",
+      "table:public.brands",
+      "table:app.china_purchase_dispatches",
+      "table:app.china_outbound_purchase_skus",
+      "rpc:public.confirm_and_send_draft_china_purchase_order",
+      "rpc:public.list_china_outbound_purchase_products",
+      "rpc:public.get_china_outbound_purchase_photo"
+    ],
+    "evidence": [
+      "src/features/drafts/DraftMdTeamCell.tsx",
+      "src/features/drafts/DraftOrderConfirmationDialog.tsx",
+      "src/features/drafts/use-draft-team-work.ts",
+      "src/lib/supabase/draft-team-work.ts",
+      "src/lib/supabase/china-outbound-purchases.ts",
+      "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx",
+      "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
+      "src/features/china/purchase-orders/use-china-outbound-catalog.ts",
+      "supabase/migrations/20261202151000_china_outbound_purchase_products.sql",
+      "supabase/migrations/20261202152000_china_outbound_purchase_send.sql"
+    ]
+  },
+  {
+    "id": "china-outbound-shared-legacy-products",
+    "label": "중국 출고 기존 엑셀 품번의 공유 DB 이관",
+    "origin": "기존 관리표에서 복사한 품번, 중국명, 컬러명을 읽는다. E&J 회사의 M 품번은 마스마룰즈, V 품번은 보야통으로 확인한다. 회사·브랜드·품번으로 출고 품목을 식별하고 같은 브랜드의 전체 상품 품번을 연결한다.",
+    "write": "원본 건수와 중복을 대조한 뒤 회사·브랜드·품번별 출고 품목에 추가한다. 중국명과 컬러명을 공백으로 이어 저장하고 두 값이 모두 비었으면 빈칸으로 둔다. 같은 품번을 다시 이관할 때 이미 채운 중국어 이름은 보존한다. 이관 자체로 신규 발주나 기획안 회차를 생성하지 않는다.",
+    "propagation": "중국 업무 출고작업의 공유 DB 조회는 전송된 품목과 기존 이관 품목을 함께 돌려준다. 이관한 중국어 이름을 품번과 함께 표시하고 품번·상품명·중국어 이름 검색에 사용한다. 전체 상품 연결을 확인하지 못한 품번도 출고 목록에 남긴다. 중국 업무 역할과 회사·브랜드 조회 권한으로 제한한다.",
+    "copies": "원본 파일을 DB에 복제하지 않는다. 출고 품목에는 품번, 브랜드, 연결된 상품 ID, 중국어 이름을 보관한다. 전체 상품에서 확인된 이름과 사진 정보는 조회 시 연결한다.",
+    "reason": "기존 관리값을 업무 기록으로 이관하고, 이후 동일한 품번으로 신규 발주가 전송될 때 품목 ID와 중국어 이름을 보존한다.",
+    "resources": [
+      "table:public.brands",
+      "table:public.styles",
+      "table:app.china_outbound_purchase_skus",
+      "rpc:public.list_china_outbound_purchase_products"
+    ],
+    "evidence": [
+      "src/features/china/purchase-orders/china-outbound-local-import.ts",
+      "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
+      "src/features/china/purchase-orders/use-china-outbound-catalog.ts",
+      "src/lib/supabase/china-outbound-purchases.ts",
+      "supabase/migrations/20261202151000_china_outbound_purchase_products.sql",
+      "scripts/verify-china-outbound-purchase-db.mjs"
+    ]
+  },
+  {
+    "id": "china-outbound-local-product-import",
+    "label": "중국 출고품목 기존 품번과 중국어 이름 미리보기",
+    "origin": "기존 관리표를 복사한 UTF-8 탭 구분 텍스트에서 품번, 중국명, 컬러명을 읽는다. 엑셀의 품번이 같은 로컬 품목을 연결하고 중국명과 컬러명은 공백으로 이어 중국어 이름에 표시한다.",
+    "write": "localhost 개발 미리보기의 기존 품번 가져오기는 브라우저에서 파일을 읽어 회사와 계정으로 구분한 브라우저 저장소에 품번과 중국어 이름을 기록한다. 빈 셀은 이미 가져온 값을 지우지 않는다.",
+    "propagation": "가져온 품번은 개발 미리보기의 ALL PRODUCT에만 표시한다. 기존 시안과 품번이 같은 경우 중복 행을 만들지 않는다. 상품명과 사진은 조회 가능한 값으로 표시한다. 새로고침하면 같은 브라우저와 계정에서 다시 읽는다.",
+    "copies": "로컬 브라우저에 정리한 품번과 중국어 이름만 보관한다. 첨부 원본 텍스트는 복사하지 않는다.",
+    "reason": "기존 관리 데이터의 형식과 누락을 실제 등록 전에 확인할 수 있게 하고, 전송 발주 및 기존 상품 데이터와 섞이지 않게 한다.",
+    "resources": ["browser:localStorage"],
+    "evidence": [
+      "src/features/china/purchase-orders/china-outbound-local-import.ts",
+      "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx"
+    ]
+  },
+  {
+    "id": "china-outbound-product-settings",
+    "label": "중국 출고 품목의 공장과 상품 입력값",
+    "origin": "출고 품목은 회사·브랜드·품번에 대응하는 품목 ID를 사용한다. 공장 목록은 같은 회사에서 공유하고 공장 ID로 상품과 연결한다. 중국 업무의 활성 관리자·담당자가 접근 가능한 브랜드의 상품을 읽고 수정한다.",
+    "write": "공장 관리에서 이름을 추가·수정하고 상품에 연결되지 않은 공장을 삭제한다. 상품 행은 중국어 이름, 두 칸의 박스당 수량, 하나 이상의 공장 연결을 같은 저장 요청에 반영한다. 공장과 품목의 저장 버전을 확인해 다른 사람이 먼저 저장한 값을 보호한다.",
+    "propagation": "ALL PRODUCT에서 DB의 공장 목록과 상품 입력값을 표시한다. 저장 성공 후 현재 목록과 공장 사용 여부를 갱신하고 새로고침 후 서버 값을 다시 읽는다. 공장 미입력 상품은 목록 위쪽에 표시한다. 개발 발주서의 공장 필터는 같은 회사·계정의 공장 및 출고 조회 캐시를 공유하고 브랜드 ID와 품번으로 화면의 기존 발주 행을 좁힌다. 예시 발주서의 브랜드는 하나로 식별되는 기존 브랜드만 연결한다. 일반 발주 데이터 연동은 별도이며, 출고 목록만으로 발주 행을 생성하지 않는다. 계정 권한 미리보기에는 실제 공장 조회를 실행하지 않는다. 로컬 출고 미리보기는 별도의 브라우저 자료를 사용한다.",
+    "copies": "기존 출고 품목의 중국어 이름을 같은 행에서 관리하고 두 칸의 박스당 수량과 저장 버전을 보관한다. 공장 이름은 회사 공장 목록에만 저장하고 상품에는 연결 관계를 보관한다.",
+    "reason": "중국 팀원이 같은 출고 품목과 공장 목록을 공유하고, 공장명을 바꾸어도 품목별 지정 관계를 유지한다. ALL PRODUCT의 공장 필터는 현재 받은 저장 공장 ID와 검색어를 화면에서 함께 적용해 추가 조회 없이 상품을 좁힌다.",
+    "resources": [
+      "table:app.china_outbound_purchase_skus",
+      "table:app.china_outbound_factories",
+      "table:app.china_outbound_product_settings",
+      "table:app.china_outbound_product_factories",
+      "rpc:public.list_china_outbound_purchase_products",
+      "rpc:public.list_china_outbound_factories",
+      "rpc:public.save_china_outbound_factory",
+      "rpc:public.delete_china_outbound_factory",
+      "rpc:public.save_china_outbound_product_settings"
+    ],
+    "evidence": [
+      "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx",
+      "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
+      "src/features/china/purchase-orders/ChinaPurchaseFactoryDirectoryDialog.tsx",
+      "src/features/china/purchase-orders/ChinaPurchaseOrdersView.tsx",
+      "src/features/china/purchase-orders/use-china-outbound-catalog.ts",
+      "src/lib/supabase/china-outbound-purchases.ts",
+      "supabase/migrations/20261202160500_china_outbound_purchase_settings.sql",
+      "supabase/migrations/20261202160600_china_outbound_initial_factories.sql",
+      "scripts/verify-china-outbound-edit-db.mjs"
+    ]
+  },
+  {
+    "id": "china-outbound-local-factory-directory",
+    "label": "중국 출고 미리보기 생산공장 목록 관리",
+    "origin": "같은 회사와 실제 로그인 계정의 로컬 브라우저에 저장된 공장 목록을 읽는다. 첫 이용 시 미리보기 기본 공장 다섯 곳을 표시한다. 공장 이름과 선택 관계는 공장 ID로 연결한다.",
+    "write": "생산공장 열 머리글의 공장 목록 관리에서 공장을 추가하고 이름을 수정하거나 삭제한다. 같은 이름과 빈 이름을 저장하지 않는다. 상품에 선택된 공장은 해당 선택을 해제한 뒤에 삭제할 수 있다.",
+    "propagation": "목록 변경은 같은 화면의 상품별 생산공장 선택지와 공장 필터에 반영한다. 미리보기의 필터는 화면에서 선택한 공장 ID를 사용한다. 이름을 수정해도 선택한 공장 ID를 유지한다. localhost 개발 화면과 test 검수 사이트의 예시 미리보기는 각 사이트에서 같은 브라우저와 계정으로 새로고침하면 해당 공장 목록을 다시 읽는다.",
+    "copies": "회사와 계정으로 구분한 브라우저 저장소에 공장 ID와 이름만 보관한다. 기존 품번 가져오기 저장값과 별개다.",
+    "reason": "공장 목록 변경과 상품별 공장 선택을 로컬에서 확인하고, 이름이 바뀌어도 기존 선택이 끊기지 않도록 한다.",
+    "resources": ["browser:localStorage"],
+    "evidence": [
+      "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
+      "src/features/china/purchase-orders/ChinaPurchaseFactoryDirectoryDialog.tsx",
+      "src/features/china/purchase-orders/china-outbound-local-factories.ts"
+    ]
+  },
+  {
+    "id": "china-outbound-local-shipment-regions",
+    "label": "중국 출고장 미리보기 출고 지역 관리",
+    "origin": "localhost 개발 화면과 test 검수 사이트의 중국 업무에서 같은 회사와 로그인 계정의 브라우저 출고 지역 목록을 읽는다. 저장 목록이 없으면 광저우와 이우를 제공한다.",
+    "write": "출고장 추가 모달의 출고 지역 옆 관리 버튼에서 이름을 추가·수정하거나 확인 후 삭제한다. 빈 이름과 정규화했을 때 같은 이름을 거절한다.",
+    "propagation": "출고장 추가의 지역 버튼에 즉시 반영한다. 이름 변경은 같은 지역 ID를 유지한다. 유효한 지역과 선적일을 확인하면 개발 화면과 test 검수 사이트의 중국 업무에서 독립된 출고 파일 탭이 열리고, 탭을 닫으면 기존 중국 업무로 돌아간다. 파일 왼쪽 목록은 같은 회사·계정의 발주서 미리보기 원본을 읽어 열린 차수가 있는 상품에 대해 발주서와 같은 기준일로 남은 수량과 +60 수량을 집계한다. 예시 입고완료는 열린 출고 파일의 목록에 즉시 반영한다.",
+    "copies": "회사와 계정으로 구분한 독립 브라우저 키에 지역 ID와 이름을 보관한다. 출고 파일 탭은 고유 ID와 선택 당시 지역 이름, 선적일, 한국 기준 생성일을 URL에 보관한다. 상품 ID, 직접등록 이름, 납품·포장 수량과 합포장 상태는 파일 초안의 메모리에만 둔다. 합포장에는 상품 ID, 포장 줄 위치, 줄 안의 박스 위치를 보관한다. 담은 상품에서 단일 SD를 체크하거나 범위를 펼쳐 페이지별로 체크한 뒤 같은 표 상단에서 묶는다. 표의 SD 범위와 겉박스 수, 읽기 전용 출력 미리보기는 같은 합포장 결과를 참조한다. 납품 입력과 출력 미리보기는 발주 잔량 및 서버 저장에 반영하지 않는다.",
+    "reason": "같은 지역과 날짜의 출고 파일도 현재 작업 세션에서 각각 열어 볼 수 있게 한다.",
+    "resources": ["browser:localStorage"],
+    "evidence": [
+      "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
+      "src/features/china/purchase-orders/ChinaShipmentStartDialog.tsx",
+      "src/features/china/purchase-orders/ChinaShipmentRegionDirectoryDialog.tsx",
+      "src/features/china/purchase-orders/china-outbound-local-shipment-regions.ts",
+      "src/features/china/purchase-orders/ChinaShipmentFilePreviewRoute.tsx",
+      "src/features/china/purchase-orders/ChinaShipmentFilePreview.tsx",
+      "src/features/china/purchase-orders/ChinaShipmentOutputPreviewDialog.tsx",
+      "src/features/china/purchase-orders/china-shipment-output-boxes.ts",
+      "src/features/china/purchase-orders/china-purchase-preview-state.ts",
+      "src/lib/workspace/china-shipment-preview-navigation.ts",
+      "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx"
+    ]
+  },
+  {
     "id": "china-purchase-preview-comments",
     "label": "중국 발주서 미리보기의 미열람 폴더, 확인요청 댓글과 담당자 설정",
     "origin": "댓글의 대상은 예시 발주 회차 ID로 확인하고, 작성자 이름은 현재 화면의 기존 직원 프로필 표시 이름을 사용한다. 설정 후보는 동일 회사 재직 직원의 기존 채팅 명단에서 조회한다. 로그인 세션과 설정 계정에 일치하는 활성 프로필은 발주서 설정에서 본인 후보로 합친다. 부서 표시명은 공용 활성 부서 캐시를 사용한다.",
-    "write": "댓글 등록 시 작성자 이름과 브라우저의 등록 시각을 해당 회차의 미리보기 상태에 추가한다. 확인요청 수신자와 입고완료 처리 담당자는 직원 ID 목록으로 각각 지정한다. 댓글과 설정은 서버에 저장하지 않는다.",
+    "write": "댓글 등록 시 작성자 이름과 브라우저의 등록 시각을 해당 회차의 미리보기 상태에 추가한다. 확인요청 수신자와 입고완료 처리 담당자는 직원 ID 목록으로 각각 지정한다. 출고장 추가에서 확정한 선적일과 출고 지역은 새 출고 파일 미리보기 탭으로 전달한다. 댓글, 설정 및 출고 파일의 입력은 미리보기 화면 상태에서 유지한다.",
     "propagation": "발주서·출고작업·확인요청 탭과 담당자 설정은 개발 빌드에서 제공한다. 개발 미리보기에서는 예시 미열람 폴더 수를 발주서 탭에 표시한다. 미열람 폴더가 남아 있으면 전체·신규발주 선택을 잠근다. 활성 작업 탭에서 해당 폴더 상세 목록을 표시한 뒤 예시 읽음 상태를 갱신한다. 확인요청 탭은 미열람 요청 건수를 표시하고, 활성 탭에서 회차별 상세가 열린 뒤 현재 댓글 버전을 읽음으로 반영한다. 읽은 요청은 목록에 계속 표시하며 해당 차수의 입고완료 후 목록과 건수에서 제외한다. 같은 회차의 확인요청 창에서 댓글에 이름과 한국 시간 작성일시를 표시한다. 중국팀 원부서·파트 및 작업자 화면에서는 설정 버튼을 숨긴다. 미리보기의 입고완료는 지정된 관리 화면 계정에서만 실행된다.",
-    "copies": "미리보기 댓글에 등록 당시 표시 이름과 ISO 시각을 보관한다. 발주서 화면의 메모리에서 예시 미열람 폴더 ID, 로그인 계정과 회차별로 읽은 댓글 버전, 수신자와 처리 담당자 목록을 유지한다. 페이지를 새로고침하면 예시 미열람 상태가 초기화된다.",
+    "copies": "미리보기 댓글에 등록 당시 표시 이름과 ISO 시각을 보관한다. 예시 발주 데이터와 미열람 폴더 ID는 동일 회사와 로그인 계정의 브라우저 메모리 쿼리에 유지한다. 확인요청의 회차별 읽은 댓글 버전, 수신자와 처리 담당자 목록은 발주서 작업 화면에 유지한다. 페이지를 새로고침하면 예시 상태가 초기화된다. 출고작업 ALL PRODUCT의 신규발주 표시는 기획안에서 온 1차 발주의 완료 상태와 잔량으로 계산하며 별도 저장하지 않는다.",
     "reason": "열람 계정이 바뀌어도 댓글 작성 정보를 유지하고, 실제 발주·알림 연동 전에 두 담당 목록의 지정 흐름과 입고완료 표시를 확인할 수 있게 한다.",
     "resources": [
       "table:public.profiles",
@@ -994,6 +1132,10 @@
       "src/lib/supabase/auth.tsx",
       "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx",
       "src/features/china/purchase-orders/china-purchase-preview.ts",
+      "src/features/china/purchase-orders/china-purchase-preview-state.ts",
+      "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
+      "src/features/china/purchase-orders/ChinaShipmentStartDialog.tsx",
+      "src/features/china/purchase-orders/ChinaPurchaseDeliveryForm.tsx",
       "src/features/china/purchase-orders/china-purchase-model.ts"
     ]
   },

@@ -6,8 +6,10 @@ import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activ
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { RELEASE_MD_ID } from '@/lib/company/release-access'
+import { isPreviewProfile } from '@/lib/company/profile-preview'
+import { useAuth } from '@/lib/supabase/auth'
 import { listOrgChartMembers } from '@/lib/supabase/profiles'
-import type { DraftOrderNumbers, DraftTeamValues } from '@/lib/supabase/draft-team-work'
+import type { DraftOrderAction, DraftOrderNumbers, DraftTeamValues } from '@/lib/supabase/draft-team-work'
 import type { ProductDraftSummary } from '@/lib/supabase/product-drafts'
 import { cn } from '@/lib/utils'
 import {
@@ -139,10 +141,13 @@ export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, pr
   chinaTeamOrder: boolean; orderRequirements: string; children?: ReactNode
 }) {
   const catalog = useContext(DraftMdOptionsContext)
+  const { profile, session } = useAuth()
+  const tabActive = useWorkspaceTabActivity()
   const [editingArrival, setEditingArrival] = useState(false)
   const [managingOptions, setManagingOptions] = useState<DraftMdOptionField | null>(null)
   const [editingPeriod, setEditingPeriod] = useState(false)
   const [confirmingQuantity, setConfirmingQuantity] = useState(false)
+  const [chinaOrderSent, setChinaOrderSent] = useState(false)
   const listing = useDraftTeamSection(teamWork, 'md-listing', {
     registerType: initialDraftMdOptionId('register', draft.registerType), registerLabel: '',
     openType: initialDraftMdOptionId('open', draft.openType), openLabel: '',
@@ -194,9 +199,12 @@ export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, pr
   const hasOptionEntries = Boolean(selectedOption && selectedOption.id !== 'option-none')
   const surcharge = selectedOption?.id === 'option-surcharge'
   const { arrival } = quantity.value
+  const sendToChina = import.meta.env.DEV && chinaTeamOrder
+  const canSendToChina = Boolean(actorId && profile?.status === 'active' && actorId === profile.id
+    && actorId === session?.user.id && !isPreviewProfile(profile) && !readOnly)
 
-  function confirmQuantities(styleNumbers: DraftOrderNumbers) {
-    if (orderRequirements) return
+  async function confirmQuantities(styleNumbers: DraftOrderNumbers, orderAction?: DraftOrderAction) {
+    if (orderRequirements || (orderAction && (!canSendToChina || !tabActive || hidden))) return false
     let expectedArrival = arrival
     if (!expectedArrival) {
       const expectedDay = new Date(`${ORDER_DATE.format(new Date())}T00:00:00Z`)
@@ -204,7 +212,19 @@ export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, pr
       expectedArrival = expectedDay.toISOString().slice(0, 10)
     }
     setEditingArrival(false)
-    void quantity.save(true, quantityPayload({ ...quantity.value, arrival: expectedArrival }), 'manual', styleNumbers)
+    return quantity.save(true, quantityPayload({ ...quantity.value, arrival: expectedArrival }), 'manual', styleNumbers, orderAction)
+  }
+
+  async function acceptOrderConfirmation(styleNumbers: DraftOrderNumbers) {
+    if (!sendToChina) {
+      setConfirmingQuantity(false)
+      void confirmQuantities(styleNumbers)
+      return
+    }
+    if (await confirmQuantities(styleNumbers, 'confirm-and-send-china')) {
+      setConfirmingQuantity(false)
+      setChinaOrderSent(true)
+    }
   }
 
   function setPrice(field: keyof Omit<DraftTeamValues['md-price'], 'auto'>, value: string) {
@@ -274,6 +294,7 @@ export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, pr
             })}
           </div>
           <DraftTeamNotice error={quantity.error} conflict={quantity.conflict} />
+          {sendToChina && chinaOrderSent && quantityConfirmed && <p role="status" className="text-xs text-success">중국팀 전송 완료</p>}
           {quantity.error && quantity.dirty && !quantity.conflict && !readOnly && <Button type="button" variant="outline" size="sm"
             className="draft-team-control" disabled={quantity.locked} onClick={quantity.saveTemporary}>임시 저장 다시 시도</Button>}
         </div>
@@ -401,11 +422,12 @@ export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, pr
       {confirmingQuantity && !readOnly && !hidden && <DraftOrderConfirmationDialog
         draft={draft} actorId={actorId} quantities={quantityPayload(quantity.value).quantities}
         destinationName={priceDestinationName} chinaTeamOrder={chinaTeamOrder}
-        locked={quantity.locked || quantity.conflict || (quantityConfirmed && !needsStyleRegistration) || Boolean(orderRequirements)}
-        onBack={() => setConfirmingQuantity(false)} onConfirm={styleNumbers => {
-          setConfirmingQuantity(false)
-          confirmQuantities(styleNumbers)
-        }} />}
+        sendToChina={sendToChina} sendBusy={sendToChina && quantity.busy}
+        sendError={sendToChina ? (quantity.error || (!canSendToChina ? '편집 권한이 있는 실제 계정에서 전송해 주세요.' : '')) : undefined}
+        locked={quantity.locked || quantity.conflict || (quantityConfirmed && !needsStyleRegistration) || Boolean(orderRequirements)
+          || (sendToChina && (!canSendToChina || !tabActive))}
+        onReload={sendToChina ? teamWork.reload : undefined}
+        onBack={() => setConfirmingQuantity(false)} onConfirm={styleNumbers => void acceptOrderConfirmation(styleNumbers)} />}
       {managingOptions && (
         <DraftMdOptionDialog label={DRAFT_MD_OPTION_LABELS[managingOptions]} options={catalog.lists[managingOptions]}
           onChange={items => updateOptionCatalog(managingOptions, items)} onClose={() => setManagingOptions(null)} />

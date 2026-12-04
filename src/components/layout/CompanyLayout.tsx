@@ -19,6 +19,7 @@ import { RELEASE_HOME, SHARED_DRAFTS_PATH } from '@/lib/company/release-access'
 import type { Department } from '@/lib/supabase/profiles'
 import { departmentDirectoryQuery } from '@/lib/company/use-department-display-name'
 import { readImpersonationState } from '@/lib/supabase/impersonation'
+import { isChinaShipmentPreviewPath } from '@/lib/workspace/china-shipment-preview-navigation'
 import { departmentGroups, unresolvedDepartmentName } from '@/lib/company/department-organization'
 import { ReleaseAccessProvider, useReleaseAccess } from './release-access-context'
 import { ReleasePageGate } from './ReleasePageGate'
@@ -53,6 +54,7 @@ function readCollapsed(): boolean {
 function pageLayoutFor(pathname: string) {
   if (pathname.includes('/design/file-manager') || pathname.includes('/design/styled-cuts')) return 'full' as const
   if (
+    isChinaShipmentPreviewPath(pathname) ||
     pathname === '/drafts' ||
     /\/drafts\/all\/?$/.test(pathname) ||
     /\/drafts\/season\/[^/]+\/?$/.test(pathname)

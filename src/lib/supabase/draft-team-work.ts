@@ -24,6 +24,7 @@ export type DraftTeamRecord<S extends DraftTeamSection = DraftTeamSection> = {
 }
 
 export type DraftOrderNumbers = Record<string, string>
+export type DraftOrderAction = 'confirm-and-send-china'
 type DraftOrderPreview = { prefix: string | null; numbers: DraftOrderNumbers }
 
 export async function previewDraftOrderNumbers(draftId: string) {
@@ -48,11 +49,19 @@ export async function listDraftTeamWork(draftIds: string[], signal: AbortSignal)
 
 export async function saveDraftTeamWork<S extends DraftTeamSection>(
   draftId: string, section: S, payload: DraftTeamValues[S], confirmed: boolean, revision: string | null,
-  styleNumbers?: DraftOrderNumbers,
+  styleNumbers?: DraftOrderNumbers, orderAction?: DraftOrderAction,
 ) {
-  return diagnosticOperation('app', 'save-draft-team-work', trace => trace.run('save', async context => {
+  const sendToChina = orderAction === 'confirm-and-send-china'
+  if (sendToChina && (!import.meta.env.DEV || section !== 'md-quantity' || !confirmed || !styleNumbers)) {
+    throw new Error('확정 및 전송에 필요한 발주 정보를 확인해 주세요.')
+  }
+  return diagnosticOperation('app', sendToChina ? 'confirm-and-send-china-purchase-order' : 'save-draft-team-work', trace => trace.run('save', async context => {
     const client = getSupabase()
-    const request = section === 'md-quantity' && confirmed
+    const request = sendToChina
+      ? client.rpc('confirm_and_send_draft_china_purchase_order', {
+        p_draft_id: draftId, p_payload: payload, p_revision: revision, p_style_numbers: styleNumbers,
+      })
+      : section === 'md-quantity' && confirmed
       ? client.rpc('confirm_draft_order_quantity', {
         p_draft_id: draftId, p_payload: payload, p_revision: revision,
         ...(styleNumbers ? { p_style_numbers: styleNumbers } : {}),
@@ -63,7 +72,9 @@ export async function saveDraftTeamWork<S extends DraftTeamSection>(
     const { data, error } = await tracedQuery(request, context)
     if (error) throw error
     const row = data?.[0] as DraftTeamRecord<S> | undefined
-    if (!row) throw new Error('기획안 팀 정보를 저장하지 못했습니다.')
+    if (!row || (sendToChina && (row.draft_id !== draftId || row.section !== section || !row.confirmed))) {
+      throw new Error('기획안 팀 정보를 저장하지 못했습니다.')
+    }
     return row
   }))
 }
