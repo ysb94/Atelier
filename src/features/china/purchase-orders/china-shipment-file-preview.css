@@ -94,13 +94,12 @@
   font-weight: 550;
 }
 .shipment-file-issued-row > :is(td, th) { background: var(--color-muted); color: var(--color-muted-foreground); }
-.shipment-file-issued-row[data-batch-start='true'] > :is(td, th) { border-top: 2px solid var(--color-border); }
-.shipment-file-issued-row:has(+ tr:not(.shipment-file-issued-row)) > :is(td, th) { border-bottom: 2px solid var(--color-border); }
+.shipment-file-issued-group:has(+ tbody:not(.shipment-file-issued-group)) .shipment-file-issued-row:last-child > :is(td, th) { border-bottom: 2px solid var(--color-border); }
 .shipment-file-issued-row .shipment-file-product { color: inherit; }
 .shipment-file-issued-row .shipment-file-divider { border-left: 7px solid var(--color-background); }
 .shipment-file-issued-row td:last-child { font-size: 11px; overflow-wrap: anywhere; }
 .shipment-file-issued-lock { display: inline-block; width: 13px; height: 13px; vertical-align: middle; }
-.shipment-file-issued-batch { display: block; width: fit-content; margin-bottom: 2px; padding: 1px 4px; border-radius: var(--radius-sm); background: var(--color-card); color: var(--color-foreground); font-size: 11px; }
+.shipment-file-lines tbody .shipment-file-issued-batch { height: 24px; padding: 2px 7px; border-top: 1px solid var(--color-border); background: var(--color-card); color: var(--color-foreground); font-size: 12px; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
 .shipment-file-feedback { margin: 0 0 8px; color: var(--color-muted-foreground); font-size: var(--shipment-control-font); }
 .shipment-file-feedback[role='alert'], .shipment-file-issue-footer [role='alert'] { color: var(--color-danger); }
 .shipment-file-table .china-po-new { font-size: calc(var(--shipment-table-font) + 2px); }

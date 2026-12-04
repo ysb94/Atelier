@@ -555,25 +555,28 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               <th scope="col">/ BOX</th><th scope="col">BOX</th>
               <th scope="col">총수량</th><th scope="col" title="발행 전 예상 번호">SD</th><th scope="col">상태</th>
             </tr></thead>
-            <tbody>{issuedBatches.flatMap(batch => batch.rows.map((row, index) => {
-              const product = productsByNameAndSku.get(row.key)
-              const quantity = row.quantity.toLocaleString('ko-KR')
-              return <tr key={JSON.stringify([batch.id, row.key])} className="shipment-file-issued-row" data-batch-start={index === 0}>
-                <td><Lock className="shipment-file-issued-lock" aria-hidden="true" /></td>
-                <td>{product && <BrandMark brand={brands.get(product.brandId)} />}</td>
-                <td>{row.sku && <ProductPhoto sku={row.sku} imageUrl={product?.imageUrl} />}</td>
-                <th scope="row" className="shipment-file-name">
-                  {index === 0 && <span className="shipment-file-issued-batch">{batch.number}차 출력{batch.factory && ` · ${batch.factory.name}`}</span>}
-                  {row.name}
-                </th>
-                <td className="shipment-file-divider">{quantity}</td>
-                <td>{row.perBox?.toLocaleString('ko-KR') ?? '혼합'}</td>
-                <td>{formatPurchaseQuantity(row.boxCount)}</td>
-                <td>{quantity}개</td>
-                <td className="shipment-file-sd" title={row.sdLabel}>{row.sdLabel}</td>
-                <td>발행 완료</td>
-              </tr>
-            }))}{totals.map(({ line, product, name, packs, remaining, complete }) => {
+            {issuedBatches.map(batch => <tbody key={batch.id} className="shipment-file-issued-group">
+              <tr><th scope="rowgroup" colSpan={10} className="shipment-file-issued-batch">
+                {batch.number}차 출력{batch.factory && ` · ${batch.factory.name}`}
+              </th></tr>
+              {batch.rows.map(row => {
+                const product = productsByNameAndSku.get(row.key)
+                const quantity = row.quantity.toLocaleString('ko-KR')
+                return <tr key={row.key} className="shipment-file-issued-row">
+                  <td><Lock className="shipment-file-issued-lock" aria-hidden="true" /></td>
+                  <td>{product && <BrandMark brand={brands.get(product.brandId)} />}</td>
+                  <td>{row.sku && <ProductPhoto sku={row.sku} imageUrl={product?.imageUrl} />}</td>
+                  <th scope="row" className="shipment-file-name">{row.name}</th>
+                  <td className="shipment-file-divider">{quantity}</td>
+                  <td>{row.perBox?.toLocaleString('ko-KR') ?? '혼합'}</td>
+                  <td>{formatPurchaseQuantity(row.boxCount)}</td>
+                  <td>{quantity}개</td>
+                  <td className="shipment-file-sd" title={row.sdLabel}>{row.sdLabel}</td>
+                  <td>발행 완료</td>
+                </tr>
+              })}
+            </tbody>)}
+            <tbody>{totals.map(({ line, product, name, packs, remaining, complete }) => {
               const { productId } = line
               const itemLabel = product?.sku ?? name
               const rowSpan = packs.length
