@@ -242,6 +242,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const queryClient = useQueryClient()
   const active = useWorkspaceTabActivity()
   const [deliveryNoteOpen, setDeliveryNoteOpen] = useState(false)
+  const [deliveryQuantities, setDeliveryQuantities] = useState<Readonly<Record<string, string>>>({})
   const [manualUnitPrices, setManualUnitPrices] = useState(() => getShipmentManualUnitPrices(document))
   const deliveryNoteButtonId = useId()
   const restoreDeliveryFocus = useRef(false)
@@ -792,9 +793,11 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     </section>
     {deliveryNoteOpen && <ChinaShipmentDeliveryNote shipmentRegion={shipmentRegion} shippedOn={shippedOn} brands={data.brands}
       summary={summarizeShipmentDelivery({ document: { boxes: currentDocument.boxes, draft: { lines, merges } }, data, outputItems, outputModel })}
+      initialDeliveryQuantities={deliveryQuantities}
       initialManualUnitPrices={manualUnitPrices} canEditManualPrices={!currentDocument.finalizedAt} saving={busy || printing}
       saveFeedback={feedback} onSaveManualPrices={prices => { void persist({ type: 'save' }, prices) }}
-      onBack={prices => {
+      onBack={(quantities, prices) => {
+        setDeliveryQuantities(quantities)
         setManualUnitPrices(prices)
         restoreDeliveryFocus.current = true
         setDeliveryNoteOpen(false)

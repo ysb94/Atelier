@@ -11,7 +11,10 @@ import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { useAuth } from '@/lib/supabase/auth'
 import { chinaShipmentPriceKey, listChinaShipmentUnitPrices, type ChinaShipmentPriceItem } from '@/lib/supabase/china-shipment-unit-prices'
 import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
-import { formatShipmentDeliveryPrice, orderShipmentDeliveryRows, shipmentDeliveryOrderRoundNumbers, type ShipmentDeliverySummary } from './china-shipment-delivery-summary'
+import {
+  formatShipmentDeliveryPrice, orderShipmentDeliveryRows, shipmentDeliveryOrderRoundNumbers,
+  shipmentDeliveryQuantityKey, shipmentDeliveryUnallocatedQuantities, type ShipmentDeliverySummary,
+} from './china-shipment-delivery-summary'
 import { parseShipmentManualUnitPrice, validLabelImageUrl, type ShipmentManualUnitPrices } from './china-shipment-documents'
 import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { PURCHASE_OVERDUE_DAYS, purchaseElapsedDays, purchaseShortDate, validPurchaseShippingDate, type ChinaPurchaseBrand } from './china-purchase-model'
@@ -25,6 +28,7 @@ const quantityCheckWidth = 80
 const orderWidths = [53, 56, 110]
 const panelGapWidth = 8
 const quantityText = new Intl.NumberFormat('ko-KR')
+const quantityDifferenceText = new Intl.NumberFormat('ko-KR', { signDisplay: 'exceptZero' })
 const editableUnitPriceText = new Intl.NumberFormat('en-US', { useGrouping: false, maximumSignificantDigits: 21 })
 const fixedPanelsWidth = productWidths.reduce((total, width) => total + width, quantityCheckWidth + panelGapWidth)
 const orderPanelWidth = orderWidths.reduce((total, width) => total + width, panelGapWidth)
@@ -67,21 +71,23 @@ function DeliveryNoteColumns({ orderSlots }: { orderSlots: readonly number[] }) 
 }
 
 export function ChinaShipmentDeliveryNote({
-  shipmentRegion, shippedOn, summary, brands, initialManualUnitPrices,
+  shipmentRegion, shippedOn, summary, brands, initialDeliveryQuantities, initialManualUnitPrices,
   canEditManualPrices, saving, saveFeedback, onSaveManualPrices, onBack,
 }: {
   shipmentRegion: string
   shippedOn: string
   summary: ShipmentDeliverySummary
   brands: readonly ChinaPurchaseBrand[]
+  initialDeliveryQuantities: Readonly<Record<string, string>>
   initialManualUnitPrices: ShipmentManualUnitPrices
   canEditManualPrices: boolean
   saving: boolean
   saveFeedback?: { message: string; error?: boolean }
   onSaveManualPrices: (prices: ShipmentManualUnitPrices) => void
-  onBack: (manualPrices: ShipmentManualUnitPrices) => void
+  onBack: (quantities: Readonly<Record<string, string>>, manualPrices: ShipmentManualUnitPrices) => void
 }) {
   useRenderWatch('ChinaShipmentDeliveryNote')
+  const [deliveryQuantities, setDeliveryQuantities] = useState(initialDeliveryQuantities)
   const [manualPriceText, setManualPriceText] = useState(() => Object.fromEntries(
     Object.entries(initialManualUnitPrices).map(([key, price]) => [key, editableUnitPriceText.format(price)]),
   ))
@@ -132,6 +138,7 @@ export function ChinaShipmentDeliveryNote({
     issued: orderShipmentDeliveryRows(summary.issued.rows, companyBrands),
     ready: orderShipmentDeliveryRows(summary.ready.rows, companyBrands),
   }), [summary, companyBrands])
+  const unallocated = useMemo(() => shipmentDeliveryUnallocatedQuantities(summary, deliveryQuantities), [summary, deliveryQuantities])
   const tableWidth = fixedPanelsWidth + orderSlots.length * orderPanelWidth
 
   return <section className="china-po china-delivery-note" aria-label="납품서 미리보기">
@@ -140,7 +147,7 @@ export function ChinaShipmentDeliveryNote({
         <h1 ref={headingRef} tabIndex={-1}>{noteName}</h1>
         <div className="china-delivery-note__buttons">
           <Button type="button" size="sm" variant="outline" disabled={saving}
-            onClick={() => onBack(manualPrices)}>출고작업</Button>
+            onClick={() => onBack(deliveryQuantities, manualPrices)}>출고작업</Button>
           <Button type="button" size="sm" variant="outline" className="text-primary" disabled>한국으로 납품서 전송</Button>
         </div>
       </div>
@@ -180,7 +187,7 @@ export function ChinaShipmentDeliveryNote({
                 <PanelGap heading />
                 {['발주일', '미납품', '납품수량'].map((label, index) => <th key={label} scope="col"
                   {...panelEdges(index, orderWidths.length, 'order')} className="china-delivery-note__order-heading"
-                  aria-label={slot + '차 ' + label} title={index === 2 ? '해당 차수 누적 납품수량' : undefined}>
+                  aria-label={slot + '차 ' + label} title={index === 2 ? '이번 납품수량 직접 입력' : undefined}>
                   {index === 0 && <span className="china-delivery-note__order-number">{slot}차</span>}
                   {label}
                 </th>)}
@@ -202,13 +209,17 @@ export function ChinaShipmentDeliveryNote({
                 const brand = brandId ? brandById.get(brandId) : undefined
                 const priceKey = brandId && sku ? chinaShipmentPriceKey(brandId, sku) : undefined
                 const price = manualPriceKey ? manualPrices[manualPriceKey] : priceKey ? priceResult?.prices.get(priceKey) : undefined
-                const unavailable = Boolean(brandId && priceResult?.unavailableBrands.has(brandId))
-                const needsPriceCheck = !manualPriceKey && (!priceKey || unavailable)
-                const missingPrice = Boolean(priceKey && priceResult && !unavailable && price === undefined)
+                const priceLookupFailed = Boolean(priceKey && (priceError || (brandId && priceResult?.unavailableBrands.has(brandId))))
+                const needsPriceCheck = !manualPriceKey && !priceKey
+                const missingPrice = price === undefined && Boolean(manualPriceKey || (priceKey && priceResult && !priceLookupFailed))
+                const priceIssue = needsPriceCheck || missingPrice || priceLookupFailed
                 const priceText = price !== undefined ? formatShipmentDeliveryPrice(price)
-                  : needsPriceCheck ? '확인 필요' : missingPrice ? '미등록' : priceKey && pricePending ? '조회 중' : '—'
+                  : priceLookupFailed ? '조회 실패' : needsPriceCheck ? '확인 필요'
+                    : missingPrice ? '미등록' : priceKey && pricePending ? '조회 중' : '—'
                 const quantity = quantityText.format(product.quantity)
-                return <tr key={product.key} data-brand-start={separatesBrand || undefined}>
+                const quantityLeft = unallocated[phase].get(product.key) ?? product.quantity
+                return <tr key={product.key} data-brand-start={separatesBrand || undefined}
+                  data-needs-review={priceIssue || quantityLeft !== 0n || undefined}>
                   <td data-panel-start="product">{index + 1 + (phase === 'ready' ? summary.issued.rows.length : 0)}</td>
                   <td className="china-delivery-note__brand">
                     <ChinaPurchaseBrandMark brand={brand} companyBrand={brandId ? companyBrands.get(brandId) : undefined} />
@@ -222,7 +233,7 @@ export function ChinaShipmentDeliveryNote({
                     {sku ?? '—'}
                   </span></td>
                   <th scope="row" title={name} className="china-delivery-note__product-name">{name}</th>
-                  <td className={missingPrice || needsPriceCheck ? 'china-delivery-note__number china-delivery-note__price-missing' : 'china-delivery-note__number'}>
+                  <td className={priceIssue ? 'china-delivery-note__number china-delivery-note__price-missing' : 'china-delivery-note__number'}>
                     {manualPriceKey && canEditManualPrices
                       ? <Input className="china-delivery-note__manual-price-input" inputMode="decimal" maxLength={32}
                         aria-label={`${name} 단가`} disabled={saving} value={manualPriceText[manualPriceKey] ?? ''}
@@ -248,11 +259,15 @@ export function ChinaShipmentDeliveryNote({
                   <td data-panel-end="product" className="china-delivery-note__number">{price === undefined ? '—' : formatShipmentDeliveryPrice(price, product.quantity)}</td>
                   <PanelGap />
                   <td {...panelEdges(0, 1, 'confirmation')} className="china-delivery-note__quantity">
-                    <Input disabled size={1} className="china-delivery-note__quantity-value" value={quantity}
+                    <Input disabled size={1} aria-invalid={quantityLeft < 0n || undefined}
+                      className="china-delivery-note__quantity-value" value={quantityText.format(quantityLeft)}
                       aria-label={`${sku ?? name} 납품수량 확인`} />
                   </td>
                   {orderSlots.map(slot => {
                     const order = product.orderRounds.get(slot)
+                    const quantityKey = shipmentDeliveryQuantityKey(product.key, slot)
+                    const entered = deliveryQuantities[quantityKey] ?? ''
+                    const difference = order && entered ? Number(entered) - order.remaining : undefined
                     const elapsed = order && validPurchaseShippingDate(order.orderedOn)
                       ? purchaseElapsedDays(order.orderedOn, purchasePreviewDate) : 0
                     return <Fragment key={slot}>
@@ -268,7 +283,23 @@ export function ChinaShipmentDeliveryNote({
                         {order && quantityText.format(order.remaining)}
                       </td>
                       <td {...panelEdges(2, orderWidths.length, 'order')} className="china-delivery-note__quantity">
-                        {order && quantityText.format(order.received)}
+                        {order && <div className="china-delivery-note__order-entry">
+                          <Input className="china-delivery-note__order-input"
+                            type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off"
+                            aria-label={`${sku ?? name} ${slot}차 납품수량`}
+                            title={`기존 누적 납품수량 ${quantityText.format(order.received)}개`}
+                            value={entered}
+                            onChange={event => {
+                              const value = event.currentTarget.value
+                              if (/^\d*$/.test(value) && Number.isSafeInteger(Number(value))) {
+                                setDeliveryQuantities(current => ({ ...current, [quantityKey]: value }))
+                              }
+                            }} />
+                          {difference !== undefined && difference !== 0 && <span className="china-delivery-note__order-difference"
+                            data-surplus={difference > 0 || undefined} title="이번 납품수량과 미납품 수량의 차이">
+                            {quantityDifferenceText.format(difference)}
+                          </span>}
+                        </div>}
                       </td>
                     </Fragment>
                   })}

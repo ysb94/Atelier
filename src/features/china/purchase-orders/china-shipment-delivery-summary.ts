@@ -188,6 +188,40 @@ export function shipmentDeliveryOrderRoundNumbers(summary: ShipmentDeliverySumma
   return [...numbers].sort((left, right) => left - right)
 }
 
+export function shipmentDeliveryQuantityKey(productKey: string, round: number) {
+  return JSON.stringify([productKey, round])
+}
+
+export function shipmentDeliveryUnallocatedQuantities(summary: ShipmentDeliverySummary, quantities: Readonly<Record<string, string>>) {
+  function enteredQuantity(row: ShipmentDeliveryRow) {
+    let total = 0n
+    for (const round of row.orderRounds.keys()) {
+      const value = quantities[shipmentDeliveryQuantityKey(row.key, round)]
+      if (value && /^\d+$/.test(value)) total += BigInt(value)
+    }
+    return total
+  }
+
+  const remaining = { issued: new Map<string, bigint>(), ready: new Map<string, bigint>() }
+  const readyKeys = new Set(summary.ready.rows.map(row => row.key))
+  const carried = new Map<string, bigint>()
+  // A shared SKU's round inputs count once, against issued cartons first.
+  for (const row of summary.issued.rows) {
+    const left = row.quantity - enteredQuantity(row)
+    if (left < 0n && readyKeys.has(row.key)) {
+      carried.set(row.key, left)
+      remaining.issued.set(row.key, 0n)
+    } else {
+      remaining.issued.set(row.key, left)
+    }
+  }
+  for (const row of summary.ready.rows) {
+    const deduction = remaining.issued.has(row.key) ? carried.get(row.key) ?? 0n : -enteredQuantity(row)
+    remaining.ready.set(row.key, row.quantity + deduction)
+  }
+  return remaining
+}
+
 const skuOrder = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' })
 const descendingBigInt = (left: bigint, right: bigint) => left === right ? 0 : left > right ? -1 : 1
 

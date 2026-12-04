@@ -135,7 +135,7 @@
   border: 0;
   border-inline-start: 1px solid var(--note-panel-grid);
   border-block-end: 1px solid var(--note-panel-grid);
-  background: var(--color-card);
+  background: var(--note-row-surface, var(--color-card));
   text-align: center;
   vertical-align: middle;
 }
@@ -197,6 +197,10 @@
 
 .china-delivery-note__table tr[data-brand-start] > :not(.china-delivery-note__panel-gap) {
   border-block-start: 3px solid var(--note-order-outline);
+}
+
+.china-delivery-note__table tr[data-needs-review='true'] {
+  --note-row-surface: color-mix(in srgb, var(--color-danger) 8%, var(--color-card));
 }
 
 .china-delivery-note__panel-tail {
@@ -349,6 +353,30 @@
 
 .china-delivery-note__quantity input:disabled {
   opacity: 1;
+}
+
+.china-delivery-note__order-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.china-delivery-note__order-entry .china-delivery-note__order-input {
+  min-width: 0;
+  color: var(--color-danger);
+  text-align: center;
+}
+
+.china-delivery-note__order-difference {
+  color: var(--color-muted-foreground);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.china-delivery-note__order-difference[data-surplus='true'],
+.china-delivery-note__quantity input[aria-invalid='true'] {
+  color: var(--color-danger);
 }
 
 @media (max-width: 54rem) {
