@@ -218,8 +218,9 @@ export function ChinaShipmentDeliveryNote({
                     : missingPrice ? '미등록' : priceKey && pricePending ? '조회 중' : '—'
                 const quantity = quantityText.format(product.quantity)
                 const quantityLeft = unallocated[phase].get(product.key) ?? product.quantity
+                const quantityIssue = product.orderRounds.size > 0 && quantityLeft !== 0n
                 return <tr key={product.key} data-brand-start={separatesBrand || undefined}
-                  data-needs-review={priceIssue || quantityLeft !== 0n || undefined}>
+                  data-needs-review={priceIssue || quantityIssue || undefined}>
                   <td data-panel-start="product">{index + 1 + (phase === 'ready' ? summary.issued.rows.length : 0)}</td>
                   <td className="china-delivery-note__brand">
                     <ChinaPurchaseBrandMark brand={brand} companyBrand={brandId ? companyBrands.get(brandId) : undefined} />
