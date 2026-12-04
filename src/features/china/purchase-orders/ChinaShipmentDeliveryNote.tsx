@@ -11,22 +11,21 @@ import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { useAuth } from '@/lib/supabase/auth'
 import { chinaShipmentPriceKey, listChinaShipmentUnitPrices, type ChinaShipmentPriceItem } from '@/lib/supabase/china-shipment-unit-prices'
 import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
-import { formatShipmentDeliveryPrice, type ShipmentDeliverySummary } from './china-shipment-delivery-summary'
+import { formatShipmentDeliveryPrice, shipmentDeliveryOrderRoundNumbers, type ShipmentDeliverySummary } from './china-shipment-delivery-summary'
 import { validLabelImageUrl } from './china-shipment-documents'
 import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { purchaseShortDate, type ChinaPurchaseBrand } from './china-purchase-model'
 import './china-purchase-orders.css'
 import './china-shipment-delivery-note.css'
 
-const orderSlots = [1, 2, 3] as const
 const productHeadings = ['No.', 'BRAND', 'Photo', '상품명', '단가', '총수량', '/ BOX', 'BOX', 'Total price']
 const productWidths = [28, 49, 92, 175, 48, 55, 48, 43, 82]
 const quantityCheckWidth = 80
 const orderWidths = [53, 56, 110]
 const panelGapWidth = 8
 const quantityText = new Intl.NumberFormat('ko-KR')
-const tableMinWidth = [...productWidths, quantityCheckWidth, ...orderSlots.flatMap(() => orderWidths), panelGapWidth * 4]
-  .reduce((total, width) => total + width, 0)
+const fixedPanelsWidth = productWidths.reduce((total, width) => total + width, quantityCheckWidth + panelGapWidth)
+const orderPanelWidth = orderWidths.reduce((total, width) => total + width, panelGapWidth)
 const phases = [['issued', '발행 완료'], ['ready', '포장 완료 · 발행 전']] as const
 type Panel = 'product' | 'confirmation' | 'order'
 
@@ -43,7 +42,7 @@ function PanelGap({ heading = false }: { heading?: boolean }) {
   return <Cell className="china-delivery-note__panel-gap" aria-hidden="true" />
 }
 
-function PanelPlaceholders({ className }: { className?: string }) {
+function PanelPlaceholders({ orderSlots, className }: { orderSlots: readonly number[]; className?: string }) {
   return <>
     <PanelGap />
     <td className={className} {...panelEdges(0, 1, 'confirmation')} aria-hidden="true" />
@@ -54,7 +53,7 @@ function PanelPlaceholders({ className }: { className?: string }) {
   </>
 }
 
-function DeliveryNoteColumns() {
+function DeliveryNoteColumns({ orderSlots }: { orderSlots: readonly number[] }) {
   return <>
     <colgroup>{productWidths.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
     <colgroup><col style={{ width: panelGapWidth }} /><col style={{ width: quantityCheckWidth }} /></colgroup>
@@ -109,6 +108,8 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
   const noteName = <>납품서 No_ <time dateTime={shippedOn}>{purchaseShortDate(shippedOn)}</time> [{shipmentRegion}]</>
   const totalBoxes = summary.issued.boxCount + summary.ready.boxCount
   const totalQuantity = summary.issued.quantity + summary.ready.quantity
+  const orderSlots = useMemo(() => shipmentDeliveryOrderRoundNumbers(summary), [summary])
+  const tableWidth = fixedPanelsWidth + orderSlots.length * orderPanelWidth
 
   return <section className="china-po china-delivery-note" aria-label="납품서 미리보기">
     <header className="china-delivery-note__header">
@@ -135,10 +136,10 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
         <Button type="button" size="sm" variant="outline" onClick={() => { void unitPrices.refetch() }}>다시 조회</Button>
       </div>}
       <div className="china-delivery-note__scroll" role="region" aria-label="납품서 시트 가로 스크롤" tabIndex={0}>
-        <div className="china-delivery-note__canvas" style={{ minWidth: tableMinWidth }}>
+        <div className="china-delivery-note__canvas" style={{ width: tableWidth }}>
         <table className="china-delivery-note__table">
           <caption className="sr-only">브랜드별 납품 상품과 차수별 발주 수량</caption>
-          <DeliveryNoteColumns />
+          <DeliveryNoteColumns orderSlots={orderSlots} />
           <thead>
             <tr>
               {productHeadings.map((label, index) => <th key={label} scope="col"
@@ -149,7 +150,10 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
                 <PanelGap heading />
                 {['발주일', '미납품', '납품수량'].map((label, index) => <th key={label} scope="col"
                   {...panelEdges(index, orderWidths.length, 'order')} className="china-delivery-note__order-heading"
-                  aria-label={slot + '차 ' + label}>{label}</th>)}
+                  aria-label={slot + '차 ' + label} title={index === 2 ? '해당 차수 누적 납품수량' : undefined}>
+                  {index === 0 && <span className="china-delivery-note__order-number">{slot}차</span>}
+                  {label}
+                </th>)}
               </Fragment>)}
             </tr>
           </thead>
@@ -161,7 +165,7 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
                 <th scope="rowgroup" colSpan={productHeadings.length} {...panelEdges(0, 1, 'product')} className="china-delivery-note__phase">
                   {title} · {quantityText.format(group.boxCount)} BOX · {quantityText.format(group.quantity)}ea
                 </th>
-                <PanelPlaceholders className="china-delivery-note__phase" />
+                <PanelPlaceholders orderSlots={orderSlots} className="china-delivery-note__phase" />
               </tr>
               {group.rows.map((product, index) => {
                 const { brandId, sku, name } = product
@@ -209,23 +213,32 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
                     <Input disabled size={1} className="china-delivery-note__quantity-value" value={quantity}
                       aria-label={`${sku ?? name} 납품수량 확인`} />
                   </td>
-                  {orderSlots.map(slot => <Fragment key={slot}>
-                    <PanelGap />
-                    <td {...panelEdges(0, orderWidths.length, 'order')} className="china-delivery-note__date">—</td>
-                    <td {...panelEdges(1, orderWidths.length, 'order')} className="china-delivery-note__number china-delivery-note__outstanding">—</td>
-                    <td {...panelEdges(2, orderWidths.length, 'order')} className="china-delivery-note__quantity">—</td>
-                  </Fragment>)}
+                  {orderSlots.map(slot => {
+                    const order = product.orderRounds.get(slot)
+                    return <Fragment key={slot}>
+                      <PanelGap />
+                      <td {...panelEdges(0, orderWidths.length, 'order')} className="china-delivery-note__date">
+                        {order && <time dateTime={order.orderedOn}>{purchaseShortDate(order.orderedOn)}</time>}
+                      </td>
+                      <td {...panelEdges(1, orderWidths.length, 'order')} className="china-delivery-note__number china-delivery-note__outstanding">
+                        {order && quantityText.format(order.remaining)}
+                      </td>
+                      <td {...panelEdges(2, orderWidths.length, 'order')} className="china-delivery-note__quantity">
+                        {order && quantityText.format(order.received)}
+                      </td>
+                    </Fragment>
+                  })}
                 </tr>
               })}
             </tbody>
           })}
           {!totalBoxes && <tbody><tr>
             <td colSpan={productHeadings.length} {...panelEdges(0, 1, 'product')} className="china-delivery-note__empty">포장 완료되거나 발행된 상품이 없습니다.</td>
-            <PanelPlaceholders />
+            <PanelPlaceholders orderSlots={orderSlots} />
           </tr></tbody>}
         </table>
         <table aria-hidden="true" className="china-delivery-note__table china-delivery-note__panel-tail">
-          <DeliveryNoteColumns />
+          <DeliveryNoteColumns orderSlots={orderSlots} />
           <tbody><tr>
             {productHeadings.map((column, index) => <td key={column} {...panelEdges(index, productHeadings.length, 'product')} />)}
             <PanelGap />

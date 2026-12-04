@@ -1,4 +1,4 @@
-import type { ChinaPurchaseData, ChinaPurchaseProduct } from './china-purchase-model'
+import { purchaseReceived, purchaseRemaining, type ChinaPurchaseData, type ChinaPurchaseProduct } from './china-purchase-model'
 import type { ShipmentDocument } from './china-shipment-documents'
 import { indexOutputItems, type ChinaShipmentOutputItem, type ShipmentBoxMerges, type ShipmentOutputModel } from './china-shipment-output-boxes'
 
@@ -11,12 +11,15 @@ type ShipmentDeliveryRow = {
   imageUrl?: string
   quantity: bigint
   packSizes: ReadonlyMap<bigint, bigint>
+  orderRounds: ReadonlyMap<number, ShipmentDeliveryOrderRound>
 }
+type ShipmentDeliveryOrderRound = { orderedOn: string; remaining: number; received: number }
 type DeliveryGroup = { rows: ShipmentDeliveryRow[]; quantity: bigint; boxCount: bigint }
 export type ShipmentDeliverySummary = Record<ShipmentDeliveryPhase, DeliveryGroup>
 
 type Item = Pick<ShipmentDeliveryRow, 'key' | 'brandId' | 'sku' | 'name' | 'imageUrl' | 'quantity'>
 type AccumulatedItem = Item & { packSizes: Map<bigint, bigint> }
+const noOrderRounds: ReadonlyMap<number, ShipmentDeliveryOrderRound> = new Map()
 
 function indexProductsBySku(products: readonly ChinaPurchaseProduct[]) {
   const bySku = new Map<string, ChinaPurchaseProduct[]>()
@@ -28,13 +31,41 @@ function indexProductsBySku(products: readonly ChinaPurchaseProduct[]) {
   return bySku
 }
 
+const shipmentProductKey = (brandId: string, sku: string) => JSON.stringify([brandId, sku])
+
 function shipmentItemKey(brandId: string | undefined, sku: string | undefined, name: string, draftLineId?: string) {
-  if (brandId && sku) return JSON.stringify([brandId, sku])
+  if (brandId && sku) return shipmentProductKey(brandId, sku)
   if (draftLineId) return JSON.stringify(['draft', draftLineId])
   return JSON.stringify(['unmatched', sku ?? null, name])
 }
 
-function accumulateDelivery() {
+function indexOrderRounds(products: readonly ChinaPurchaseProduct[]) {
+  const byProduct = new Map<string, ReadonlyMap<number, ShipmentDeliveryOrderRound>>()
+  for (const product of products) {
+    if (!product.brandId || !product.sku) continue
+    const key = shipmentProductKey(product.brandId, product.sku)
+    if (byProduct.has(key)) {
+      byProduct.set(key, noOrderRounds)
+      continue
+    }
+    const rounds = new Map<number, ShipmentDeliveryOrderRound>()
+    const seen = new Set<number>()
+    for (const round of product.rounds) {
+      const { number, orderedOn } = round
+      if (!Number.isSafeInteger(number) || number <= 0) continue
+      if (seen.has(number)) {
+        rounds.delete(number)
+        continue
+      }
+      seen.add(number)
+      rounds.set(number, { orderedOn, remaining: purchaseRemaining(round), received: purchaseReceived(round) })
+    }
+    byProduct.set(key, rounds)
+  }
+  return byProduct
+}
+
+function accumulateDelivery(orderRoundsByProduct: ReadonlyMap<string, ReadonlyMap<number, ShipmentDeliveryOrderRound>>) {
   const rows = new Map<string, AccumulatedItem>()
   let boxCount = 0n
   let quantity = 0n
@@ -60,7 +91,10 @@ function accumulateDelivery() {
   }
 
   function result(): DeliveryGroup {
-    return { boxCount, quantity, rows: [...rows.values()] }
+    return { boxCount, quantity, rows: [...rows.values()].map(row => ({
+      ...row,
+      orderRounds: orderRoundsByProduct.get(row.key) ?? noOrderRounds,
+    })) }
   }
 
   return { addBoxes, result }
@@ -104,10 +138,12 @@ export function summarizeShipmentDelivery({ document, data, outputItems, outputM
   outputItems: readonly ChinaShipmentOutputItem[]
   outputModel: ShipmentOutputModel
 }): ShipmentDeliverySummary {
-  const issued = accumulateDelivery()
-  const ready = accumulateDelivery()
+  const orderRoundsByProduct = indexOrderRounds(data.products)
+  const issued = accumulateDelivery(orderRoundsByProduct)
+  const ready = accumulateDelivery(orderRoundsByProduct)
   const productsBySku = indexProductsBySku(data.products)
-  const productsById = new Map(data.products.map(product => [product.id, product]))
+  const productsById = new Map<string, ChinaPurchaseProduct | null>()
+  for (const product of data.products) productsById.set(product.id, productsById.has(product.id) ? null : product)
   const draftLines = new Map(document.draft.lines.map(line => [line.productId, line]))
 
   for (const box of document.boxes) {
@@ -127,15 +163,24 @@ export function summarizeShipmentDelivery({ document, data, outputItems, outputM
       if (perBox === null) return []
       const line = draftLines.get(lineId)
       const product = line && line.manualName === undefined ? productsById.get(line.catalogProductId ?? lineId) : undefined
-      const brandId = product?.brandId
+      const matchingProduct = product?.sku === sku ? product : undefined
+      const brandId = matchingProduct?.brandId
       return [{
-        key: shipmentItemKey(brandId, sku, name, lineId), brandId, sku, name, imageUrl: product?.imageUrl,
+        key: shipmentItemKey(brandId, sku, name, lineId), brandId, sku, name, imageUrl: matchingProduct?.imageUrl,
         quantity: BigInt(perBox),
       }]
     }), end - start)
   }
 
   return { issued: issued.result(), ready: ready.result() }
+}
+
+export function shipmentDeliveryOrderRoundNumbers(summary: ShipmentDeliverySummary) {
+  const numbers = new Set<number>()
+  for (const group of Object.values(summary)) {
+    for (const row of group.rows) for (const number of row.orderRounds.keys()) numbers.add(number)
+  }
+  return [...numbers].sort((left, right) => left - right)
 }
 
 const wholeMoney = new Intl.NumberFormat('ko-KR')

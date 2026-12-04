@@ -165,10 +165,21 @@
   color: var(--color-primary-foreground);
 }
 
+.china-delivery-note__table thead [data-panel='confirmation'] {
+  padding-inline: 0.15rem;
+  white-space: nowrap;
+}
+
 .china-delivery-note__table thead .china-delivery-note__order-heading {
   border-color: var(--note-order-heading);
   background: var(--note-order-heading);
   color: var(--color-card);
+}
+
+.china-delivery-note__order-number {
+  display: block;
+  font-weight: 750;
+  overflow-wrap: anywhere;
 }
 
 .china-delivery-note__table thead [data-panel-start] { border-start-start-radius: var(--note-panel-radius); }
