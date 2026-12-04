@@ -16,6 +16,7 @@ import {
 import { Home, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { CHINA_WORK_ORDERS_PATH, chinaShipmentPreviewDetails, chinaShipmentPreviewTitle, isChinaShipmentPreviewPath } from '@/lib/workspace/china-shipment-preview-navigation'
+import { CHINA_PURCHASE_PREVIEW_AVAILABLE } from '@/features/china/purchase-orders/china-purchase-model'
 import { companyWorkspaceRoutes } from './company-routes'
 import { WorkspaceTabActivityContext, WorkspaceTabCloseContext } from './workspace-tab-activity'
 
@@ -176,7 +177,7 @@ export function resolveWorkspaceTab(
   const shipment = isChinaShipmentPreviewPath(location.pathname)
     ? chinaShipmentPreviewDetails(location.pathname, location.search)
     : undefined
-  if (shipment === null || (shipment && import.meta.env?.DEV !== true)) return null
+  if (shipment === null || (shipment && !CHINA_PURCHASE_PREVIEW_AVAILABLE)) return null
   const pathname = isRemovedPlanningDesignProductPath(location.pathname)
     ? '/products'
     : location.pathname

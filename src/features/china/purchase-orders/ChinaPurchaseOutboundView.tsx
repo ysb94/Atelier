@@ -14,7 +14,7 @@ import { ChinaShipmentRegionDirectoryDialog } from './ChinaShipmentRegionDirecto
 import { readLocalShipmentRegions, saveLocalShipmentRegions, shipmentRegionDirectoryKey } from './china-outbound-local-shipment-regions'
 import { outboundFactoryDirectoryKey, readOutboundFactories, saveOutboundFactories, type OutboundFactory } from './china-outbound-local-factories'
 import { outboundLocalImportKey, readOutboundLocalImport, saveOutboundLocalImport } from './china-outbound-local-import'
-import { purchaseHasOpenFirstPlanningRound, type ChinaPurchaseBrand, type ChinaPurchaseData,
+import { CHINA_PURCHASE_PREVIEW_AVAILABLE, purchaseHasOpenFirstPlanningRound, type ChinaPurchaseBrand, type ChinaPurchaseData,
   type ChinaPurchaseProduct, type ChinaShipmentStart } from './china-purchase-model'
 import './china-purchase-orders.css'
 import { useChinaOutboundPurchasePhoto } from './use-china-outbound-catalog'
@@ -98,16 +98,21 @@ export function ChinaPurchaseOutboundView(props: OutboundViewProps) {
   const localIdentity = import.meta.env.DEV && actorId
     ? outboundLocalImportKey(window.location.hostname, companyId, actorId)
     : undefined
+  const testPreviewIdentity = import.meta.env.VITE_CHINA_PURCHASE_TEST_PREVIEW && actorId && companyId
+    ? `atelier:china-outbound-test-preview:v1:${companyId}:${actorId}`
+    : undefined
+  const previewIdentity = CHINA_PURCHASE_PREVIEW_AVAILABLE ? localIdentity ?? testPreviewIdentity : undefined
   const localImportKey = props.preview ? localIdentity : undefined
   const editor = !props.preview && actorId && companyId ? props.editor : undefined
   return <OutboundProductPanel key={localImportKey ?? JSON.stringify([props.preview, companyId, actorId])}
     {...props} editor={editor} localImportKey={localImportKey}
-    regionStorageKey={localIdentity ? shipmentRegionDirectoryKey(localIdentity) : undefined} />
+    factoryStorageKey={props.preview && previewIdentity ? outboundFactoryDirectoryKey(previewIdentity) : undefined}
+    regionStorageKey={previewIdentity ? shipmentRegionDirectoryKey(previewIdentity) : undefined} />
 }
 
-function OutboundProductPanel({ data, preview, loading, catalogError, editor, notice, shipmentDate, onStartShipment, localImportKey, regionStorageKey }:
-  OutboundViewProps & { localImportKey?: string; regionStorageKey?: string }) {
-  const factoryStorageKey = localImportKey ? outboundFactoryDirectoryKey(localImportKey) : undefined
+function OutboundProductPanel({
+  data, preview, loading, catalogError, editor, notice, shipmentDate, onStartShipment, localImportKey, factoryStorageKey, regionStorageKey,
+}: OutboundViewProps & { localImportKey?: string; factoryStorageKey?: string; regionStorageKey?: string }) {
   const [shipmentDialogOpen, setShipmentDialogOpen] = useState(false)
   const [regionDirectoryOpen, setRegionDirectoryOpen] = useState(false)
   const [shipmentRegions, setShipmentRegions] = useState(() => readLocalShipmentRegions(regionStorageKey))

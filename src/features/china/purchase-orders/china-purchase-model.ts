@@ -4,6 +4,7 @@ export type ChinaPurchaseTab = 'purchase' | 'outbound' | 'purchaseRequests'
 export type ChinaPurchaseAudience = 'manager' | 'worker'
 
 export const CHINA_PURCHASE_PREVIEW_AVAILABLE = import.meta.env?.DEV === true
+  || import.meta.env?.VITE_CHINA_PURCHASE_TEST_PREVIEW === true
 export const CHINA_PURCHASE_TABS = ([
   { value: 'purchase', label: '발주서' },
   { value: 'outbound', label: '출고작업' },

@@ -15,6 +15,7 @@ export default defineConfig(({command, isPreview, mode}) => ({
   define: {
     'import.meta.env.VITE_ATELIER_RELEASE': JSON.stringify(process.env.CF_PAGES_COMMIT_SHA ?? process.env.GITHUB_SHA ?? 'local'),
     'import.meta.env.VITE_ATELIER_BUILT_AT': JSON.stringify(new Date().toISOString()),
+    'import.meta.env.VITE_CHINA_PURCHASE_TEST_PREVIEW': JSON.stringify(process.env.CF_PAGES_BRANCH === 'test'),
   },
   plugins: [windowsOutputCleanupPlugin(), react(), tailwindcss(), mdPriceBrowserPlugin(loadEnv(mode,process.cwd(),'')), spinHtmlDownloadPlugin(spin360Service),
     ...(command === 'serve' && !isPreview ? [sabangnetSandboxPlugin()] : [])],

@@ -14,6 +14,7 @@ import { CompanyProductsPage } from '@/features/products/CompanyProductsPage'
 import { DepartmentProductsPage } from '@/features/products/ProductsPage'
 import { ProductDetailDrawer } from '@/features/products/ProductDetailDrawer'
 import { CompanySampleWorkOrderPage } from '@/features/china/SampleWorkOrderPage'
+import { CHINA_PURCHASE_PREVIEW_AVAILABLE } from '@/features/china/purchase-orders/china-purchase-model'
 import { DesignStyledCutsPage } from '@/features/design/StyledCutsPage'
 import { VisualWorkRequestManagePage } from '@/features/work-requests/VisualWorkRequestManagePage'
 import { CompanyDraftsPage } from '@/features/drafts/DraftsPage'
@@ -64,7 +65,7 @@ const DesignFileManagerPage = lazy(async () => {
 })
 
 const Spin360Page = lazy(async () => ({ default: (await import('@/features/spin360/Spin360Page')).Spin360Page }))
-const ChinaShipmentFilePreviewRoute = import.meta.env.DEV
+const ChinaShipmentFilePreviewRoute = CHINA_PURCHASE_PREVIEW_AVAILABLE
   ? lazy(async () => ({ default: (await import('@/features/china/purchase-orders/ChinaShipmentFilePreviewRoute')).ChinaShipmentFilePreviewRoute }))
   : null
 
