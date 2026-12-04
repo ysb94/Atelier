@@ -1,3 +1,5 @@
+import { diagnosticOperation, tracedQuery, type DiagnosticContext } from '@/lib/diagnostics/workflow-trace'
+import { getSupabase } from '@/lib/supabase/client'
 import {
   applyShipmentDocumentAction, createShipmentDocument,
   type ShipmentDocument, type ShipmentDocumentAction, type ShipmentStorageScope,
@@ -8,12 +10,15 @@ const STORE = 'documents'
 const SCOPE_INDEX = 'scope'
 
 type StoredShipment = ShipmentStorageScope & { fileId: string; document: ShipmentDocument }
+type ShipmentListFields = Pick<ShipmentDocument,
+  'fileId' | 'shipmentRegion' | 'shippedOn' | 'createdOn' | 'updatedAt' | 'finalizedAt' | 'pendingLabelChange'>
+export type ShipmentDocumentSummary = ShipmentListFields & { boxCount: number }
 type WatchGroup = { listeners: Set<() => void>; channel: BroadcastChannel | undefined }
 const watchers = new Map<string, WatchGroup>()
 
 export class ShipmentRevisionConflictError extends Error {
   constructor() {
-    super('다른 탭에서 납품서가 변경되었습니다. 다시 불러온 뒤 시도해 주세요.')
+    super('다른 기기나 탭에서 납품서가 변경되었습니다. 다시 불러온 뒤 시도해 주세요.')
     this.name = 'ShipmentRevisionConflictError'
   }
 }
@@ -68,56 +73,172 @@ async function readShipment<T>(
   }
 }
 
-export async function getShipmentDocument(scope: ShipmentStorageScope, fileId: string): Promise<ShipmentDocument | undefined> {
-  const key = shipmentKey(scope, fileId)
-  const record = await readShipment<StoredShipment | undefined>(store => store.get(key))
-  return record?.document
+function serializeDocument(document: ShipmentDocument): string {
+  return JSON.stringify(document, (_key, value: unknown) => {
+    if (typeof value === 'bigint') return value.toString()
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1))
+    }
+    return value
+  })
 }
 
-export async function listShipmentDocuments(scope: ShipmentStorageScope): Promise<readonly ShipmentDocument[]> {
+function invalidResponse(): Error {
+  return new Error('서버에서 납품서 응답을 확인하지 못했습니다. 다시 조회해 주세요.')
+}
+
+function hasShipmentDetails(value: unknown): value is ShipmentListFields {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Partial<ShipmentDocumentSummary>
+  return [row.fileId, row.shipmentRegion, row.shippedOn, row.createdOn, row.updatedAt].every(field => typeof field === 'string' && field.length > 0)
+    && (row.finalizedAt === null || typeof row.finalizedAt === 'string')
+    && (row.pendingLabelChange === null || Boolean(row.pendingLabelChange && typeof row.pendingLabelChange === 'object'))
+}
+
+function decodeDocument(data: unknown, fileId: string): ShipmentDocument {
+  if (!hasShipmentDetails(data) || data.fileId !== fileId) throw invalidResponse()
+  const document = data as unknown as ShipmentDocument
+  if (!Number.isSafeInteger(document.revision) || document.revision < 1 || !Array.isArray(document.draft?.lines)
+    || !Array.isArray(document.draft.merges) || !Array.isArray(document.boxes) || !Array.isArray(document.history)) throw invalidResponse()
+  const merges = document.draft.merges.map(group => {
+    if (!Array.isArray(group)) throw invalidResponse()
+    return group.map((ref: { productId?: unknown; packIndex?: unknown; offset?: unknown } | null) => {
+      if (typeof ref?.productId !== 'string' || typeof ref.packIndex !== 'number' || !Number.isSafeInteger(ref.packIndex) || ref.packIndex < 0) {
+        throw invalidResponse()
+      }
+      const { productId, packIndex, offset } = ref
+      if ((typeof offset === 'string' && /^\d+$/.test(offset)) || (typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0)) {
+        return { productId, packIndex, offset: BigInt(offset) }
+      }
+      throw invalidResponse()
+    })
+  })
+  return { ...document, draft: { ...document.draft, merges } }
+}
+
+type ShipmentRpc = 'list_china_shipment_documents' | 'get_china_shipment_document' | 'save_china_shipment_document'
+
+async function shipmentRpc(scope: ShipmentStorageScope, name: ShipmentRpc, params: Record<string, unknown>, context: DiagnosticContext): Promise<unknown> {
+  const db = getSupabase()
+  const { data: { session }, error: sessionError } = await db.auth.getSession()
+  if (sessionError || !session || session.user.id !== scope.accountId) throw new Error('같은 계정으로 다시 로그인해 주세요.')
+  // Pin the verified account's token even if another tab switches the SDK session before send.
+  const { data, error } = await tracedQuery(db.rpc(name, { p_company_id: scope.companyId, ...params })
+    .setHeader('Authorization', `Bearer ${session.access_token}`), context)
+  if (error?.code === 'PT409') throw new ShipmentRevisionConflictError()
+  if (error) throw new Error(error.message || '서버에서 납품서를 처리하지 못했습니다.')
+  return data
+}
+
+async function getRemote(scope: ShipmentStorageScope, fileId: string, context: DiagnosticContext) {
+  const data = await shipmentRpc(scope, 'get_china_shipment_document', { p_file_id: fileId }, context)
+  return data === null ? undefined : decodeDocument(data, fileId)
+}
+
+async function saveRemote(scope: ShipmentStorageScope, document: ShipmentDocument, expectedRevision: number, context: DiagnosticContext) {
+  const data = await shipmentRpc(scope, 'save_china_shipment_document', {
+    p_file_id: document.fileId, p_expected_revision: expectedRevision, p_document: JSON.parse(serializeDocument(document)),
+  }, context)
+  const saved = decodeDocument(data, document.fileId)
+  if (saved.revision !== document.revision) throw invalidResponse()
+  return saved
+}
+
+async function removeImportedLegacy(key: ReturnType<typeof shipmentKey>, confirmed: string) {
+  const db = await openDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(STORE, 'readwrite')
+      const store = transaction.objectStore(STORE)
+      const read = store.get(key)
+      read.onsuccess = () => {
+        try {
+          const latest = (read.result as StoredShipment | undefined)?.document
+          if (latest && serializeDocument(latest) === confirmed) store.delete(key)
+        } catch {
+          transaction.abort()
+        }
+      }
+      transaction.oncomplete = () => resolve()
+      transaction.onabort = () => reject(new Error('이전 브라우저 납품서의 정리를 완료하지 못했습니다.'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+async function importLegacy(scope: ShipmentStorageScope, legacy: StoredShipment, server: ShipmentDocument | undefined, context: DiagnosticContext) {
+  if (!server) {
+    try {
+      server = await saveRemote(scope, legacy.document, 0, context)
+    } catch (error) {
+      if (!(error instanceof ShipmentRevisionConflictError)) throw error
+      server = await getRemote(scope, legacy.fileId, context)
+      if (!server) throw error
+    }
+  }
+  const confirmed = serializeDocument(server)
+  if (confirmed === serializeDocument(legacy.document)) {
+    await removeImportedLegacy(shipmentKey(scope, legacy.fileId), confirmed).catch(() => undefined)
+  }
+  return server
+}
+
+export async function getShipmentDocument(scope: ShipmentStorageScope, fileId: string): Promise<ShipmentDocument | undefined> {
+  const key = shipmentKey(scope, fileId)
+  return diagnosticOperation('app', 'china_shipment_document_get', async trace => {
+    const [server, legacy] = await Promise.all([
+      trace.run('get_server', context => getRemote(scope, fileId, context)),
+      readShipment<StoredShipment | undefined>(store => store.get(key)).catch(() => undefined),
+    ])
+    return legacy ? trace.run('import_legacy', context => importLegacy(scope, legacy, server, context)) : server
+  })
+}
+
+function summarizeDocument({ fileId, shipmentRegion, shippedOn, createdOn, updatedAt, finalizedAt, pendingLabelChange, boxes }: ShipmentDocument): ShipmentDocumentSummary {
+  return { fileId, shipmentRegion, shippedOn, createdOn, updatedAt, finalizedAt, pendingLabelChange, boxCount: boxes.length }
+}
+
+export async function listShipmentDocuments(scope: ShipmentStorageScope): Promise<readonly ShipmentDocumentSummary[]> {
   const key = scopeKey(scope)
-  const rows = await readShipment<StoredShipment[]>(store => store.index(SCOPE_INDEX).getAll(key))
-  return rows.map(row => row.document)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.fileId.localeCompare(b.fileId))
+  return diagnosticOperation('app', 'china_shipment_document_list', async trace => {
+    const [data, legacyRows] = await Promise.all([
+      trace.run('list_server', context => shipmentRpc(scope, 'list_china_shipment_documents', {}, context)),
+      readShipment<StoredShipment[]>(store => store.index(SCOPE_INDEX).getAll(key)).catch(() => []),
+    ])
+    if (!Array.isArray(data)) throw invalidResponse()
+    const rows = new Map<string, ShipmentDocumentSummary>()
+    for (const row of data) {
+      if (!hasShipmentDetails(row) || !('boxCount' in row) || typeof row.boxCount !== 'number'
+        || !Number.isSafeInteger(row.boxCount) || row.boxCount < 0) throw invalidResponse()
+      rows.set(row.fileId, { ...row, boxCount: row.boxCount })
+    }
+    for (const legacy of legacyRows) {
+      const document = await trace.run('import_legacy', async context => {
+        const server = rows.has(legacy.fileId) ? await getRemote(scope, legacy.fileId, context) : undefined
+        return importLegacy(scope, legacy, server, context)
+      })
+      rows.set(document.fileId, summarizeDocument(document))
+    }
+    return [...rows.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.fileId.localeCompare(b.fileId))
+  })
 }
 
 export async function commitShipmentDocument(
   scope: ShipmentStorageScope, document: ShipmentDocument, action: ShipmentDocumentAction,
 ): Promise<ShipmentDocument> {
-  const key = shipmentKey(scope, document.fileId)
+  shipmentKey(scope, document.fileId)
   if (!Number.isSafeInteger(document.revision) || document.revision < 0) {
     throw new ShipmentRevisionConflictError()
   }
-  const db = await openDatabase()
-  let result: ShipmentDocument
-  try {
-    result = await new Promise<ShipmentDocument>((resolve, reject) => {
-      const transaction = db.transaction(STORE, 'readwrite')
-      const store = transaction.objectStore(STORE)
-      const read = store.get(key)
-      let next: ShipmentDocument
-      let failure: unknown
-      // Read, compare and put synchronously in this callback to keep one transaction active across tabs.
-      read.onsuccess = () => {
-        try {
-          const persisted = (read.result as StoredShipment | undefined)?.document
-          if ((persisted?.revision ?? 0) !== document.revision) throw new ShipmentRevisionConflictError()
-          const current = persisted ?? createShipmentDocument(document)
-          next = applyShipmentDocumentAction(current, document.draft, action, {
-            at: new Date().toISOString(), newId: () => crypto.randomUUID(),
-          })
-          store.put({ companyId: key[0], accountId: key[1], fileId: key[2], document: next } satisfies StoredShipment)
-        } catch (error) {
-          failure = error
-          transaction.abort()
-        }
-      }
-      transaction.oncomplete = () => resolve(next)
-      transaction.onabort = () => reject(failure ?? new Error('납품서를 저장하지 못했습니다. 브라우저의 저장 공간을 확인해 주세요.'))
+  const result = await diagnosticOperation('app', 'china_shipment_document_commit', async trace => {
+    const persisted = await trace.run('get_server', context => getRemote(scope, document.fileId, context))
+    if ((persisted?.revision ?? 0) !== document.revision) throw new ShipmentRevisionConflictError()
+    const next = applyShipmentDocumentAction(persisted ?? createShipmentDocument(document), document.draft, action, {
+      at: new Date().toISOString(), newId: () => crypto.randomUUID(),
     })
-  } finally {
-    db.close()
-  }
+    return trace.run('save_server', context => saveRemote(scope, next, document.revision, context))
+  })
   notifyShipmentChange(scope)
   return result
 }

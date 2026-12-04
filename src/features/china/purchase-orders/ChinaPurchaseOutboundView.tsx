@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowDownUp, ArrowUp, ImageOff, Minus, Plus, Search } from 'lucide-react'
+import { ArrowDown, ArrowDownUp, ArrowUp, ImageOff, Minus, Plus, RefreshCw, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
@@ -20,7 +20,7 @@ import { CHINA_PURCHASE_PREVIEW_AVAILABLE, purchaseHasOpenFirstPlanningRound, ty
   type ChinaPurchaseProduct, type ChinaShipmentStart } from './china-purchase-model'
 import './china-purchase-orders.css'
 import { useChinaOutboundPurchasePhoto } from './use-china-outbound-catalog'
-import type { ShipmentDocument } from './china-shipment-documents'
+import type { ShipmentDocumentSummary } from './china-shipment-document-storage'
 
 const exampleBoxQuantities = [['150', '130'], ['100', ''], ['50', '48']] as const
 const sortableColumns = [
@@ -96,10 +96,10 @@ type OutboundViewProps = {
 }
 
 type SavedShipments = {
-  documents?: readonly ShipmentDocument[]
+  documents?: readonly ShipmentDocumentSummary[]
   loading: boolean
   error: boolean
-  onRetry: () => void
+  onRefresh: () => void
 }
 
 export function ChinaPurchaseOutboundView(props: OutboundViewProps) {
@@ -506,12 +506,14 @@ function OutboundProductPanel({
   </>
 }
 
-function SavedShipmentList({ documents, loading, error, onRetry }: SavedShipments) {
+function SavedShipmentList({ documents, loading, error, onRefresh }: SavedShipments) {
   return <Card className="overflow-hidden" aria-label="저장된 납품서 목록">
-    {error && <div className="flex items-center gap-2 px-3 py-2">
-      <p role="alert" className="text-sm text-danger">저장된 납품서 목록을 불러오지 못했습니다.</p>
-      <Button type="button" variant="outline" size="sm" disabled={loading} onClick={onRetry}>다시 조회</Button>
-    </div>}
+    <div className="flex items-center justify-end gap-2 px-3 py-2">
+      {error && <p role="alert" className="mr-auto text-sm text-danger">저장된 납품서 목록을 불러오지 못했습니다.</p>}
+      <Button type="button" variant="outline" size="sm" disabled={loading} onClick={onRefresh}>
+        <RefreshCw aria-hidden="true" /> 새로고침
+      </Button>
+    </div>
     {!documents?.length ? (loading || !error) && <p className="px-3 py-5 text-sm text-muted-foreground" role="status">
       {loading ? '저장된 납품서를 불러오는 중입니다.' : '저장된 납품서가 없습니다.'}
     </p> : <div className="overflow-x-auto" aria-busy={loading}>
@@ -524,7 +526,7 @@ function SavedShipmentList({ documents, loading, error, onRetry }: SavedShipment
             const href = chinaSavedShipmentPreviewHref(shipment)
             const title = chinaShipmentPreviewTitle(shipment)
             const status = shipment.finalizedAt ? '확정 완료' : shipment.pendingLabelChange ? '라벨 확인 대기'
-              : shipment.boxes.length ? '라벨 발급' : '작성 중'
+              : shipment.boxCount > 0 ? '라벨 발급' : '작성 중'
             return <tr key={shipment.fileId} className="border-t border-border">
               <td className="px-3 py-2 font-medium">
                 {href ? <Link to={href} className="text-primary underline-offset-2 hover:underline focus-visible:underline">{title}</Link> : title}

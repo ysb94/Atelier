@@ -230,7 +230,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
           documents: shipmentDocuments.data,
           loading: shipmentDocuments.isPending || shipmentDocuments.isFetching,
           error: shipmentDocuments.isError,
-          onRetry: () => void shipmentDocuments.refetch(),
+          onRefresh: () => void shipmentDocuments.refetch(),
         } : undefined} />}
       {tab === 'purchaseRequests' && <ChinaPurchaseRequests brands={data.brands} requests={openRequests} today={today}
         onSelect={canPreviewActions ? (product, round) => select('request', product, round) : undefined} />}

@@ -1096,7 +1096,7 @@
     "origin": "localhost 개발 화면과 test 검수 사이트의 중국 업무에서 같은 회사와 로그인 계정의 브라우저 출고 지역 목록을 읽는다. 저장 목록이 없으면 광저우와 이우를 제공한다.",
     "write": "출고장 추가 모달의 출고 지역 옆 관리 버튼에서 이름을 추가·수정하거나 확인 후 삭제한다. 빈 이름과 정규화했을 때 같은 이름을 거절한다.",
     "propagation": "출고장 추가의 지역 버튼에 즉시 반영한다. 이름 변경은 같은 지역 ID를 유지한다. 유효한 지역과 선적일을 확인하면 개발 화면과 test 검수 사이트의 중국 업무에서 독립된 출고 파일 탭이 열리고, 탭을 닫으면 기존 중국 업무로 돌아간다. 파일 왼쪽 목록은 같은 회사·계정의 발주서 미리보기 원본을 읽어 열린 차수가 있는 상품에 대해 발주서와 같은 기준일로 남은 수량과 +60 수량을 집계한다. 예시 입고완료는 열린 출고 파일의 목록에 즉시 반영한다.",
-    "copies": "회사와 계정으로 구분한 독립 브라우저 키에 지역 ID와 이름을 보관한다. 출고 파일 탭은 고유 ID와 선택 당시 지역 이름, 선적일, 한국 기준 생성일을 URL에 보관한다. 저장된 납품서 원본은 같은 범위의 IndexedDB에서 읽는다. 표의 SD 범위와 겉박스 수, 출력 미리보기는 같은 합포장 결과를 참조한다. 납품 입력과 출력 미리보기는 예시 발주 잔량 및 서버 저장에 반영하지 않는다.",
+    "copies": "회사와 계정으로 구분한 독립 브라우저 키에 지역 목록의 ID와 이름을 보관한다. 출고 파일 탭은 새 파일의 고유 ID와 선택 당시 지역 이름, 선적일, 한국 기준 생성일을 URL로 전달한다. 저장 후 해당 날짜와 지역은 서버 문서가 기준이다. 표의 SD 범위와 겉박스 수, 출력 미리보기는 같은 합포장 결과를 참조한다. 출력 미리보기는 예시 발주 잔량과 납품서의 서버 리비전을 바꾸지 않는다.",
     "reason": "같은 지역과 날짜의 출고 파일도 고유 ID로 구분해 각각 열어 볼 수 있게 한다.",
     "resources": ["browser:localStorage"],
     "evidence": [
@@ -1114,14 +1114,14 @@
     ]
   },
   {
-    "id": "china-local-shipment-documents",
+    "id": "china-shipment-documents",
     "label": "중국 출고장 저장 납품서와 라벨 이력",
-    "origin": "개발·검수 전용 출고장의 예시 발주서와 직접 입력한 납품서 초안을 사용한다. IndexedDB 문서의 식별자는 브라우저 출처 안의 회사 ID, 활성 로그인 계정 ID와 파일 ID다. 발행 공장 후보는 같은 회사·계정이 ALL PRODUCT에서 조회할 수 있는 상품의 공장 연결과 회사 공장 목록을 사용한다. 상품은 브랜드와 정규화한 정확한 SKU로 연결한다. 단품에 표시할 대표 사진은 기존 상품 사진 조회를 사용한다.",
-    "write": "납품서 저장과 라벨 발급·재출력·정정·제외·확인·완료에서 해당 문서를 IndexedDB에 반영한다. 마지막 저장 리비전이 달라진 문서는 덮어쓰지 않고 충돌로 처리한다. 신규 발행에서 해당 품목의 공장을 확정하고, 발행은 ALL PRODUCT의 기존 공장 설정을 조회한다.",
-    "propagation": "활성 중국 업무의 출고작업에서 저장된 납품서를 조회하고 같은 파일 ID로 복원한다. 새 파일은 비어 있는 초안으로 시작한다. 발행 관리에서 SD 번호로 품목별 공장을 확인할 수 있다. A4 가로 용지에 박스 앞뒤용 라벨을 나란히 두고 제조국 옆에 발행 당시 공장명을 표시한다. 재출력은 저장된 라벨 정보를 사용한다. 중간 SD를 제외하면 끝번호 박스를 비워진 SD로 옮기고 꼬리 슬롯만 제거하며, 교체 라벨을 확인할 때까지 최종 확정을 잠근다. 운영 발주와 재고에는 연결하지 않는다.",
-    "copies": "납품 상품과 합포장 초안, SD별 발행 당시 품목·수량·품목별 생산공장 ID와 이름, 단품 인쇄에 사용하는 선적 총수량과 사진 참조를 나중에 출력할 수 있도록 브라우저에 보관한다. 기존 과거 라벨의 공장 스냅샷과 라벨 변경 대기, 발급·재출력·정정·제외·교체·확인·완료 이력을 같은 문서에 유지한다.",
-    "reason": "같은 회사·계정으로 브라우저 탭을 다시 열어 작업을 이어가고, 제품 문제가 있을 때 SD 번호로 발행 당시 생산공장을 확인한다. ALL PRODUCT의 공장명이 이후 바뀌어도 이전 라벨을 같은 내용으로 다시 출력한다.",
-    "resources": ["browser:indexedDB", "browser:localStorage", "rpc:public.list_china_outbound_purchase_products", "rpc:public.list_china_outbound_factories", "rpc:public.get_china_outbound_purchase_photo"],
+    "origin": "개발·검수 출고장의 납품서 기준값은 app.china_shipment_documents에 저장한다. 문서 키는 현재 중국 업무를 볼 수 있는 활성 로그인 계정과 소속 회사, 출고장 파일 UUID다. 열기와 목록의 회사는 서버가 인증 세션에 대조한다. 발행 공장 후보는 같은 회사·계정이 ALL PRODUCT에서 조회할 수 있는 상품별 공장 연결과 회사 공장 목록을 사용한다. 상품 연결은 브랜드와 정규화한 정확한 SKU 기준이다.",
+    "write": "명시적 저장과 라벨 발급·재출력·정정·제외·확인·완료는 단일 서버 리비전을 비교해 반영한다. 최초 발행과 다음 발행에는 현재 발행된 마지막 SD 다음 번호를 쓰며, 서버가 연속 번호와 이력 변경을 검증한다. 서버가 저장을 확인하면 발행 결과를 인쇄한다. 남은 초안도 같은 저장에 반영한다. 기존 브라우저 문서는 원래 브라우저에서 같은 계정으로 조회할 때 동일 ID의 서버 기록이 없는 경우 초안과 SD 이력을 함께 옮긴다.",
+    "propagation": "출고작업의 저장된 납품서는 서버 문서 요약을 조회하며, 상세에서 같은 파일 ID로 초안과 SD 이력을 복원한다. 같은 계정으로 다른 컴퓨터에서 다시 열면 이어서 작성하거나 다음 SD부터 발행한다. 오래된 리비전의 저장·발행을 거절한다. SD로 발행 당시 공장을 확인하며, 재출력은 저장된 정보를 사용한다. 중간 SD를 제외하면 끝번호 박스를 비워진 SD로 옮기고 교체 라벨 확인까지 최종 확정을 잠근다. 실제 발주 잔량과 재고 연결은 별도다.",
+    "copies": "서버 문서에 합포장 초안, SD별 품목·수량·발행 시점 공장 ID와 이름, 단품 라벨의 선적 총수량과 사진 참조, 정정 및 출력 이력을 보관한다. IndexedDB는 이전 브라우저 기록의 이관에만 사용하며, 서버 저장본이 같은 내용을 포함하는지 확인한 로컬 기록만 정리한다.",
+    "reason": "컴퓨터와 생산공장이 바뀌어도 회사·계정 범위 안에서 동일 문서와 SD 이력을 이어서 쓰고, ALL PRODUCT의 설정이 바뀌어도 과거 라벨을 동일한 내용으로 재출력한다.",
+    "resources": ["table:app.china_shipment_documents", "rpc:public.list_china_shipment_documents", "rpc:public.get_china_shipment_document", "rpc:public.save_china_shipment_document", "browser:indexedDB", "rpc:public.list_china_outbound_purchase_products", "rpc:public.list_china_outbound_factories", "rpc:public.get_china_outbound_purchase_photo"],
     "evidence": [
       "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx",
       "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
@@ -1132,7 +1132,8 @@
       "src/features/china/purchase-orders/use-china-outbound-catalog.ts",
       "src/features/china/purchase-orders/china-shipment-documents.ts",
       "src/features/china/purchase-orders/china-shipment-document-storage.ts",
-      "src/lib/workspace/china-shipment-preview-navigation.ts"
+      "src/lib/workspace/china-shipment-preview-navigation.ts",
+      "supabase/migrations/20261204063500_china_shipment_documents.sql"
     ]
   },
   {

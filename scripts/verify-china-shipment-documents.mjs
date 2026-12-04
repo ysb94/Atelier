@@ -14,9 +14,29 @@ const output = await build({
   plugins: [{
     name: 'shipment-document-fixture',
     enforce: 'pre',
-    resolveId: id => id === 'shipment-document-fixture' || id.replaceAll('\\', '/').endsWith('/shipment-document-fixture')
-      ? '\0fixture' : undefined,
-    load: id => id === '\0fixture' ? `
+    resolveId(id) {
+      if (id === '@/lib/supabase/client' || id.replaceAll('\\', '/').endsWith('/src/lib/supabase/client')) return '\0shipment-rpc-fixture'
+      if (id === 'shipment-document-fixture' || id.replaceAll('\\', '/').endsWith('/shipment-document-fixture')) return '\0fixture'
+    },
+    load: id => id === '\0shipment-rpc-fixture' ? `
+      export function getSupabase() {
+        return {
+          auth: { getSession: async () => ({ data: { session: {
+            user: { id: window.accountId }, access_token: window.accountId,
+          } } }) },
+          rpc(name, body) {
+            const headers = { 'content-type': 'application/json' };
+            return {
+              setHeader(name, value) { headers[name] = value; return this; },
+              then(resolve, reject) {
+                return fetch('/rpc/' + name, { method: 'POST', headers, body: JSON.stringify(body) })
+                  .then(response => response.json()).then(resolve, reject);
+              },
+            };
+          },
+        };
+      }
+    ` : id === '\0fixture' ? `
       import * as state from ${JSON.stringify(statePath)};
       import * as storage from ${JSON.stringify(storagePath)};
       import { ChinaShipmentIssuedBoxes } from ${JSON.stringify(issuedBoxesPath)};
@@ -24,6 +44,26 @@ const output = await build({
       import { createRoot } from 'react-dom/client';
       import { createElement } from 'react';
       window.fixture = { ...state, ...storage, issuedShipmentBatches };
+      window.legacyShipment = async (scope, fileId, document) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open('atelier-china-shipment-documents', 1);
+          request.onupgradeneeded = () => request.result
+            .createObjectStore('documents', { keyPath: ['companyId', 'accountId', 'fileId'] })
+            .createIndex('scope', ['companyId', 'accountId']);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        try {
+          return await new Promise((resolve, reject) => {
+            const transaction = db.transaction('documents', document ? 'readwrite' : 'readonly');
+            const store = transaction.objectStore('documents');
+            const request = document ? store.put({ ...scope, fileId, document })
+              : store.get([scope.companyId, scope.accountId, fileId]);
+            transaction.oncomplete = () => resolve(request.result);
+            transaction.onabort = () => reject(transaction.error);
+          });
+        } finally { db.close(); }
+      };
       window.mountIssuedBoxes = doc => createRoot(document.body.appendChild(document.createElement('main')))
         .render(createElement(ChinaShipmentIssuedBoxes, { document: doc, busy: false, onAction: async () => null }));
     ` : undefined,
@@ -31,6 +71,7 @@ const output = await build({
   build: { write: false, lib: { entry: 'shipment-document-fixture', formats: ['es'], fileName: 'fixture' } },
 })
 const bundle = (Array.isArray(output) ? output[0] : output).output.find(entry => entry.type === 'chunk').code
+assert.ok(bundle.includes('/rpc/'), 'The fixture must mock Supabase before starting the browser')
 const origin = 'https://shipment-document.test'
 const browser = await chromium.launch({
   executablePath: process.env.ATELIER_CHROMIUM_BIN || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -38,17 +79,53 @@ const browser = await chromium.launch({
 })
 try {
   const context = await browser.newContext()
+  const anotherDevice = await browser.newContext()
   const requests = []
-  await context.route('**/*', route => {
-    const url = route.request().url()
-    if (url === origin + '/') return route.fulfill({ contentType: 'text/html', body: '<script type="module" src="/fixture.js"></script>' })
-    if (url === origin + '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle })
-    requests.push(url)
-    return route.abort()
+  const calls = []
+  const documents = new Map()
+  const scope = { companyId: '00000000-0000-4000-8000-000000000001', accountId: '00000000-0000-4000-8000-000000000002' }
+  const otherAccount = { ...scope, accountId: '00000000-0000-4000-8000-000000000003' }
+  const otherCompany = { ...scope, companyId: '00000000-0000-4000-8000-000000000004' }
+  const summary = ({ fileId, shipmentRegion, shippedOn, createdOn, updatedAt, finalizedAt, pendingLabelChange, boxes }) => ({
+    fileId, shipmentRegion, shippedOn, createdOn, updatedAt, finalizedAt, pendingLabelChange, boxCount: boxes.length,
   })
+  const ownedKey = (scope, fileId) => [scope.accountId, scope.companyId, fileId].join('/')
+  let beforeSave
+  const getRpc = 'get_china_shipment_document'
+  const listRpc = 'list_china_shipment_documents'
+  const saveRpc = 'save_china_shipment_document'
+  for (const device of [context, anotherDevice]) {
+    await device.route('**/*', async route => {
+      const request = route.request()
+      const url = request.url()
+      if (url === origin + '/') return route.fulfill({ contentType: 'text/html', body: `<script>window.accountId = ${JSON.stringify(scope.accountId)}</script><script type="module" src="/fixture.js"></script>` })
+      if (url === origin + '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle })
+      const rpc = url.slice((origin + '/rpc/').length)
+      if (url.startsWith(origin + '/rpc/') && [getRpc, listRpc, saveRpc].includes(rpc)) {
+        const accountId = request.headers().authorization?.replace('Bearer ', '')
+        const { p_company_id: companyId, p_file_id: fileId, p_expected_revision: expected, p_document: document } = request.postDataJSON()
+        const key = ownedKey({ accountId, companyId }, fileId)
+        const reply = (data, error = null) => route.fulfill({ json: { data, error } })
+        calls.push({ rpc, key, expected })
+        if (rpc === listRpc) return reply([...documents.entries()]
+          .filter(([key]) => key.startsWith(ownedKey({ accountId, companyId }, ''))).map(([, value]) => summary(value)))
+        if (rpc === getRpc) return reply(documents.get(key) ?? null)
+        if (beforeSave && await beforeSave({ key, document })) return route.abort('connectionreset')
+        if ((documents.get(key)?.revision ?? 0) !== expected) return reply(null, { code: 'PT409' })
+        assert.ok(expected === 0 || document.revision === expected + 1)
+        // JSONB does not preserve property order.
+        const stored = Object.fromEntries(Object.entries(document).reverse())
+        documents.set(key, stored)
+        return reply(stored)
+      }
+      requests.push(url)
+      return route.abort()
+    })
+  }
   const first = await context.newPage()
   const second = await context.newPage()
-  for (const page of [first, second]) {
+  const remote = await anotherDevice.newPage()
+  for (const page of [first, second, remote]) {
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     await page.goto(origin)
@@ -226,10 +303,7 @@ try {
   await first.getByRole('button', { name: '전체 보기' }).click()
   assert.equal(await first.getByRole('button', { name: '라벨 재출력' }).count(), 2)
 
-  const scope = { companyId: 'company-one', accountId: 'account-one' }
-  const otherAccount = { ...scope, accountId: 'account-two' }
-  const otherCompany = { ...scope, companyId: 'company-two' }
-  const details = { fileId: 'persisted-one', shipmentRegion: '이우', shippedOn: '2026-12-04', createdOn: '2026-12-04' }
+  const details = { fileId: '00000000-0000-4000-8000-000000000010', shipmentRegion: '이우', shippedOn: '2026-12-04', createdOn: '2026-12-04' }
   for (const page of [first, second]) await page.evaluate(({ scope, otherAccount, otherCompany }) => {
     window.counts = { matching: 0, account: 0, company: 0 }
     window.stop = [
@@ -252,18 +326,23 @@ try {
       return { error: error.name }
     }
   }, { scope, details })
-  const contenders = await Promise.all([concurrent(first), concurrent(second)])
+  const contenders = await Promise.all([concurrent(first), concurrent(remote)])
   assert.equal(contenders.filter(result => result.revision === 1).length, 1)
   assert.equal(contenders.filter(result => result.error === 'ShipmentRevisionConflictError').length, 1)
-  for (const page of [first, second]) {
+  if (contenders[0].revision) for (const page of [first, second]) {
     await page.waitForFunction(() => counts.matching === 1)
     assert.deepEqual(await page.evaluate(() => counts), { matching: 1, account: 0, company: 0 })
   }
-  assert.deepEqual(await second.evaluate(({ scope, details }) => fixture.getShipmentDocument(scope, details.fileId)
+  const notificationBaseline = contenders[0].revision ? 1 : 0
+  assert.deepEqual(await remote.evaluate(({ scope, details }) => fixture.getShipmentDocument(scope, details.fileId)
     .then(doc => [doc.revision, typeof doc.draft.merges[0][1].offset]), { scope, details }), [1, 'bigint'])
+  const wrongAccountCalls = calls.length
+  await assert.rejects(remote.evaluate(scope => fixture.listShipmentDocuments(scope), otherAccount), /같은 계정/)
+  assert.equal(calls.length, wrongAccountCalls)
   for (const isolated of [otherAccount, otherCompany]) {
-    assert.deepEqual(await second.evaluate(scope => fixture.listShipmentDocuments(scope), isolated), [])
-    assert.equal(await second.evaluate(({ scope, details }) => fixture.getShipmentDocument(scope, details.fileId), { scope: isolated, details }), undefined)
+    await remote.evaluate(accountId => { window.accountId = accountId }, isolated.accountId)
+    assert.deepEqual(await remote.evaluate(scope => fixture.listShipmentDocuments(scope), isolated), [])
+    assert.equal(await remote.evaluate(({ scope, details }) => fixture.getShipmentDocument(scope, details.fileId), { scope: isolated, details }), undefined)
   }
 
   const committed = await first.evaluate(async ({ scope, details }) => {
@@ -277,7 +356,8 @@ try {
   assert.equal(committed.finalizedAt, null)
   assert.equal(committed.revision, 2)
   assert.equal(committed.boxes.length, 2)
-  await second.waitForFunction(() => counts.matching === 2)
+  await second.waitForFunction(expected => counts.matching === expected, notificationBaseline + 1)
+  assert.deepEqual(await remote.evaluate(({ scope, details }) => fixture.getShipmentDocument(scope, details.fileId), { scope, details }), committed)
   await first.evaluate(() => window.stop.forEach(unsubscribe => unsubscribe()))
   const attempt = await second.evaluate(async ({ scope, details }) => {
     const doc = await fixture.getShipmentDocument(scope, details.fileId)
@@ -291,7 +371,7 @@ try {
   assert.match(attempt.message, /라벨의 상품명과 수량/)
   assert.equal(attempt.revision, 2)
   assert.equal(attempt.history, 1)
-  assert.equal(await second.evaluate(() => counts.matching), 2)
+  assert.equal(await second.evaluate(() => counts.matching), notificationBaseline + 1)
 
   const reprint = (page, sd) => page.evaluate(async ({ scope, committed, sd }) => {
     try {
@@ -306,13 +386,98 @@ try {
   assert.equal(latest.history.length, 2)
   assert.equal(latest.history.at(-1).kind, 'reprint')
   assert.deepEqual(latest.boxes, committed.boxes)
-  await second.waitForFunction(() => counts.matching === 3)
-  assert.equal(await first.evaluate(() => counts.matching), 2)
+  await second.waitForFunction(expected => counts.matching === expected, notificationBaseline + 2)
+  assert.equal(await first.evaluate(() => counts.matching), notificationBaseline + 1)
   await second.reload()
   await second.waitForFunction(() => Boolean(window.fixture))
-  assert.deepEqual(await second.evaluate(scope => fixture.listShipmentDocuments(scope), scope), [latest])
+  assert.deepEqual(await second.evaluate(scope => fixture.listShipmentDocuments(scope), scope), [summary(latest)])
+
+  const legacyDetails = { ...details, fileId: '00000000-0000-4000-8000-000000000011' }
+  const legacy = await first.evaluate(async ({ scope, legacyDetails }) => {
+    const document = fixture.createShipmentDocument(legacyDetails)
+    document.revision = 8
+    document.updatedAt = '2026-12-04T04:00:00.000Z'
+    document.draft.lines = [{ productId: 'legacy', quantity: '', perBox: '1', boxCount: '9007199254740991' }]
+    document.draft.merges = [[{ productId: 'legacy', packIndex: 0, offset: 9007199254740989n },
+      { productId: 'legacy', packIndex: 0, offset: 9007199254740990n }]]
+    await window.legacyShipment(scope, document.fileId, document)
+    return document
+  }, { scope, legacyDetails })
+  const readLegacy = page => page.evaluate(({ scope, fileId }) => window.legacyShipment(scope, fileId), { scope, fileId: legacy.fileId })
+  const putLegacy = document => first.evaluate(({ scope, document }) => window.legacyShipment(scope, document.fileId, document), { scope, document })
+  const get = (page, fileId) => page.evaluate(({ scope, fileId }) => fixture.getShipmentDocument(scope, fileId), { scope, fileId })
+  const list = page => page.evaluate(scope => fixture.listShipmentDocuments(scope), scope)
+  assert.equal(await get(remote, legacy.fileId), undefined)
+  let importGate
+  beforeSave = ({ key }) => {
+    if (key !== ownedKey(scope, legacy.fileId)) return false
+    return new Promise(resolve => {
+      const release = importGate
+      importGate = () => { release?.(); resolve(false) }
+    })
+  }
+  const importStart = calls.length
+  const migration = list(first)
+  const concurrentImport = get(second, legacy.fileId)
+  const deadline = Date.now() + 5000
+  while (calls.slice(importStart).filter(call => call.rpc === saveRpc).length < 2 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(calls.slice(importStart).filter(call => call.rpc === saveRpc).length, 2)
+  importGate()
+  beforeSave = undefined
+  assert.ok((await migration).some(row => row.fileId === legacy.fileId && row.boxCount === 0 && !('draft' in row)))
+  assert.deepEqual(await concurrentImport, legacy)
+  assert.equal(await readLegacy(first), undefined)
+  assert.deepEqual(await get(remote, legacy.fileId), legacy)
+  assert.equal(documents.get(ownedKey(scope, legacy.fileId)).draft.merges[0][1].offset, '9007199254740990')
+
+  const conflict = { ...legacy, shipmentRegion: '다른 초안', revision: 9 }
+  await putLegacy(conflict)
+  assert.deepEqual(await get(first, legacy.fileId), legacy)
+  assert.deepEqual((await readLegacy(first)).document, conflict)
+
+  const inflight = { ...legacy, fileId: '00000000-0000-4000-8000-000000000013' }
+  const replacement = { ...inflight, revision: inflight.revision + 1, shipmentRegion: '동시에 수정한 초안' }
+  await putLegacy(inflight)
+  beforeSave = async ({ key }) => {
+    if (key === ownedKey(scope, inflight.fileId)) await putLegacy(replacement)
+    return false
+  }
+  assert.deepEqual(await get(first, inflight.fileId), inflight)
+  assert.deepEqual(await first.evaluate(({ scope, fileId }) => window.legacyShipment(scope, fileId).then(row => row.document),
+    { scope, fileId: inflight.fileId }), replacement)
+
+  const failed = { ...legacy, fileId: '00000000-0000-4000-8000-000000000012' }
+  await putLegacy(failed)
+  beforeSave = () => true
+  await assert.rejects(get(first, failed.fileId), /fetch/i)
+  assert.deepEqual(await first.evaluate(({ scope, fileId }) => window.legacyShipment(scope, fileId).then(row => row.document),
+    { scope, fileId: failed.fileId }), failed)
+  const lostResponse = page => page.evaluate(async ({ scope, latest }) => {
+    await fixture.commitShipmentDocument(scope, latest, { type: 'reprint', sds: [1] })
+  }, { scope, latest })
+  await assert.rejects(lostResponse(remote), /fetch/i)
+  assert.deepEqual(await get(remote, details.fileId), latest)
+  beforeSave = ({ key, document }) => {
+    documents.set(key, document)
+    return true
+  }
+  await assert.rejects(lostResponse(remote), /fetch/i)
+  beforeSave = undefined
+  await assert.rejects(lostResponse(remote), /다른 기기나 탭/)
+  const recovered = await get(remote, details.fileId)
+  assert.equal(recovered.revision, latest.revision + 1)
+  assert.equal(recovered.history.length, latest.history.length + 1)
+  assert.deepEqual(recovered.boxes, latest.boxes)
+  await remote.evaluate(() => { Object.defineProperty(window, 'indexedDB', { value: undefined }) })
+  assert.deepEqual(await get(remote, details.fileId), recovered)
+  assert.ok((await list(remote)).some(row => row.fileId === recovered.fileId && row.boxCount === 2))
+  const savesBeforeCleanRead = calls.length
+  assert.deepEqual(await list(remote), (await list(remote)))
+  assert.deepEqual(calls.slice(savesBeforeCleanRead).map(call => call.rpc), [listRpc, listRpc])
   assert.deepEqual(requests, [])
-  console.log('shipment documents: lifecycle, label totals, atomic two-tab revisions, local and cross-tab notifications, scope, BigInt and reload passed')
+  console.log('shipment documents: lifecycle, label totals, cross-device reads and atomic revisions, scoped notifications, legacy import, BigInt, fail-closed writes and reload passed')
 } finally {
   await browser.close()
 }
