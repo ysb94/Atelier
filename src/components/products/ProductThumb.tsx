@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ImageOff } from 'lucide-react'
-import { productRepresentativeImagePath, useProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
+import { productRepresentativeImagePath, useProductRepresentativeImage } from '@/lib/supabase/product-representative-images'
 import { cn } from '@/lib/utils'
 
 /**
@@ -24,8 +24,8 @@ export function ProductThumb(props: ProductThumbProps) {
 }
 
 function RepresentativeThumb({ representative, sources, ...props }: ProductThumbProps & { representative: string }) {
-  const url = useProductRepresentativeUrl(representative)
-  return <ImageThumb {...props} sources={url ? [url, ...sources] : sources} />
+  const { url, pending } = useProductRepresentativeImage(representative)
+  return <ImageThumb {...props} pending={pending} sources={pending ? [] : url ? [url, ...sources] : sources} />
 }
 
 function ImageThumb({
@@ -35,7 +35,8 @@ function ImageThumb({
   className,
   loading = 'lazy',
   onCurrentSourceChange,
-}: ProductThumbProps) {
+  pending = false,
+}: ProductThumbProps & { pending?: boolean }) {
   const key = JSON.stringify(sources)
   const [failure, setFailure] = useState({ key, count: 0 })
   const index = failure.key === key ? failure.count : 0
@@ -50,6 +51,10 @@ function ImageThumb({
     className,
   )
   const box = { width: size, height: size }
+
+  if (pending) {
+    return <div className={shell} style={box} aria-busy="true" title="대표 이미지를 불러오는 중입니다." />
+  }
 
   if (!current) {
     return (

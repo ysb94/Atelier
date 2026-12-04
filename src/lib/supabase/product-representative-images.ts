@@ -116,8 +116,8 @@ export async function resolveProductRepresentativeUrl(source: string | null | un
   return (await requestSignedImage(accountId, path)).url
 }
 
-export function useProductRepresentativeUrl(source: string | null | undefined): string | null {
-  const { session } = useAuth()
+export function useProductRepresentativeImage(source: string | null | undefined): { url: string | null; pending: boolean } {
+  const { ready, session } = useAuth()
   const accountId = session?.user.id
   const path = productRepresentativeImagePath(source)
   const key = path && accountId ? cacheKey(accountId, path) : null
@@ -136,14 +136,20 @@ export function useProductRepresentativeUrl(source: string | null | undefined): 
       setLoaded(current => entry.url || current?.key !== requestKey || current.entry.expiresAt <= Date.now()
         ? { key: requestKey, entry } : current)
       if (entry.url) timer = setTimeout(() => { void update(true) }, Math.max(0, entry.expiresAt - renewBeforeMs - Date.now()))
-      else if (renew) timer = setTimeout(() => setLoaded(current => current?.key === requestKey ? undefined : current), renewBeforeMs)
+      else if (renew) timer = setTimeout(() => setLoaded(current => current?.key === requestKey ? { key: requestKey, entry } : current), renewBeforeMs)
     }
     void update()
     return () => { active = false; clearTimeout(timer) }
   }, [accountId, key, path])
 
-  if (!path) return ordinaryImageUrl(source)
-  if (!key) return null
-  const entry = loaded?.key === key ? loaded.entry : cache.get(key)
-  return entry && entry.expiresAt > Date.now() ? entry.url : null
+  if (!path) return { url: ordinaryImageUrl(source), pending: false }
+  if (!key) return { url: null, pending: !ready }
+  const cached = cache.get(key)
+  const now = Date.now()
+  const entry = loaded?.key === key ? loaded.entry : cached && cached.expiresAt > now ? cached : undefined
+  return { url: entry && entry.expiresAt > now ? entry.url : null, pending: !entry }
+}
+
+export function useProductRepresentativeUrl(source: string | null | undefined): string | null {
+  return useProductRepresentativeImage(source).url
 }
