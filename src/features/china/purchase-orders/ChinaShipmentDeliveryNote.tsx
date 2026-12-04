@@ -14,7 +14,8 @@ import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
 import { formatShipmentDeliveryPrice, shipmentDeliveryOrderRoundNumbers, type ShipmentDeliverySummary } from './china-shipment-delivery-summary'
 import { validLabelImageUrl } from './china-shipment-documents'
 import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
-import { purchaseShortDate, type ChinaPurchaseBrand } from './china-purchase-model'
+import { PURCHASE_OVERDUE_DAYS, purchaseElapsedDays, purchaseShortDate, validPurchaseShippingDate, type ChinaPurchaseBrand } from './china-purchase-model'
+import { purchasePreviewDate } from './china-purchase-preview-state'
 import './china-purchase-orders.css'
 import './china-shipment-delivery-note.css'
 
@@ -215,10 +216,16 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, 
                   </td>
                   {orderSlots.map(slot => {
                     const order = product.orderRounds.get(slot)
+                    const elapsed = order && validPurchaseShippingDate(order.orderedOn)
+                      ? purchaseElapsedDays(order.orderedOn, purchasePreviewDate) : 0
                     return <Fragment key={slot}>
                       <PanelGap />
                       <td {...panelEdges(0, orderWidths.length, 'order')} className="china-delivery-note__date">
-                        {order && <time dateTime={order.orderedOn}>{purchaseShortDate(order.orderedOn)}</time>}
+                        {order && <div className="china-delivery-note__order-date">
+                          {elapsed > PURCHASE_OVERDUE_DAYS && <span className="china-delivery-note__order-elapsed"
+                            title={`발주 후 ${quantityText.format(elapsed)}일 경과`}>+{quantityText.format(elapsed)}</span>}
+                          <time dateTime={order.orderedOn}>{purchaseShortDate(order.orderedOn)}</time>
+                        </div>}
                       </td>
                       <td {...panelEdges(1, orderWidths.length, 'order')} className="china-delivery-note__number china-delivery-note__outstanding">
                         {order && quantityText.format(order.remaining)}

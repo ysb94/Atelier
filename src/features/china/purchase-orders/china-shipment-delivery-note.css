@@ -301,6 +301,21 @@
   color: var(--color-muted-foreground);
 }
 
+.china-delivery-note__order-date {
+  display: grid;
+  gap: 0.1rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.china-delivery-note__order-elapsed {
+  overflow: hidden;
+  color: var(--po-blue);
+  font-size: 0.925rem;
+  font-weight: 800;
+  text-overflow: ellipsis;
+}
+
 .china-delivery-note__quantity input {
   height: 1.55rem;
   padding-inline: 0.3rem;
