@@ -1,5 +1,5 @@
 import { purchaseReceived, purchaseRemaining, type ChinaPurchaseData, type ChinaPurchaseProduct } from './china-purchase-model'
-import type { ShipmentDocument } from './china-shipment-documents'
+import { shipmentManualLabelKey, shipmentManualProductKey, type ShipmentDocument } from './china-shipment-documents'
 import { indexOutputItems, type ChinaShipmentOutputItem, type ShipmentBoxMerges, type ShipmentOutputModel } from './china-shipment-output-boxes'
 
 export type ShipmentDeliveryPhase = 'issued' | 'ready'
@@ -9,6 +9,7 @@ type ShipmentDeliveryRow = {
   sku?: string
   name: string
   imageUrl?: string
+  manualPriceKey?: string
   quantity: bigint
   packSizes: ReadonlyMap<bigint, bigint>
   orderRounds: ReadonlyMap<number, ShipmentDeliveryOrderRound>
@@ -17,7 +18,7 @@ type ShipmentDeliveryOrderRound = { orderedOn: string; remaining: number; receiv
 type DeliveryGroup = { rows: ShipmentDeliveryRow[]; quantity: bigint; boxCount: bigint }
 export type ShipmentDeliverySummary = Record<ShipmentDeliveryPhase, DeliveryGroup>
 
-type Item = Pick<ShipmentDeliveryRow, 'key' | 'brandId' | 'sku' | 'name' | 'imageUrl' | 'quantity'>
+type Item = Pick<ShipmentDeliveryRow, 'key' | 'brandId' | 'sku' | 'name' | 'imageUrl' | 'manualPriceKey' | 'quantity'>
 type AccumulatedItem = Item & { packSizes: Map<bigint, bigint> }
 const noOrderRounds: ReadonlyMap<number, ShipmentDeliveryOrderRound> = new Map()
 
@@ -35,7 +36,7 @@ const shipmentProductKey = (brandId: string, sku: string) => JSON.stringify([bra
 
 function shipmentItemKey(brandId: string | undefined, sku: string | undefined, name: string, draftLineId?: string) {
   if (brandId && sku) return shipmentProductKey(brandId, sku)
-  if (draftLineId) return JSON.stringify(['draft', draftLineId])
+  if (draftLineId) return shipmentManualProductKey(draftLineId)
   return JSON.stringify(['unmatched', sku ?? null, name])
 }
 
@@ -147,12 +148,14 @@ export function summarizeShipmentDelivery({ document, data, outputItems, outputM
   const draftLines = new Map(document.draft.lines.map(line => [line.productId, line]))
 
   for (const box of document.boxes) {
-    issued.addBoxes(box.items.map(({ sku, name, imageUrl, quantity }) => {
+    issued.addBoxes(box.items.map(({ sku, name, imageUrl, quantity, manualProductId }) => {
       const matches = sku ? productsBySku.get(sku) ?? [] : []
       const uniqueBrandIds = new Set(matches.map(product => product.brandId))
       const brandId = uniqueBrandIds.size === 1 ? matches[0].brandId : undefined
       const image = imageUrl ?? (matches.length === 1 ? matches[0].imageUrl : undefined)
-      return { key: shipmentItemKey(brandId, sku, name), brandId, sku, name, imageUrl: image, quantity: BigInt(quantity) }
+      const manualPriceKey = shipmentManualLabelKey({ sku, name, manualProductId })
+      return { key: manualPriceKey ?? shipmentItemKey(brandId, sku, name), brandId, sku, name,
+        imageUrl: image, manualPriceKey, quantity: BigInt(quantity) }
     }), 1n)
   }
 
@@ -165,9 +168,11 @@ export function summarizeShipmentDelivery({ document, data, outputItems, outputM
       const product = line && line.manualName === undefined ? productsById.get(line.catalogProductId ?? lineId) : undefined
       const matchingProduct = product?.sku === sku ? product : undefined
       const brandId = matchingProduct?.brandId
+      const manualPriceKey = line?.manualName !== undefined && line.catalogProductId === undefined && sku === undefined
+        ? shipmentManualProductKey(lineId) : undefined
       return [{
         key: shipmentItemKey(brandId, sku, name, lineId), brandId, sku, name, imageUrl: matchingProduct?.imageUrl,
-        quantity: BigInt(perBox),
+        manualPriceKey, quantity: BigInt(perBox),
       }]
     }), end - start)
   }

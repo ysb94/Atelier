@@ -19,7 +19,7 @@ import { ChinaShipmentIssuedBoxes } from './ChinaShipmentIssuedBoxes'
 import { ChinaShipmentDeliveryNote } from './ChinaShipmentDeliveryNote'
 import { shipmentLineLinks, summarizeShipmentDelivery } from './china-shipment-delivery-summary'
 import { commitShipmentDocument } from './china-shipment-document-storage'
-import { SHIPMENT_LABEL_BATCH_LIMIT, validLabelImageUrl, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
+import { SHIPMENT_LABEL_BATCH_LIMIT, getShipmentManualUnitPrices, validLabelImageUrl, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentManualUnitPrices, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
 import { printShipmentLabels } from './ChinaShipmentLabelPrint'
 import { indexOutputItems, issuedShipmentBatches, outputPage, packingPage, shipmentBoxKey, shipmentPackKey, SHIPMENT_OUTPUT_PAGE_SIZE, SHIPMENT_PACKING_PAGE_SIZE, type ShipmentBoxRef, type ShipmentOutputModel, type ShipmentSdRange } from './china-shipment-output-boxes'
 import './china-purchase-orders.css'
@@ -242,6 +242,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const queryClient = useQueryClient()
   const active = useWorkspaceTabActivity()
   const [deliveryNoteOpen, setDeliveryNoteOpen] = useState(false)
+  const [manualUnitPrices, setManualUnitPrices] = useState(() => getShipmentManualUnitPrices(document))
   const deliveryNoteButtonId = useId()
   const restoreDeliveryFocus = useRef(false)
   useLayoutEffect(() => {
@@ -426,14 +427,17 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     void outboundFactories.refetch()
   }
 
-  async function persist(action: ShipmentDocumentAction): Promise<ShipmentDocument | null> {
+  async function persist(action: ShipmentDocumentAction, unitPrices: ShipmentManualUnitPrices = manualUnitPrices): Promise<ShipmentDocument | null> {
     if (commitLock.current) return null
     commitLock.current = true
     setBusy(true)
     setFeedback(undefined)
     try {
-      const saved = await commitShipmentDocument(storageScope, { ...currentDocument, draft: { lines, merges: outputModel.validMerges } }, action)
+      const saved = await commitShipmentDocument(storageScope, {
+        ...currentDocument, draft: { lines, merges: outputModel.validMerges, manualUnitPrices: unitPrices },
+      }, action)
       setCurrentDocument(saved)
+      setManualUnitPrices(getShipmentManualUnitPrices(saved))
       setLines(saved.draft.lines)
       setMerges(saved.draft.merges)
       setSelected(new Map())
@@ -788,7 +792,10 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     </section>
     {deliveryNoteOpen && <ChinaShipmentDeliveryNote shipmentRegion={shipmentRegion} shippedOn={shippedOn} brands={data.brands}
       summary={summarizeShipmentDelivery({ document: { boxes: currentDocument.boxes, draft: { lines, merges } }, data, outputItems, outputModel })}
-      onBack={() => {
+      initialManualUnitPrices={manualUnitPrices} canEditManualPrices={!currentDocument.finalizedAt} saving={busy || printing}
+      saveFeedback={feedback} onSaveManualPrices={prices => { void persist({ type: 'save' }, prices) }}
+      onBack={prices => {
+        setManualUnitPrices(prices)
         restoreDeliveryFocus.current = true
         setDeliveryNoteOpen(false)
       }} />}

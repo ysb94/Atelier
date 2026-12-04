@@ -282,6 +282,24 @@
   font-weight: 650;
 }
 
+.china-delivery-note__manual-price-input {
+  height: 1.55rem;
+  min-width: 0;
+  padding-inline: 0.2rem;
+  font-size: inherit;
+  text-align: right;
+  box-shadow: none;
+}
+
+.china-delivery-note__save-feedback {
+  padding: 0.25rem 0.75rem;
+  font-size: 0.75rem;
+}
+
+.china-delivery-note__save-feedback[role='alert'] {
+  color: var(--color-danger);
+}
+
 .china-delivery-note__price-error {
   display: flex;
   flex-wrap: wrap;
