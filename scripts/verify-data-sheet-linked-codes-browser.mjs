@@ -91,30 +91,31 @@ await import('data:text/javascript;base64,' + Buffer.from(linkCheck[0].contents)
 
 const source = {
   fixture: `
-import { useSyncExternalStore } from 'react'
+import { useSearchParams } from 'react-router-dom'
 export const brands = [{ id: 'a', slug: 'fixture-a', name: '브랜드 A' }, { id: 'b', slug: 'fixture-b', name: '브랜드 B' }]
 const byId = new Map(brands.map(brand => [brand.id, brand]))
-let selected = brands
-const listeners = new Set()
-function subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) }
-function readSelected() { return selected }
-function setSelectedSlugs(slugs) {
-  selected = brands.filter(brand => slugs.includes(brand.slug))
-  for (const listener of listeners) listener()
-}
 export function useCompanyBrandScope() {
-  const current = useSyncExternalStore(subscribe, readSelected)
+  const [params, setParams] = useSearchParams()
+  const slugs = params.get('brands')?.split(',')
+  const current = slugs ? brands.filter(brand => slugs.includes(brand.slug)) : brands
+  function setSelectedSlugs(nextSlugs) {
+    const next = new URLSearchParams(params)
+    if (nextSlugs.length === brands.length) next.delete('brands')
+    else next.set('brands', nextSlugs.join(','))
+    next.delete('page')
+    setParams(next, { replace: true })
+  }
   return { brands, selectedBrands: current,
     selection: { canEdit: current.length === 1, isAll: current.length === brands.length },
     brandById: byId, setSelectedSlugs, loading: false, error: false }
 }
 const style = (brandId, id, styleNo, name) => ({
-  brandId, id, styleNo, name, seasonId: 'season-' + brandId, category: '', gender: 'U', status: 'active', colors: [], values: {}, customFields: {}
+  brandId, id, styleNo, name, seasonId: 'season-' + brandId, category: '', gender: 'U', status: 'confirmed', colors: [], values: {}, customFields: {}
 })
 const styles = [
-  style('a', 'sku', 'M0001', '첫 상품'),
+  { ...style('a', 'sku', 'M0001', '첫 상품'), planner: '담당 있음' },
   style('a', 'blank', 'M0002', '빈 상품'),
-  ...Array.from({ length: 35 }, (_, i) => style('a', 'rest-' + i, 'M1' + String(i).padStart(3, '0'), '나머지 ' + i)),
+  ...Array.from({ length: 60 }, (_, i) => style('a', 'rest-' + i, 'M1' + String(i).padStart(3, '0'), '나머지 ' + i)),
   style('b', 'sku', 'M0001', '다른 브랜드 상품 · ' + '아주 긴 상품명 테스트 '.repeat(20))
 ]
 const field = (brandId, systemKey, label, owner, order) => ({
@@ -128,7 +129,12 @@ export async function getBrandFields(brandId) {
 }
 export async function getSeasonsByBrand(brandId) { return [{ id: 'season-' + brandId, brandId, code: 'FIXTURE', name: '시즌', status: 'active' }] }
 export async function getStylesByBrand(brandId) { return styles.filter(row => row.brandId === brandId) }
-export async function getStylesFilteredForBrands(ids) { return styles.filter(row => ids.includes(row.brandId)) }
+export async function getStylesFilteredForBrands(ids, filter = {}) {
+  return styles.filter(row => ids.includes(row.brandId)
+    && (!filter.status || row.status === filter.status)
+    && (!filter.seasonId || row.seasonId === filter.seasonId)
+    && (!filter.search || [row.name, row.styleNo].some(text => text.toLowerCase().includes(filter.search.toLowerCase()))))
+}
 export async function getStylesPageForBrands(ids, filter, offset, size) {
   const all = await getStylesFilteredForBrands(ids, filter)
   return { rows: all.slice(offset, offset + size), total: all.length }
@@ -195,6 +201,7 @@ export function getSupabase() {
 }
 const indexes = new Map()
 export function useStyleCategoryIndexes() { return { indexes } }
+export function isSupabaseConfigured() { return false }
 `,
   entry: `
 import { useState } from 'react'
@@ -370,8 +377,71 @@ try {
   await table.getByRole('button', { name: '기획 담당', exact: true }).waitFor()
   assert.equal(await table.locator('thead tr').count(), 1)
   assert.equal(await table.getByText('88코드 관리', { exact: true }).count(), 0)
+
+  const filters = page.getByRole('region', { name: '상품 검색 및 필터' })
+  const settings = page.getByRole('region', { name: '표 표시 설정' })
+  const applied = filters.getByRole('group', { name: '적용한 조건' })
+  const search = filters.getByRole('textbox', { name: '검색', exact: true })
+  const toggleColumns = () => settings.getByRole('button', { name: /^열 표시/ })
+  const field = () => page.getByRole('checkbox', { name: /기획 담당/ })
+  const column = () => table.getByRole('button', { name: '기획 담당', exact: true })
+  const chooseOwner = name => settings.getByRole('navigation', { name: '열 범위' }).getByRole('link', { name, exact: true }).click()
+  await chooseOwner('전체')
+  await settings.getByRole('status').filter({ hasText: '표시 62행 · 전체 62건' }).waitFor()
+  await settings.getByRole('combobox', { name: '페이지당 행' }).selectOption('50')
+  await settings.getByRole('status').filter({ hasText: '표시 50행 · 전체 62건' }).waitFor()
+  await page.getByRole('button', { name: '다음', exact: true }).click()
+  await settings.getByRole('status').filter({ hasText: '표시 12행 · 전체 62건' }).waitFor()
+  await column().click()
+  await applied.getByRole('button', { name: '정렬 해제' }).getByText('기획 담당 · 오름차순').waitFor()
+  await filters.getByRole('combobox', { name: '빈칸 항목' }).selectOption('planner')
+  await applied.getByRole('button', { name: '빈칸 해제' }).getByText('기획 담당').waitFor()
+  await settings.getByRole('status').filter({ hasText: '표시 50행 · 전체 61건' }).waitFor()
+  await toggleColumns().click()
+  await field().uncheck()
+  await column().waitFor({ state: 'detached' })
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog', { name: '열 표시 설정' }).waitFor({ state: 'hidden' })
+  assert.equal(await column().count(), 0)
+  assert.equal(await applied.getByRole('button', { name: '정렬 해제' }).count(), 1)
+  assert.equal(await applied.getByRole('button', { name: '빈칸 해제' }).count(), 1)
+  const hiddenExport = page.waitForEvent('download')
+  await page.getByRole('button', { name: '내보내기', exact: true }).click()
+  const hiddenWorkbook = new ExcelJS.Workbook()
+  await hiddenWorkbook.xlsx.read(await (await hiddenExport).createReadStream())
+  assert.ok(hiddenWorkbook.worksheets[0].getRow(1).values.includes('기획 담당'), 'display-only hiding does not remove export columns')
+  await applied.getByRole('button', { name: '정렬 해제' }).click()
+  await applied.getByRole('button', { name: '빈칸 해제' }).click()
+  await chooseOwner('기획')
+  await column().waitFor()
+  await chooseOwner('전체')
+  assert.equal(await column().count(), 0, 'column setting stays scoped to owner')
+  await filters.getByRole('combobox', { name: '브랜드', exact: true }).selectOption('fixture-b')
+  await column().waitFor()
+  await filters.getByRole('combobox', { name: '브랜드', exact: true }).selectOption('fixture-a')
+  await table.getByText('첫 상품', { exact: true }).waitFor()
+  assert.equal(await column().count(), 0, 'column setting stays scoped to brand')
+
+  await filters.getByRole('combobox', { name: '출시 기획', exact: true }).selectOption('season-a')
+  await filters.getByRole('combobox', { name: '상태', exact: true }).selectOption('confirmed')
+  await applied.getByRole('button', { name: '출시 기획 해제' }).waitFor()
+  await applied.getByRole('button', { name: '상태 해제' }).waitFor()
+  await search.dispatchEvent('compositionstart')
+  await search.fill('없는 상품')
+  await page.waitForTimeout(325)
+  assert.equal(new URL(page.url()).searchParams.has('q'), false, 'IME does not submit partial text')
+  await search.dispatchEvent('compositionend')
+  await page.getByText('조건에 맞는 상품이 없습니다').waitFor()
+  await settings.getByRole('status').filter({ hasText: '표시 0행 · 전체 0건' }).waitFor()
+  await applied.getByRole('button', { name: '검색 해제' }).click()
+  assert.equal(await search.inputValue(), '')
+  await search.fill('M0001')
+  await settings.getByRole('status').filter({ hasText: '표시 1행 · 전체 1건' }).waitFor()
+  await applied.getByRole('button', { name: '조건 초기화' }).click()
+  await settings.getByRole('status').filter({ hasText: '표시 50행 · 전체 63건' }).waitFor()
+  assert.equal(await applied.count(), 0)
   assert.deepEqual(errors, [])
-  console.log('Passed multi-brand and single-brand sources, aligned 1:1 values, desktop/mobile scroll, sorting, detail route, partner CSV refresh and legacy export.')
+  console.log('Passed linked codes, export, upload refresh, sticky layout, scoped column visibility, IME, conditions, pagination and empty results.')
 } finally {
   await browser.close()
 }

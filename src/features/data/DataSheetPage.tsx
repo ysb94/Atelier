@@ -63,6 +63,8 @@ import { companyQueryKey } from '@/lib/workspace/query-keys'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { normalizeHeader } from '@/lib/import/fields'
 import { cn, emptyList, formatNumber } from '@/lib/utils'
+import { DataSheetColumnPicker } from './DataSheetColumnPicker'
+import { DataSheetExplorerToolbar, type DataSheetCondition } from './DataSheetExplorerToolbar'
 import { SheetTable, type SheetRow } from './SheetTable'
 import { useSheetLinkedCodes } from './use-sheet-linked-codes'
 import {
@@ -267,6 +269,7 @@ export function DataSheetPage() {
   const [exporting, setExporting] = useState(false)
   const [searchDraft, setSearchDraft] = useState(search)
   const [isSearchComposing, setIsSearchComposing] = useState(false)
+  const [hiddenColumnsByScope, setHiddenColumnsByScope] = useState<Record<string, string[]>>({})
 
   const patchParams = useCallback(
     (patch: Record<string, string | null>) => {
@@ -448,6 +451,19 @@ export function DataSheetPage() {
       !isSabangnetCodeField(column) && column.systemKey !== 'brand' && column.systemKey !== 'ownBarcode')]
   }, [displayFields, legacyColumns, singleBrand, wholeSheet])
   const columns = useMemo(() => [...productColumns, ...linkedCodes.display.columns], [productColumns, linkedCodes.display])
+  const columnScope = JSON.stringify([owner, [...brandIds].sort()])
+  const hiddenKeys = hiddenColumnsByScope[columnScope] ?? emptyList<string>()
+  const lockedKeys = useMemo(() => columns.filter((column, index) =>
+    index < 2 || column.systemKey === 'styleNo' || column.systemKey === 'name' || column.systemKey === 'brand',
+  ).map(fieldValueKey), [columns])
+  const visibleColumns = useMemo(() => {
+    const hidden = new Set(hiddenKeys)
+    const locked = new Set(lockedKeys)
+    return columns.filter(column => {
+      const key = fieldValueKey(column)
+      return locked.has(key) || !hidden.has(key)
+    })
+  }, [columns, hiddenKeys, lockedKeys])
 
   const seasonById = useMemo(
     () => new Map(seasons.map((season) => [season.id, season])),
@@ -672,11 +688,49 @@ export function DataSheetPage() {
   const failed = activeRowsQuery.isLoadingError && !activeRowsQuery.isFetching
   const incomplete = [fieldQueries, seasonQueries, codeQueries, sabangnetQueries]
     .some(query => query.errorIndexes.some(index => query.data[index] === undefined)) || linkedCodes.incomplete
+  const brandFiltered = !selection.isAll && Boolean(searchParams.get('brands'))
   const hasFilter =
-    Boolean(filter.search) ||
+    brandFiltered || Boolean(filter.search) ||
     Boolean(filter.seasonId) ||
     Boolean(filter.status) ||
     Boolean(blankKey)
+
+  function resetConditions() {
+    setSearchDraft('')
+    patchParams({ q: null, brands: null, season: null, status: null, blank: null, sort: null, dir: null })
+  }
+  const conditions: DataSheetCondition[] = []
+  if (filter.search) conditions.push({
+    key: 'q', label: '검색', value: filter.search,
+    remove: () => { setSearchDraft(''); patchParams({ q: null }) },
+  })
+  if (brandFiltered) conditions.push({
+    key: 'brands', label: '브랜드', value: selectedBrands.map(brand => brand.name).join(', ') || '선택 없음',
+    remove: () => patchParams({ brands: null }),
+  })
+  const selectedSeason = seasonById.get(seasonId)
+  if (filter.seasonId) conditions.push({
+    key: 'season', label: '출시 기획', value: selectedSeason ? formatSeasonLabel(selectedSeason) : '선택한 출시 기획',
+    remove: () => patchParams({ season: null }),
+  })
+  if (filter.status) conditions.push({
+    key: 'status', label: '상태', value: STYLE_STATUS_LABEL[filter.status] ?? statusFilter,
+    remove: () => patchParams({ status: null }),
+  })
+  const blankColumn = columns.find(column => fieldValueKey(column) === blankKey)
+  if (blankColumn) conditions.push({
+    key: 'blank', label: '빈칸', value: blankColumn.label,
+    remove: () => patchParams({ blank: null }),
+  })
+  const sortColumn = columns.find(column => fieldValueKey(column) === sort?.key)
+  if (sort && sortColumn) conditions.push({
+    key: 'sort', label: '정렬', value: `${sortColumn.label} · ${sort.direction === 'asc' ? '오름차순' : '내림차순'}`,
+    remove: () => patchParams({ sort: null, dir: null }),
+  })
+  const rowsRefreshing = activeRowsQuery.isPlaceholderData
+  const summary = failed ? '결과를 불러오지 못했습니다.' : loading ? '결과를 불러오는 중…' : rowsRefreshing
+    ? `표시 ${formatNumber(rows.length)}행 · 새 결과 조회 중`
+    : `표시 ${formatNumber(rows.length)}행 · 전체 ${formatNumber(total)}건`
 
   const pageTitle =
     owner === 'all' ? '상품 데이터' : `${sheetOwnerLabel(owner)} 시트`
@@ -700,11 +754,6 @@ export function DataSheetPage() {
       />
       <PageHeader
         title={pageTitle}
-        description={
-          owner === 'all'
-            ? 'E&J 상품 데이터를 한 표에서 봅니다. 행을 눌러 그 행의 브랜드로 고치거나, 일괄 업로드는 브랜드를 하나 고른 뒤 합니다.'
-            : `${sheetOwnerLabel(owner)} 항목만 모아 봅니다. 여러 건은 내보내기 후 일괄 업로드로 되돌립니다.`
-        }
         actions={
           <>
             <Link to={fieldsHref}>
@@ -733,111 +782,86 @@ export function DataSheetPage() {
         }
       />
 
-      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            열 범위
-          </span>
+      <DataSheetExplorerToolbar conditions={conditions} onReset={resetConditions} summary={summary} range={
+        <nav className="flex flex-wrap items-center gap-1.5" aria-label="열 범위">
+          <span className="mr-1 text-xs font-medium text-muted-foreground">열 범위</span>
           {DATA_OWNERS.map((item) => (
             <Link
               key={item}
               to={`/data/${item}?${searchParams.toString()}`}
+              aria-current={item === owner ? 'page' : undefined}
               className={cn(
-                'rounded px-2.5 py-1 text-xs tabular-nums transition-colors',
+                'rounded-md px-2.5 py-1 text-xs transition-colors',
                 item === owner
-                  ? 'bg-foreground text-background'
+                  ? 'bg-primary text-primary-foreground'
                   : 'bg-background text-muted-foreground ring-1 ring-border hover:text-foreground',
               )}
             >
               {item === 'all' ? '전체' : sheetOwnerLabel(item)}
             </Link>
           ))}
-        </div>
-        <div className="hidden h-4 w-px bg-border sm:block" />
-        <div className="flex flex-wrap items-center gap-2">
-          <CompanyBrandFilter className="h-8 bg-background text-sm" />
-          <Input
-            className="h-8 max-w-[14rem] bg-background text-sm"
-            placeholder="품번·상품명 검색"
-            value={searchDraft}
-            onChange={(event) => setSearchDraft(event.target.value)}
-            onCompositionStart={() => setIsSearchComposing(true)}
-            onCompositionEnd={(event) => {
-              setSearchDraft(event.currentTarget.value)
-              setIsSearchComposing(false)
-            }}
-          />
-          <Select
-            className="h-8 bg-background text-sm"
-            value={seasonId}
-            onChange={(event) => patchParams({ season: event.target.value })}
-          >
-            <option value="all">전체 출시 기획</option>
-            {seasons.map((season) => (
-              <option key={season.id} value={season.id}>
-                {selectedBrands.length > 1
-                  ? `${brandById.get(season.brandId)?.name ?? ''} · ${formatSeasonLabel(season)}`
-                  : formatSeasonLabel(season)}
-                {season.status === 'archived' ? ' · 마감' : ''}
-              </option>
-            ))}
+        </nav>
+      } tableSettings={
+        <>
+          {columns.length > 0 && <DataSheetColumnPicker columns={columns} hiddenKeys={hiddenKeys} lockedKeys={lockedKeys}
+            onChange={next => setHiddenColumnsByScope(current => ({ ...current, [columnScope]: next }))} />}
+          <Select aria-label="페이지당 행" className="h-8 text-sm" value={String(pageSize)}
+            onChange={(event) => patchParams({ size: event.target.value })}>
+            {PAGE_SIZES.map((size) => <option key={size} value={size}>{size}행</option>)}
           </Select>
-          <Select
-            className="h-8 bg-background text-sm"
-            value={statusFilter}
-            onChange={(event) => patchParams({ status: event.target.value })}
-          >
-            <option value="all">전체 상태</option>
-            {(Object.keys(STYLE_STATUS_LABEL) as StyleStatus[]).map((status) => (
-              <option key={status} value={status}>
-                {STYLE_STATUS_LABEL[status]}
-              </option>
-            ))}
-          </Select>
-          <Select
-            className="h-8 bg-background text-sm"
-            value={blankKey ?? 'all'}
-            onChange={(event) => patchParams({ blank: event.target.value })}
-          >
-            <option value="all">빈칸 필터 없음</option>
-            {columns.map((column) => {
-              const key = fieldValueKey(column)
-              return (
-                <option key={key} value={key}>
-                  {column.label} 빈칸
+        </>
+      } filters={
+        <>
+          <label className="grid w-full gap-1 text-xs font-medium sm:w-56">
+            검색
+            <Input className="h-8 bg-background text-sm" placeholder="품번·상품명 검색"
+              value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)}
+              onCompositionStart={() => setIsSearchComposing(true)}
+              onCompositionEnd={(event) => {
+                setSearchDraft(event.currentTarget.value)
+                setIsSearchComposing(false)
+              }} />
+          </label>
+          {brandById.size > 0 && <label className="grid min-w-0 gap-1 text-xs font-medium">
+            브랜드
+            <CompanyBrandFilter className="h-8 bg-background text-sm" />
+          </label>}
+          <label className="grid min-w-0 gap-1 text-xs font-medium">
+            출시 기획
+            <Select className="h-8 max-w-56 bg-background text-sm" value={seasonId}
+              onChange={(event) => patchParams({ season: event.target.value })}>
+              <option value="all">전체 출시 기획</option>
+              {seasons.map((season) => (
+                <option key={season.id} value={season.id}>
+                  {selectedBrands.length > 1
+                    ? `${brandById.get(season.brandId)?.name ?? ''} · ${formatSeasonLabel(season)}`
+                    : formatSeasonLabel(season)}
+                  {season.status === 'archived' ? ' · 마감' : ''}
                 </option>
-              )
-            })}
-          </Select>
-          <Select
-            className="h-8 bg-background text-sm"
-            value={String(pageSize)}
-            onChange={(event) => patchParams({ size: event.target.value })}
-          >
-            {PAGE_SIZES.map((size) => (
-              <option key={size} value={size}>
-                {size}행
-              </option>
-            ))}
-          </Select>
-        </div>
-        <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-          {formatNumber(total)}건
-          {columns.length > 0 ? ` · ${columns.length}열` : ''}
-          {needsCatalog && sortedQuery.isFetching
-            ? ' · 불러오는 중'
-            : pageQuery.isFetching
-              ? ' · 불러오는 중'
-              : ''}
-        </span>
-      </div>
-
-      <p className="mb-3 text-[11px] text-muted-foreground">
-        <b className="font-medium">행을 누르면</b> 그 상품의 브랜드로 바로
-        고칠 수 있습니다. 여러 건은 <b className="font-medium">내보내기</b>로
-        받아 엑셀에서 편집한 뒤 <b className="font-medium">일괄 업로드</b>에
-        다시 올리세요.
-      </p>
+              ))}
+            </Select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs font-medium">
+            상태
+            <Select className="h-8 bg-background text-sm" value={statusFilter}
+              onChange={(event) => patchParams({ status: event.target.value })}>
+              <option value="all">전체 상태</option>
+              {(Object.keys(STYLE_STATUS_LABEL) as StyleStatus[]).map((status) =>
+                <option key={status} value={status}>{STYLE_STATUS_LABEL[status]}</option>)}
+            </Select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs font-medium">
+            빈칸 항목
+            <Select className="h-8 max-w-56 bg-background text-sm" value={blankKey ?? 'all'}
+              onChange={(event) => patchParams({ blank: event.target.value })}>
+              <option value="all">빈칸 필터 없음</option>
+              {columns.map((column) => <option key={fieldValueKey(column)} value={fieldValueKey(column)}>
+                {column.label} 빈칸
+              </option>)}
+            </Select>
+          </label>
+        </>
+      } />
 
       {banner ? (
         <p className="mb-3 text-sm text-muted-foreground">{banner}</p>
@@ -860,7 +884,14 @@ export function DataSheetPage() {
         <p className="py-10 text-center text-sm text-muted-foreground">
           불러오는 중...
         </p>
-      ) : total === 0 && !hasFilter ? (
+      ) : total === 0 && hasFilter && !failed && !rowsRefreshing ? (
+        <Card>
+          <CardContent className="space-y-3 px-6 py-12 text-center">
+            <p className="text-sm font-medium">조건에 맞는 상품이 없습니다</p>
+            <Button type="button" size="sm" variant="outline" onClick={resetConditions}>조건 초기화</Button>
+          </CardContent>
+        </Card>
+      ) : total === 0 && !hasFilter && !failed && !rowsRefreshing ? (
         <Card>
           <CardContent className="space-y-4 px-6 py-12 text-center">
             <p className="text-sm font-medium">시트에 표시할 상품이 없습니다</p>
@@ -883,7 +914,7 @@ export function DataSheetPage() {
         </Card>
       ) : (
         <SheetTable
-          columns={columns}
+          columns={visibleColumns}
           rows={rows}
           sort={sort}
           onSort={handleSort}
