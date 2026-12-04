@@ -1,5 +1,24 @@
 [
   {
+    "id": "brand-display-order",
+    "label": "회사 브랜드 표시 순서",
+    "origin": "회사별 브랜드 UUID를 기준으로 brands.display_order에 공용 표시 순서를 저장한다. 순서가 없는 브랜드는 저장된 브랜드 뒤에 이름순으로 표시한다.",
+    "write": "설정의 브랜드 관리가 save_brand_display_order를 호출한다. 서버는 로그인 사용자의 회사와 기존 브랜드 관리 권한을 확인하고, 화면이 읽은 순서와 현재 순서가 같은 경우에만 회사 브랜드 전체 순서를 저장한다.",
+    "propagation": "브랜드 관리와 공용 브랜드 선택은 같은 브랜드 목록 조회를 사용한다. 저장하면 브랜드 목록 캐시를 갱신한다.",
+    "copies": "편집 중인 순서는 화면에만 보관한다.",
+    "reason": "저장하기 전 변경을 취소할 수 있고 다른 관리자가 같은 목록을 바꾼 경우 덮어쓰기를 막는다.",
+    "resources": [
+      "table:public.brands",
+      "rpc:public.save_brand_display_order"
+    ],
+    "evidence": [
+      "src/components/layout/company-brand-scope.tsx",
+      "src/features/brands/BrandSelectPage.tsx",
+      "src/lib/supabase/brands.ts",
+      "supabase/migrations/20261204065131_brand_display_order.sql"
+    ]
+  },
+  {
     "id": "sku-identity",
     "label": "M번호, SKU, 상품명",
     "origin": "전체 상품의 현재 품번은 styles.style_no, 이름은 styles.name. 색상·사이즈별 SKU이며 연결 키는 브랜드와 SKU UUID다.",

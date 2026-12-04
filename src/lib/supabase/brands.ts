@@ -13,6 +13,7 @@ export const DEFAULT_COMPANY_ID = 'e0000000-0000-4000-8000-000000000001'
 
 type BrandRow = {
   id: string
+  company_id: string
   slug: string
   name: string
   name_ko: string
@@ -21,6 +22,7 @@ type BrandRow = {
   founded_year: number
   logo_url: string | null
   style_number_prefix?: string | null
+  display_order?: number | null
   created_at: string
   updated_at: string
 }
@@ -42,6 +44,7 @@ export class BrandStoreError extends Error {
 function toBrand(row: BrandRow): Omit<Brand, 'styleCount'> {
   return {
     id: row.id,
+    companyId: row.company_id,
     slug: row.slug,
     name: row.name,
     nameKo: row.name_ko,
@@ -116,9 +119,24 @@ export async function listBrands(): Promise<Omit<Brand, 'styleCount'>[]> {
     .from(BRANDS_TABLE)
     .select()
     .order('name', { ascending: true })
+    .order('id', { ascending: true })
 
   if (error) throw toStoreError(error)
-  return (data ?? []).map(toBrand)
+  return ((data ?? []) as BrandRow[])
+    .sort((left, right) => (left.display_order ?? Number.MAX_SAFE_INTEGER) - (right.display_order ?? Number.MAX_SAFE_INTEGER))
+    .map(toBrand)
+}
+
+export async function saveBrandDisplayOrder(expected: readonly string[], order: readonly string[]) {
+  const { error } = await getSupabase().rpc('save_brand_display_order', { p_expected: expected, p_order: order })
+  if (!error) return
+  if (error.code === 'PT409') {
+    throw new Error('브랜드 목록이나 순서가 변경되었습니다. 최신 목록에서 다시 정해 주세요.', { cause: error })
+  }
+  if (error.code === 'PGRST202' || error.code === '42883') {
+    throw new Error('DB 업데이트 후 브랜드 순서를 저장할 수 있습니다.', { cause: error })
+  }
+  throw toStoreError(error)
 }
 
 export async function getBrandBySlug(
