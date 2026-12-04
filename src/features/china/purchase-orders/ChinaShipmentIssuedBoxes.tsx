@@ -64,23 +64,6 @@ type IssuedBoxesProps = {
   onAction: (action: ShipmentDocumentAction) => Promise<ShipmentDocument | null>
 }
 
-export function ChinaShipmentIssuedBoxesDialog({ onClose, ...props }: IssuedBoxesProps & { onClose: () => void }) {
-  const ref = useIssuedDialog()
-  const titleId = useId()
-  return <dialog ref={ref} aria-labelledby={titleId} className="shipment-file-issued-dialog"
-    onCancel={event => {
-      if (event.target !== event.currentTarget) return
-      event.preventDefault()
-      if (!props.busy) onClose()
-    }}>
-    <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-3">
-      <h2 id={titleId} className="font-semibold">납품서 발행 관리</h2>
-      <Button type="button" size="sm" variant="outline" autoFocus disabled={props.busy} onClick={onClose}>닫기</Button>
-    </header>
-    <div className="p-4"><ChinaShipmentIssuedBoxes {...props} /></div>
-  </dialog>
-}
-
 export function ChinaShipmentIssuedBoxes({ document, busy, hasDraft = false, onAction }: IssuedBoxesProps) {
   const [dialog, setDialog] = useState<Confirmation | null>(null)
   const [agreed, setAgreed] = useState(false)

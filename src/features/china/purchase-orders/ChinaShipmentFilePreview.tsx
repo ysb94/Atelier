@@ -5,8 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { formatPurchaseQuantity, purchaseIsOverdue, purchaseOpenQuantity, purchaseShortDate, type ChinaPurchaseBrand, type ChinaPurchaseData } from './china-purchase-model'
 import { purchasePreviewDate } from './china-purchase-preview-state'
-import { ChinaShipmentOutputPreviewDialog } from './ChinaShipmentOutputPreviewDialog'
-import { ChinaShipmentIssuedBoxesDialog } from './ChinaShipmentIssuedBoxes'
+import { ChinaShipmentOutputPreviewDialog, type ShipmentOutputMode } from './ChinaShipmentOutputPreviewDialog'
+import { ChinaShipmentIssuedBoxes } from './ChinaShipmentIssuedBoxes'
 import { commitShipmentDocument } from './china-shipment-document-storage'
 import { SHIPMENT_LABEL_BATCH_LIMIT, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
 import { printShipmentLabels } from './ChinaShipmentLabelPrint'
@@ -261,12 +261,11 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const [printing, setPrinting] = useState(false)
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>()
   const commitLock = useRef(false)
-  const [issuedOpen, setIssuedOpen] = useState(false)
   const hasIssuedSummary = currentDocument.boxes.length > 0 || currentDocument.history.length > 0
   const [pointerHighlight, setPointerHighlight] = useState<SplitHighlight>()
   const [keyboardHighlight, setKeyboardHighlight] = useState<SplitHighlight>()
   const [selected, setSelected] = useState<ReadonlyMap<string, ShipmentBoxRef>>(() => new Map())
-  const [outputOpen, setOutputOpen] = useState(false)
+  const [outputMode, setOutputMode] = useState<ShipmentOutputMode | null>(null)
   const [issueLines, setIssueLines] = useState<ReadonlySet<string>>(() => new Set())
   const [manualName, setManualName] = useState<string | null>(null)
   const manualEntryCell = useRef<HTMLTableCellElement>(null)
@@ -322,6 +321,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const selectedFactories = new Set([...selectedBoxes.values()].map(ref => assignments.get(ref.productId)))
   const canMerge = selectedBoxes.size >= 2 && selectedFactories.size === 1 && !selectedFactories.has(undefined)
   const eligibleIssueLines = new Set(activeFactory ? factoryItems.filter(item => item.ready).map(item => item.id) : [])
+  const canPreviewDraft = !currentDocument.finalizedAt && totals.length > 0
   const issueLinks = useMemo(() => shipmentLineLinks(outputModel.validMerges), [outputModel.validMerges])
   const issueModel = useMemo(() => indexOutputItems(factoryItems.filter(item => issueLines.has(item.id)), draftMerges, previousSd),
     [draftMerges, factoryItems, issueLines, previousSd])
@@ -424,7 +424,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     try {
       const saved = await persist({ type: 'issue', factory: activeFactory, consumeLineIds: [...issueLines], boxes: labelBatch(issueModel) })
       if (!saved) return
-      setOutputOpen(false)
+      setOutputMode('issued')
       setIssueLines(new Set())
       await printShipmentLabels(saved, saved.boxes.filter(box => !existingIds.has(box.id)))
     } catch {
@@ -501,17 +501,16 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         <h2 title={createdOn ? `작성일 ${purchaseShortDate(createdOn)}` : undefined}>
           납품서 No_ <time dateTime={shippedOn}>{purchaseShortDate(shippedOn)}</time> [{shipmentRegion}]
         </h2>
-        <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={!hasIssuedSummary}
-          onClick={() => setIssuedOpen(true)}>납품서 바로가기</Button>
+        <Button type="button" size="sm" variant="outline" disabled>납품서 바로가기</Button>
       </div>
       <Button type="button" size="sm" className="shipment-file-save" disabled={locked} onClick={() => void persist({ type: 'save' })}>
         <Save aria-hidden="true" />{busy ? '저장 중' : '저장'}
       </Button>
     </header>
-    {!outputOpen && feedback && <p className="shipment-file-feedback" role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
+    {!outputMode && feedback && <p className="shipment-file-feedback" role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
 
-    <fieldset className="shipment-file-workspace" disabled={locked} aria-label="납품서 작성">
-      <section className="shipment-file-catalog" aria-label="출고 상품 선택">
+    <div className="shipment-file-workspace">
+      <fieldset className="shipment-file-catalog" disabled={locked} aria-label="출고 상품 선택">
         <div className="shipment-file-scroll" role="region" aria-label="상품 표 가로 스크롤" tabIndex={0}>
         <div className="shipment-file-catalog-sheet">
         <div className="shipment-file-tools shipment-file-catalog-tools">
@@ -550,21 +549,21 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
           </table>
         </div>
         </div>
-      </section>
+      </fieldset>
 
       <section className="shipment-file-selected" aria-label="담은 상품과 박스 수량">
         <div className="shipment-file-scroll" role="region" aria-label="담은 상품 표 가로 스크롤" tabIndex={0}>
           <div className="shipment-file-lines-sheet">
         <div className="shipment-file-tools shipment-file-output-tools">
           <div className="shipment-file-output-actions">
-          <Button type="button" size="sm" variant="outline" onClick={() => setLines(current =>
+          <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => setLines(current =>
             [...current].sort((left, right) => productSortKey(left).localeCompare(productSortKey(right), 'ko', { numeric: true })))}>
             <ArrowDownUp aria-hidden="true" />정렬
           </Button>
-          <Button type="button" size="sm" variant="outline" disabled={totals.length === 0} aria-haspopup="dialog" onClick={event => {
+          <Button type="button" size="sm" variant="outline" disabled={busy || printing || (!canPreviewDraft && !hasIssuedSummary)} aria-haspopup="dialog" onClick={event => {
             event.currentTarget.focus({ preventScroll: true })
             setIssueLines(new Set())
-            setOutputOpen(true)
+            setOutputMode(canPreviewDraft && (eligibleIssueLines.size > 0 || !hasIssuedSummary) ? 'new' : 'issued')
           }}><FileDown aria-hidden="true" />출력파일 생성</Button>
             <div className="shipment-file-output-summary">
               <p className="shipment-file-preparing" title={`${factoryItems.length} style ${outputModel.preparedBoxes} box 준비중`}><strong>{factoryItems.length}</strong> style <strong>{outputModel.preparedBoxes.toString()}</strong> box <em>준비중</em></p>
@@ -573,10 +572,11 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             <span className="sr-only" aria-live="polite">{selectedBoxes.size}박스 선택</span>
           </div>
             <div className="shipment-file-sd-toolbar-controls">
-              <Button type="button" size="sm" variant="outline" disabled={!canMerge} title="같은 생산공장에 배정된 박스만 묶을 수 있습니다."
+              <Button type="button" size="sm" variant="outline" disabled={locked || !canMerge} title="같은 생산공장에 배정된 박스만 묶을 수 있습니다."
                 onClick={mergeBoxes}>한 박스로 묶기</Button>
             </div>
           </div>
+          <fieldset className="shipment-file-draft" disabled={locked} aria-label="박스 수량 편집">
           <table className="shipment-file-table shipment-file-lines">
             <caption className="sr-only">담은 상품과 박스 수량</caption>
             <thead><tr>
@@ -669,18 +669,20 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             </td>
               <td className="shipment-file-divider" colSpan={6} /></tr></tfoot>
           </table>
+          </fieldset>
           </div>
         </div>
         <p className="shipment-file-note">SD는 발행 전 예상 번호입니다.</p>
       </section>
-    </fieldset>
-    {issuedOpen && hasIssuedSummary && <WorkspaceTabOverlay>
-      <ChinaShipmentIssuedBoxesDialog document={currentDocument} hasDraft={lines.length > 0}
-        busy={busy || printing} onAction={persist} onClose={() => setIssuedOpen(false)} />
-    </WorkspaceTabOverlay>}
-    {outputOpen && <WorkspaceTabOverlay>
+    </div>
+    {outputMode && <WorkspaceTabOverlay>
       <ChinaShipmentOutputPreviewDialog model={issueLines.size ? issueModel : outputModel} busy={busy || printing}
-        onClose={() => setOutputOpen(false)} controls={<div className="shipment-file-issue-controls">
+        mode={outputMode} onModeChange={setOutputMode} canPreviewDraft={canPreviewDraft}
+        hasIssuedSummary={hasIssuedSummary} onClose={() => setOutputMode(null)}
+        error={feedback?.error ? feedback.message : undefined}
+        management={<ChinaShipmentIssuedBoxes document={currentDocument} hasDraft={lines.length > 0}
+          busy={busy || printing} onAction={persist} />}
+        controls={<div className="shipment-file-issue-controls">
           {activeFactory ? <fieldset disabled={locked || Boolean(currentDocument.pendingLabelChange)}>
             <legend>{activeFactory.name} · 이번에 발행할 상품 선택</legend>
             {eligibleIssueLines.size === 0 && <p>납품수량과 포장수량이 맞는 상품을 먼저 입력해 주세요.</p>}
@@ -695,7 +697,6 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
             })}
           </fieldset> : <p>발행하려면 생산공장을 선택해 주세요.</p>}
         </div>} footer={<div className="shipment-file-issue-footer">
-          {feedback?.error && <p role="alert">{feedback.message}</p>}
           {currentDocument.pendingLabelChange && <p>교체한 라벨을 확인한 뒤 발행할 수 있습니다.</p>}
           {issueModel.boxCount > BigInt(SHIPMENT_LABEL_BATCH_LIMIT) && <p>한 번에 {formatPurchaseQuantity(SHIPMENT_LABEL_BATCH_LIMIT)}박스까지 발행할 수 있습니다.</p>}
           {issueModel.boxCount > 0n && <p>발행 번호 <strong>SD-{previousSd + 1n}{issueModel.boxCount > 1n ? ` ~ SD-${previousSd + issueModel.boxCount}` : ''}</strong></p>}

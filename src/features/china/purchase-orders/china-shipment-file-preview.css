@@ -34,6 +34,8 @@
 }
 
 .shipment-file-catalog, .shipment-file-selected { min-width: 0; }
+.shipment-file-catalog, .shipment-file-draft { margin: 0; padding: 0; border: 0; }
+.shipment-file-draft { min-width: 0; }
 .shipment-file-tools { display: flex; height: calc(var(--shipment-control-height) + 10px); align-items: center; gap: 6px; padding-inline: 6px; background: var(--color-card); }
 .shipment-file-catalog-tools { width: min(100%, calc(100cqi - 2px)); }
 .shipment-file-tools button, .shipment-file-heading button, .shipment-file-lines tfoot button, .shipment-file-save {
@@ -184,23 +186,12 @@
   box-shadow: var(--shadow-lg);
 }
 .shipment-file-output-dialog::backdrop { background: rgb(0 0 0 / 35%); }
-.shipment-file-issued-dialog {
-  position: fixed;
-  inset: 0;
-  width: min(52rem, calc(100% - 2rem));
-  max-height: calc(100dvh - 2rem);
-  margin: auto;
-  padding: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--color-border);
-  border-radius: 0.75rem;
-  background: var(--color-card);
-  color: var(--color-card-foreground);
-  box-shadow: var(--shadow-lg);
-}
-.shipment-file-issued-dialog::backdrop { background: rgb(0 0 0 / 35%); }
 .shipment-file-output-content { display: flex; flex-direction: column; height: 100%; }
+.shipment-file-output-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem; border-bottom: 1px solid var(--color-border); }
+.shipment-file-output-tabs [aria-disabled='true']:not([aria-selected='true']) { opacity: 0.5; cursor: default; }
+.shipment-file-output-panel:not([hidden]) { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.shipment-file-output-management { overflow: auto; overscroll-behavior: contain; padding: 0.75rem; }
+.shipment-file-output-management[hidden] { padding: 0; }
 .shipment-file-issue-controls { max-height: 26%; margin: 0 0.75rem 0.5rem; padding: 0.5rem; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: var(--shipment-control-font); }
 .shipment-file-issue-controls legend { font-weight: 600; }
 .shipment-file-issue-controls label { display: flex; align-items: baseline; gap: 0.5rem; padding-block: 0.125rem; overflow-wrap: anywhere; }
