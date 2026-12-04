@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ImageOff, MessageSquare, SendHorizontal, X } from 'lucide-react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
@@ -35,6 +36,7 @@ import {
 import { useChinaOutboundCatalog, useChinaOutboundEditor, useChinaOutboundFactories } from './use-china-outbound-catalog'
 import { purchaseProductsByFactory } from './china-purchase-factory-filter'
 import { purchasePreviewDate, useChinaPurchasePreviewState } from './china-purchase-preview-state'
+import { listShipmentDocuments, watchShipmentDocuments } from './china-shipment-document-storage'
 
 const emptyData: ChinaPurchaseData = { brands: [], folders: [], products: [], requests: [] }
 const emptyUnreadFolders: readonly string[] = []
@@ -67,6 +69,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const pagePreview = usePagePreview()
   const [params] = useSearchParams()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const preview = CHINA_PURCHASE_PREVIEW_AVAILABLE && params.get('purchasePreview') === '1'
   const today = preview ? purchasePreviewDate : seoulDateFormat.format(new Date())
   const [previewRequestReadVersions, setPreviewRequestReadVersions] = useState<ReadonlyMap<string, ReadonlyMap<string, number>>>(() => new Map())
@@ -75,6 +78,23 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const actorId = profile?.status === 'active' && session?.user.id === profile.id ? profile.id : undefined
   const companyId = profile?.companyId ?? undefined
   const previewScope = actorId && companyId ? JSON.stringify([companyId, actorId]) : undefined
+  const shipmentScope = useMemo(() => CHINA_PURCHASE_PREVIEW_AVAILABLE && actorId && companyId && !pagePreview?.active
+    ? { companyId, accountId: actorId } : undefined, [actorId, companyId, pagePreview?.active])
+  const watchDocuments = Boolean(workspaceActive && tab === 'outbound' && shipmentScope)
+  const shipmentDocumentsKey = useMemo(() => ['china-shipment-documents', companyId, actorId] as const, [companyId, actorId])
+  const shipmentDocuments = useQuery({
+    queryKey: shipmentDocumentsKey,
+    queryFn: () => shipmentScope ? listShipmentDocuments(shipmentScope) : Promise.resolve([]),
+    enabled: watchDocuments,
+    staleTime: 0,
+    retry: false,
+  })
+  useEffect(() => {
+    if (!watchDocuments || !shipmentScope) return
+    return watchShipmentDocuments(shipmentScope, () => {
+      void queryClient.invalidateQueries({ queryKey: shipmentDocumentsKey, exact: true })
+    })
+  }, [queryClient, shipmentDocumentsKey, shipmentScope, watchDocuments])
   const { data: previewState, isError: previewError, update: updatePreview } = useChinaPurchasePreviewState(companyId, actorId, preview)
   const data = previewState?.purchasePreviewData ?? emptyData
   const unreadFolderIds = previewState?.purchasePreviewUnreadFolderIds ?? emptyUnreadFolders
@@ -136,7 +156,7 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   }
 
   function startShipment(selection: ChinaShipmentStart) {
-    if (!CHINA_PURCHASE_PREVIEW_AVAILABLE || !workspaceActive || !actorId || pagePreview?.active) return
+    if (!workspaceActive || !shipmentScope) return
     const href = chinaShipmentPreviewHref(selection.shipmentRegion.name, selection.shippedOn)
     if (href) navigate(href)
   }
@@ -205,7 +225,13 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
       {tab === 'outbound' && <ChinaPurchaseOutboundView data={preview ? data : outboundCatalog.data ?? emptyData} preview={preview}
         loading={preview ? !previewState && !previewError : outboundCatalog.loading} notice={previewNotice}
         catalogError={outboundCatalog.error} editor={outboundEditor} shipmentDate={today}
-        onStartShipment={CHINA_PURCHASE_PREVIEW_AVAILABLE && actorId && !pagePreview?.active ? startShipment : undefined} />}
+        onStartShipment={shipmentScope ? startShipment : undefined}
+        savedShipments={shipmentScope ? {
+          documents: shipmentDocuments.data,
+          loading: shipmentDocuments.isPending || shipmentDocuments.isFetching,
+          error: shipmentDocuments.isError,
+          onRefresh: () => void shipmentDocuments.refetch(),
+        } : undefined} />}
       {tab === 'purchaseRequests' && <ChinaPurchaseRequests brands={data.brands} requests={openRequests} today={today}
         onSelect={canPreviewActions ? (product, round) => select('request', product, round) : undefined} />}
       {selection && selectedProduct && <WorkspaceTabOverlay>
