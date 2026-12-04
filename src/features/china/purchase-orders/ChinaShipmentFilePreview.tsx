@@ -15,6 +15,7 @@ const allBrands: ChinaPurchaseBrand = { id: 'all', code: 'ALL', name: '전체 �
 const factories = readOutboundFactories()
 const emptyPack = { perBox: '', boxCount: '' }
 const badNumberInput = 'invalid'
+const maxSafeQuantity = BigInt(Number.MAX_SAFE_INTEGER)
 type Pack = typeof emptyPack
 type Line = Pack & { productId: string; quantity: string; manualName?: string; additionalPacks?: readonly Pack[]; secondPack?: Pack }
 const packFields = [['perBox', '박스당 수량'], ['boxCount', '박스수']] as const
@@ -27,8 +28,9 @@ function positiveSafeInteger(value: string) {
 function packTotals(pack: Pack) {
   const perBox = positiveSafeInteger(pack.perBox)
   const boxes = positiveSafeInteger(pack.boxCount)
-  const units = perBox === null || boxes === null ? null : perBox * boxes
-  return { perBox, boxes, units: units !== null && Number.isSafeInteger(units) ? units : null }
+  const allocated = perBox === null || boxes === null ? 0n : BigInt(perBox) * BigInt(boxes)
+  const units = allocated > 0n && allocated <= maxSafeQuantity ? Number(allocated) : null
+  return { perBox, boxes, units, allocated }
 }
 
 function additionalPacksFor({ additionalPacks, secondPack }: Line) {
@@ -39,8 +41,10 @@ function additionalPacksFor({ additionalPacks, secondPack }: Line) {
 function lineTotals(line: Line) {
   const packs = [line, ...additionalPacksFor(line)].map(pack => ({ pack, totals: packTotals(pack) }))
   let units = 0n
+  let allocated = 0n
   let valid = true
   for (const { pack, totals } of packs) {
+    allocated += totals.allocated
     if (totals.units !== null && totals.boxes !== null) {
       units += BigInt(totals.units)
     } else if (pack.perBox || pack.boxCount) {
@@ -50,7 +54,13 @@ function lineTotals(line: Line) {
   const quantity = positiveSafeInteger(line.quantity)
   const remaining = quantity === null ? null : BigInt(quantity) - units
   const complete = valid && remaining === 0n
-  return { packs, remaining, complete }
+  const unallocated = quantity === null ? null : BigInt(quantity) - allocated
+  return { packs: packs.map(entry => {
+    const { perBox, allocated: rowAllocation } = entry.totals
+    if (unallocated === null || perBox === null) return { ...entry, recommendedBoxes: undefined }
+    const available = unallocated + rowAllocation
+    return { ...entry, recommendedBoxes: available > 0n ? available / BigInt(perBox) : 0n }
+  }), remaining, complete }
 }
 
 function BrandMark({ brand }: { brand?: ChinaPurchaseBrand }) {
@@ -153,10 +163,11 @@ function ShipmentSdControls({ range, numberedPacks, selected, onSelect, onSplit,
   </div>
 }
 
-function ShipmentPackCells({ itemLabel, pack, units, sdRanges, rowNumber, onEdit, onAdd, packing, onCommitBoxes }: {
+function ShipmentPackCells({ itemLabel, pack, units, recommendedBoxes, sdRanges, rowNumber, onEdit, onAdd, packing, onCommitBoxes }: {
   itemLabel: string
   pack: Pack
   units: number | null
+  recommendedBoxes?: bigint
   sdRanges?: readonly ShipmentSdRange[]
   rowNumber: number
   onEdit: (field: keyof Pack, value: string) => void
@@ -164,15 +175,22 @@ function ShipmentPackCells({ itemLabel, pack, units, sdRanges, rowNumber, onEdit
   packing: PackingControls
   onCommitBoxes: (value: string) => void
 }) {
+  const recommendationId = useId()
+  const recommendation = pack.boxCount === '' ? recommendedBoxes?.toString() : undefined
   return <>
     {packFields.map(([field, label]) => <td key={field}>
       <Input type="number" min={1} step={1} inputMode="numeric" aria-label={`${itemLabel}${rowNumber > 1 ? ` ${rowNumber}행` : ''} ${label}`}
+        className={field === 'boxCount' ? 'shipment-file-box-count-input' : undefined}
+        placeholder={field === 'boxCount' ? recommendation : undefined}
+        title={field === 'boxCount' ? recommendation : undefined}
+        aria-describedby={field === 'boxCount' && recommendation ? recommendationId : undefined}
         autoFocus={rowNumber > 1 && field === 'perBox'} value={pack[field] === badNumberInput ? '' : pack[field]}
         onBlur={field === 'boxCount' ? event => onCommitBoxes(event.currentTarget.value) : undefined}
         onInput={event => {
           const input = event.currentTarget
           onEdit(field, input.validity.badInput ? badNumberInput : input.value)
         }} />
+      {field === 'boxCount' && recommendation && <span id={recommendationId} className="sr-only">추천 박스수 {recommendation}</span>}
     </td>)}
     <td className="shipment-file-quantity-total">
       <div className="shipment-file-quantity-result">
@@ -402,8 +420,8 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
               const itemLabel = product?.sku ?? name
               const rowSpan = packs.length
               const addPack = () => updateLine(productId, current => ({ ...current, additionalPacks: [...additionalPacksFor(current), emptyPack] }))
-              const renderPack = ({ pack, totals: packingTotals }: (typeof packs)[number], index: number) => <ShipmentPackCells
-                itemLabel={itemLabel} pack={pack} units={packingTotals.units} rowNumber={index + 1}
+              const renderPack = ({ pack, totals: packingTotals, recommendedBoxes }: (typeof packs)[number], index: number) => <ShipmentPackCells
+                itemLabel={itemLabel} pack={pack} units={packingTotals.units} recommendedBoxes={recommendedBoxes} rowNumber={index + 1}
                 sdRanges={outputModel.rangesByPack.get(shipmentPackKey(productId, index))}
                 packing={packing}
                 onCommitBoxes={value => commitBoxCount(productId, index, value)}

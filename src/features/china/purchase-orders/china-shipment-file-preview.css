@@ -99,6 +99,8 @@
 .shipment-file-table input[type='checkbox'] { width: 17px; height: 17px; vertical-align: middle; accent-color: var(--po-red); }
 .shipment-file-table input[type='number'] { width: 100%; height: calc(var(--shipment-control-height) - 3px); padding: 0 4px; text-align: center; box-shadow: none; font-size: var(--shipment-table-font); appearance: textfield; }
 .shipment-file-table input[type='number']::-webkit-inner-spin-button { appearance: none; }
+.shipment-file-table .shipment-file-box-count-input:placeholder-shown { padding-inline: 0; }
+.shipment-file-table .shipment-file-box-count-input::placeholder { color: var(--color-muted-foreground); font-size: 11px; letter-spacing: -0.1px; opacity: 0.75; }
 .shipment-file-table td button:not([class]) { display: inline-grid; place-items: center; width: 25px; height: 25px; border-radius: 3px; }
 .shipment-file-table td button:not([class]) svg { width: 15px; height: 15px; }
 .shipment-file-table td button:not([class]):hover { background: var(--color-muted); }
