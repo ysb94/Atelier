@@ -1,7 +1,7 @@
 import { departmentDisplayName, departmentOrganizationName } from '@/lib/company/department-organization'
 import type { PermissionGrant } from '../company/permissions'
 import { listPermissionGrants } from './permission-grants'
-import { assignedPermissionsEnabled, legacyPermissionGrants } from '../company/permission-rollout'
+import { assignedPermissionsEnabled, legacyPermissionGrants, mergeLegacyStoredGrants } from '../company/permission-rollout'
 import { usesDeveloperDelegation } from '../company/developer-delegate'
 import { listAttendanceExemptions } from './attendance-exemptions'
 import { DEFAULT_COMPANY_ID } from '@/lib/supabase/brands'
@@ -554,16 +554,35 @@ async function listDepartmentWorkParents(): Promise<ReadonlyMap<string, string>>
   return parents
 }
 
-export async function getMyProfile({ includeDepartmentWorkParents = false } = {}): Promise<Profile | null> {
-  if (!includeDepartmentWorkParents) return readMyProfile()
-  const parents = listDepartmentWorkParents()
-  const profile = await readMyProfile()
-  if (profile?.status !== 'active' || profile.companyId !== DEFAULT_COMPANY_ID
+export async function getMyProfile({
+  includeDepartmentWorkParents = false, includeStoredEmployeePreview = false,
+} = {}): Promise<Profile | null> {
+  const parents = includeDepartmentWorkParents ? listDepartmentWorkParents() : null
+  const profile = await readMyProfile(includeStoredEmployeePreview)
+  if (!parents || profile?.status !== 'active' || profile.companyId !== DEFAULT_COMPANY_ID
     || profile.email === 'ui-preview@example.invalid') return profile
   return { ...profile, departmentWorkParents: await parents }
 }
 
-async function readMyProfile(): Promise<Profile | null> {
+async function readLegacyStoredGrants(delegated: boolean): Promise<PermissionGrant[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const lookup = listPermissionGrants()
+    // The optional preview read must not delay a successful legacy login
+    // while a slow or older server is resolving the permission request.
+    const grants = delegated ? await lookup : await Promise.race([
+      lookup, new Promise<PermissionGrant[]>(resolve => { timer = setTimeout(() => resolve([]), 3_000) }),
+    ])
+    return Array.isArray(grants) ? grants : []
+  } catch {
+    console.warn('[auth] 지정 권한 조회 실패 · 기존 로그인 권한 유지')
+    return []
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function readMyProfile(includeStoredEmployeePreview: boolean): Promise<Profile | null> {
   const { data: userData, error: userError } = await getSupabase().auth.getUser()
   if (userError) throw toStoreError(userError)
   const userId = userData.user?.id
@@ -581,19 +600,15 @@ async function readMyProfile(): Promise<Profile | null> {
   if (profile.status !== 'active') return profile
   if (!assignedPermissionsEnabled()) {
     const permissionGrants = legacyPermissionGrants(profile)
+    const delegated = usesDeveloperDelegation(profile)
+    const needsStoredPreview = includeStoredEmployeePreview && profile.companyId
+      && !permissionGrants.some(grant => grant.permission === 'preview.use')
+    const stored = delegated || needsStoredPreview ? readLegacyStoredGrants(delegated) : null
     const { data: approvals, error: approvalError } = await getSupabase().from('department_request_approvers').select('department_id,approver_id,substitute_id').eq('company_id',profile.companyId)
     if (approvalError) console.warn('[auth] 기존 출근시간 담당 범위 조회 실패',approvalError)
     else for (const row of approvals ?? []) if (row.approver_id === profile.id || row.substitute_id === profile.id) permissionGrants.push({ permission:'attendance.manage',scopeKind:'department',scopeId:row.department_id })
-    if (usesDeveloperDelegation(profile)) {
-      try {
-        const delegated = await listPermissionGrants()
-        for (const grant of delegated) if (!permissionGrants.some(existing => existing.permission === grant.permission && existing.scopeKind === grant.scopeKind && existing.scopeId === grant.scopeId)) permissionGrants.push(grant)
-      } catch (error) {
-        // 부가 권한 조회 실패로 기존 승인 계정을 신규 가입/승인 대기로 돌리지 않는다.
-        console.warn('[auth] 개발자 지정 권한 조회 실패 · 기존 로그인 권한 유지', error)
-      }
-    }
-    return { ...profile, permissionMode: 'legacy', permissionGrants }
+    return { ...profile, permissionMode: 'legacy',
+      permissionGrants: stored ? mergeLegacyStoredGrants(profile, permissionGrants, await stored) : permissionGrants }
   }
   const assigned = { ...profile, permissionMode: 'assigned' as const, permissionGrants: await listPermissionGrants() }
   return { ...assigned, capabilities: profileCapabilities(assigned) }

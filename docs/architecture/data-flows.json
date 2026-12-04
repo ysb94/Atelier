@@ -432,6 +432,36 @@
     ]
   },
   {
+    "id": "employee-impersonation",
+    "label": "직원 계정 전환 운영자와 중국팀 제한",
+    "origin": "전환 운영자는 impersonation_operators의 활성 로그인 프로필과 대상 범위를 사용한다. 중국팀은 같은 회사의 활성 중국 업무 부서와 연결된 활성 파트에서 확인한다. 선택기는 로그인 사용자 본인에게 지정된 회사 범위 preview.use를 읽는다.",
+    "write": "승인된 관리자가 특정 프로필에 중국팀 운영 범위를 지정하고 기존 권한 관리로 preview.use를 지정한다. 전환 Edge Function은 기존 로그인 및 대상 검증을 거친 뒤 직원 세션을 열고 시작·복귀를 impersonation_events에 기록한다.",
+    "propagation": "중국팀 범위의 운영자는 같은 회사의 활성 preview.use 지정이 있을 때 중국팀 재직 계정만 목록에 표시하고 서버에서 실제 전환할 수 있다. 다른 전환 운영자 계정은 대상에서 제외한다. 기존 전사 운영자의 목록과 전환 범위를 유지한다. 레거시 권한 모드에서도 인증 프로필에 본인의 유효한 preview.use를 반영한다.",
+    "copies": "전환 운영자의 대상 범위와 기존 권한 관리의 UI 표시 지정을 별도로 저장한다. 전환 시작과 종료를 감사 기록으로 보관한다.",
+    "reason": "상단 선택기 표시와 서버의 실제 계정 전환을 관리하고 기존 감사와 조직 데이터를 공유한다. 권한 회수 뒤의 새 목록 조회와 계정 전환을 막는다.",
+    "resources": [
+      "table:public.impersonation_operators",
+      "table:public.impersonation_events",
+      "table:public.permission_grants",
+      "table:public.profiles",
+      "table:app.department_work_parents",
+      "rpc:public.impersonation_subject",
+      "rpc:app.impersonation_subject",
+      "function:impersonate-employee",
+      "service:supabase-auth"
+    ],
+    "evidence": [
+      "docs/architecture/SUPABASE.md",
+      "src/components/layout/DeveloperPreview.tsx",
+      "src/lib/supabase/auth.tsx",
+      "src/lib/supabase/profiles.ts",
+      "src/lib/supabase/impersonation.ts",
+      "supabase/functions/impersonate-employee/index.ts",
+      "supabase/migrations/20261204082100_scoped_employee_impersonation.sql",
+      "supabase/migrations/20261130062500_department_part_work_access.sql"
+    ]
+  },
+  {
     "id": "attendance",
     "label": "출퇴근 원본, 승인 정정, 지각·결근 집계 기준",
     "origin": "attendance_clock_ins가 기록된 출퇴근 원본이다. 유효 기록은 승인 정정과 외근 규칙을 적용한다. 명부 집계 시작은 근태 등록 기준으로 계산한다.",
