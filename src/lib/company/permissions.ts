@@ -21,6 +21,7 @@ export const PERMISSION_CATALOG = [
   ['partner.manage', '업체 담당자 지정', '업체', 'company,brand'],
   ['brand.edit', '브랜드 정보 편집', '브랜드', 'company,brand'],
   ['brand.manage', '브랜드 생성·삭제', '브랜드', 'company'],
+  ['brand.create_order', '브랜드 추가·표시 순서', '브랜드', 'company'],
   ['ai.manage', 'AI 설정 관리', '브랜드', 'company,brand'],
   ['chat.moderate', '채팅 메시지 운영', '채팅', 'company,chat_room'],
   ['meeting.manage', '회의 운영', '업무', 'company'],

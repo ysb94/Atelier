@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/button'
 import { BrandAvatar } from '@/components/brand/BrandAvatar'
 import { isBrandLead, useAuth } from '@/lib/supabase/auth'
 import { saveBrandDisplayOrder } from '@/lib/supabase/brands'
+import { listPermissionGrants } from '@/lib/supabase/permission-grants'
 import { usePagePreview } from '@/lib/company/page-preview-context'
 import { hasPermission } from '@/lib/company/permissions'
 import { canAccessBrandManagement } from '@/lib/company/capabilities'
@@ -69,6 +70,16 @@ function BrandSelectPageContent() {
   const actualProfile = preview ? preview.realProfile : profile
   const canEditBrand = (id: string) => Boolean(preview?.facts?.brandLead) || isBrandLead(profile, id)
   const isAdmin = hasPermission(profile, 'brand.manage')
+  const signedIn = !preview?.active && actualProfile?.status === 'active' &&
+    Boolean(actualProfile.companyId) && actualProfile.id === session?.user.id
+  const brandAccess = useQuery({
+    queryKey: ['brand-creation-order-access', actualProfile?.id, actualProfile?.companyId],
+    queryFn: listPermissionGrants,
+    enabled: signedIn,
+  })
+  const grantedProfile = { ...actualProfile, permissionGrants: brandAccess.data }
+  const canCreateOrOrder = signedIn && hasPermission(grantedProfile, 'brand.create_order')
+  const canCreate = signedIn && (hasPermission(actualProfile, 'brand.manage') || canCreateOrOrder)
   const {
     data,
     isLoading,
@@ -81,8 +92,8 @@ function BrandSelectPageContent() {
     queryFn: getBrands,
   })
   const brands = data ?? emptyList<Brand>()
-  const orderScope = !preview?.active && actualProfile && actualProfile.id === session?.user.id &&
-    hasPermission(actualProfile, 'brand.manage') ? `${actualProfile.id}:${actualProfile.companyId}` : null
+  const orderScope = signedIn && (canCreateOrOrder || hasPermission(grantedProfile, 'brand.manage'))
+    ? `${actualProfile.id}:${actualProfile.companyId}` : null
   const [orderEdit, setOrderEdit] = useState<{ scope: string; expected: string[]; order: string[] } | null>(null)
   const editingOrder = orderScope && orderEdit?.scope === orderScope ? orderEdit : null
   const currentOrder = brands.filter(brand => brand.companyId === actualProfile?.companyId).map(brand => brand.id)
@@ -138,7 +149,7 @@ function BrandSelectPageContent() {
         const previous = editingBrand.styleNumberPrefix ?? (editingBrand.slug === 'masmarulez' && editingBrand.styleNumberPrefix === undefined ? 'M' : '')
         return updateBrand(editingBrand.id, { ...values, styleNumberPrefix: values.styleNumberPrefix === previous ? undefined : values.styleNumberPrefix })
       }
-      if (!hasPermission(actualProfile, 'brand.manage')) throw new Error('로그인 계정에 브랜드를 생성할 권한이 없습니다.')
+      if (!canCreate) throw new Error('로그인 계정에 브랜드를 생성할 권한이 없습니다.')
       return createBrand({ ...values, styleNumberPrefix: values.styleNumberPrefix || undefined })
     },
     onSuccess: async () => {
@@ -255,7 +266,7 @@ function BrandSelectPageContent() {
             {orderScope && currentOrder.length > 1 && !editingOrder ? (
               <Button type="button" variant="outline" onClick={startOrderEdit} disabled={isError || orderMutation.isPending}>표시 순서 설정</Button>
             ) : null}
-            {isAdmin ? (
+            {canCreate ? (
               <Button onClick={openCreate}>
                 <Plus className="size-4" />
                 새 브랜드
@@ -263,6 +274,13 @@ function BrandSelectPageContent() {
             ) : null}
           </div>
         </div>
+
+        {signedIn && brandAccess.isLoadingError && (
+          <div role="status" className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            브랜드 추가·순서 권한을 확인하지 못했습니다.
+            <Button type="button" variant="outline" size="sm" onClick={() => void brandAccess.refetch()}>다시 확인</Button>
+          </div>
+        )}
 
         {editingOrder && <Card className="mb-4" aria-label="브랜드 표시 순서">
           <CardHeader>
@@ -321,12 +339,12 @@ function BrandSelectPageContent() {
             <CardHeader>
               <CardTitle>볼 수 있는 브랜드가 없습니다</CardTitle>
               <CardDescription>
-                {isAdmin
+                {canCreate
                   ? '새 브랜드를 만들어 회사 목록에 보이게 하세요.'
                   : '등록된 브랜드가 없습니다. 관리자에게 문의해 주세요.'}
               </CardDescription>
             </CardHeader>
-            {isAdmin ? (
+            {canCreate ? (
               <CardContent>
                 <Button onClick={openCreate}>
                   <Plus className="size-4" />

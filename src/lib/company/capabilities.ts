@@ -107,7 +107,7 @@ export function isCompanyReviewer(profile: CapabilityProfile | null) {
 export function canAccessBrandManagement(
   profile: (CapabilityProfile & { email?: string | null }) | null,
 ) {
-  return ['brand.manage','brand.edit','company.review'].some(code => hasPermission(profile, code as PermissionCode))
+  return ['brand.manage','brand.create_order','brand.edit','company.review'].some(code => hasPermission(profile, code as PermissionCode))
 }
 
 /** 공모전 접수함 조회를 지정한 사람만 허용한다. */
