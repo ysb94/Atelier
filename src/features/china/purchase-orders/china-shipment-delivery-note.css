@@ -163,6 +163,17 @@
   color: var(--color-muted-foreground);
 }
 
+.china-delivery-note__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.china-delivery-note__table .china-delivery-note__phase {
+  background: var(--color-muted);
+  text-align: left;
+}
+
 .china-delivery-note__table .china-delivery-note__number {
   text-align: right;
 }

@@ -17,10 +17,11 @@ import { useChinaOutboundCatalog, useChinaOutboundFactories } from './use-china-
 import { ChinaShipmentOutputPreviewDialog, type ShipmentOutputMode } from './ChinaShipmentOutputPreviewDialog'
 import { ChinaShipmentIssuedBoxes } from './ChinaShipmentIssuedBoxes'
 import { ChinaShipmentDeliveryNote } from './ChinaShipmentDeliveryNote'
+import { shipmentLineLinks, summarizeShipmentDelivery } from './china-shipment-delivery-summary'
 import { commitShipmentDocument } from './china-shipment-document-storage'
 import { SHIPMENT_LABEL_BATCH_LIMIT, validLabelImageUrl, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
 import { printShipmentLabels } from './ChinaShipmentLabelPrint'
-import { indexOutputItems, issuedShipmentBatches, outputPage, packingPage, shipmentBoxKey, shipmentPackKey, SHIPMENT_OUTPUT_PAGE_SIZE, SHIPMENT_PACKING_PAGE_SIZE, type ShipmentBoxMerges, type ShipmentBoxRef, type ShipmentOutputModel, type ShipmentSdRange } from './china-shipment-output-boxes'
+import { indexOutputItems, issuedShipmentBatches, outputPage, packingPage, shipmentBoxKey, shipmentPackKey, SHIPMENT_OUTPUT_PAGE_SIZE, SHIPMENT_PACKING_PAGE_SIZE, type ShipmentBoxRef, type ShipmentOutputModel, type ShipmentSdRange } from './china-shipment-output-boxes'
 import './china-purchase-orders.css'
 import './china-shipment-file-preview.css'
 
@@ -75,28 +76,6 @@ function lineTotals(line: Line) {
     const available = unallocated + rowAllocation
     return { ...entry, recommendedBoxes: available > 0n ? available / BigInt(perBox) : 0n }
   }), remaining, complete }
-}
-
-function shipmentLineLinks(merges: ShipmentBoxMerges) {
-  const neighbors = new Map<string, Set<string>>()
-  for (const [first, ...rest] of merges) {
-    const connections = neighbors.get(first.productId) ?? new Set<string>()
-    neighbors.set(first.productId, connections)
-    for (const ref of rest) {
-      const other = neighbors.get(ref.productId) ?? new Set<string>()
-      other.add(first.productId)
-      neighbors.set(ref.productId, other)
-      connections.add(ref.productId)
-    }
-  }
-  const links = new Map<string, ReadonlySet<string>>()
-  for (const id of neighbors.keys()) {
-    if (links.has(id)) continue
-    const linked = new Set([id])
-    for (const connected of linked) neighbors.get(connected)?.forEach(neighbor => linked.add(neighbor))
-    for (const connected of linked) links.set(connected, linked)
-  }
-  return links
 }
 
 function labelBatch(model: ShipmentOutputModel, detailsByLine: ReadonlyMap<string, IssueLabelDetails>) {
@@ -807,9 +786,11 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
         </div>} />
     </WorkspaceTabOverlay>}
     </section>
-    {deliveryNoteOpen && <ChinaShipmentDeliveryNote shipmentRegion={shipmentRegion} shippedOn={shippedOn} onBack={() => {
-      restoreDeliveryFocus.current = true
-      setDeliveryNoteOpen(false)
-    }} />}
+    {deliveryNoteOpen && <ChinaShipmentDeliveryNote shipmentRegion={shipmentRegion} shippedOn={shippedOn} brands={data.brands}
+      summary={summarizeShipmentDelivery({ document: { boxes: currentDocument.boxes, draft: { lines, merges } }, data, outputItems, outputModel })}
+      onBack={() => {
+        restoreDeliveryFocus.current = true
+        setDeliveryNoteOpen(false)
+      }} />}
   </>
 }

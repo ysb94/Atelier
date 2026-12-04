@@ -1,0 +1,164 @@
+import type { ChinaPurchaseData, ChinaPurchaseProduct } from './china-purchase-model'
+import type { ShipmentDocument } from './china-shipment-documents'
+import { indexOutputItems, type ChinaShipmentOutputItem, type ShipmentBoxMerges, type ShipmentOutputModel } from './china-shipment-output-boxes'
+
+export type ShipmentDeliveryPhase = 'issued' | 'ready'
+export type ShipmentDeliveryRow = {
+  key: string
+  brandId?: string
+  sku?: string
+  name: string
+  imageUrl?: string
+  quantity: bigint
+  boxCount: bigint
+  packSizes: ReadonlyMap<bigint, bigint>
+  perBox?: bigint
+  lastBox?: bigint
+}
+type DeliveryGroup = { rows: ShipmentDeliveryRow[]; quantity: bigint; boxCount: bigint }
+export type ShipmentDeliverySummary = Record<ShipmentDeliveryPhase, DeliveryGroup>
+
+type Item = Pick<ShipmentDeliveryRow, 'key' | 'brandId' | 'sku' | 'name' | 'imageUrl' | 'quantity'>
+type AccumulatedItem = Item & { boxCount: bigint; packSizes: Map<bigint, bigint>; latestPack: bigint }
+
+function indexProductsBySku(products: readonly ChinaPurchaseProduct[]) {
+  const bySku = new Map<string, ChinaPurchaseProduct[]>()
+  for (const product of products) {
+    const matches = bySku.get(product.sku)
+    if (matches) matches.push(product)
+    else bySku.set(product.sku, [product])
+  }
+  return bySku
+}
+
+function shipmentItemKey(brandId: string | undefined, sku: string | undefined, name: string, draftLineId?: string) {
+  if (brandId && sku) return JSON.stringify([brandId, sku])
+  if (draftLineId) return JSON.stringify(['draft', draftLineId])
+  return JSON.stringify(['unmatched', sku ?? null, name])
+}
+
+function accumulateDelivery() {
+  const rows = new Map<string, AccumulatedItem>()
+  let boxCount = 0n
+  let quantity = 0n
+
+  function addBoxes(items: readonly Item[], count: bigint) {
+    const byItem = new Map<string, Item>()
+    for (const item of items) {
+      const previous = byItem.get(item.key)
+      byItem.set(item.key, previous
+        ? { ...previous, imageUrl: previous.imageUrl ?? item.imageUrl, quantity: previous.quantity + item.quantity }
+        : item)
+    }
+    boxCount += count
+    for (const item of byItem.values()) {
+      const row = rows.get(item.key) ?? { ...item, quantity: 0n, boxCount: 0n, packSizes: new Map(), latestPack: item.quantity }
+      const packedQuantity = item.quantity * count
+      quantity += packedQuantity
+      row.quantity += packedQuantity
+      row.boxCount += count
+      row.packSizes.set(item.quantity, (row.packSizes.get(item.quantity) ?? 0n) + count)
+      row.latestPack = item.quantity
+      row.imageUrl ??= item.imageUrl
+      rows.set(item.key, row)
+    }
+  }
+
+  function result(): DeliveryGroup {
+    return { boxCount, quantity, rows: [...rows.values()].map(({ latestPack, ...row }) => {
+      if (row.packSizes.size === 1) return { ...row, perBox: latestPack }
+      if (row.packSizes.size === 2 && row.packSizes.get(latestPack) === 1n) {
+        const [regularPack] = [...row.packSizes.keys()].filter(size => size !== latestPack)
+        return { ...row, perBox: regularPack, lastBox: latestPack }
+      }
+      return row
+    }) }
+  }
+
+  return { addBoxes, result }
+}
+
+export function shipmentLineLinks(merges: ShipmentBoxMerges) {
+  const neighbors = new Map<string, Set<string>>()
+  for (const [first, ...rest] of merges) {
+    const connections = neighbors.get(first.productId) ?? new Set<string>()
+    neighbors.set(first.productId, connections)
+    for (const ref of rest) {
+      const other = neighbors.get(ref.productId) ?? new Set<string>()
+      other.add(first.productId)
+      neighbors.set(ref.productId, other)
+      connections.add(ref.productId)
+    }
+  }
+  const links = new Map<string, ReadonlySet<string>>()
+  for (const id of neighbors.keys()) {
+    if (links.has(id)) continue
+    const linked = new Set([id])
+    for (const connected of linked) neighbors.get(connected)?.forEach(neighbor => linked.add(neighbor))
+    for (const connected of linked) links.set(connected, linked)
+  }
+  return links
+}
+
+function readyOutput(items: readonly ChinaShipmentOutputItem[], model: ShipmentOutputModel) {
+  const incomplete = items.filter(item => !item.ready)
+  if (!incomplete.length) return model
+
+  const links = shipmentLineLinks(model.validMerges)
+  // Issuing one line consumes the whole line, including every line linked through a merged carton.
+  const blocked = new Set(incomplete.flatMap(item => [...(links.get(item.id) ?? [item.id])]))
+  return indexOutputItems(items.filter(item => !blocked.has(item.id)), model.validMerges)
+}
+
+export function summarizeShipmentDelivery({ document, data, outputItems, outputModel }: {
+  document: Pick<ShipmentDocument, 'boxes' | 'draft'>
+  data: ChinaPurchaseData
+  outputItems: readonly ChinaShipmentOutputItem[]
+  outputModel: ShipmentOutputModel
+}): ShipmentDeliverySummary {
+  const issued = accumulateDelivery()
+  const ready = accumulateDelivery()
+  const productsBySku = indexProductsBySku(data.products)
+  const productsById = new Map(data.products.map(product => [product.id, product]))
+  const draftLines = new Map(document.draft.lines.map(line => [line.productId, line]))
+
+  for (const box of document.boxes) {
+    issued.addBoxes(box.items.map(({ sku, name, imageUrl, quantity }) => {
+      const matches = sku ? productsBySku.get(sku) ?? [] : []
+      const uniqueBrandIds = new Set(matches.map(product => product.brandId))
+      const brandId = uniqueBrandIds.size === 1 ? matches[0].brandId : undefined
+      const image = imageUrl ?? (matches.length === 1 ? matches[0].imageUrl : undefined)
+      return { key: shipmentItemKey(brandId, sku, name), brandId, sku, name, imageUrl: image, quantity: BigInt(quantity) }
+    }), 1n)
+  }
+
+  for (const { value, start, end } of readyOutput(outputItems, outputModel).segments) {
+    if (value.kind === 'unboxed') continue
+    const contents = value.kind === 'merged' ? value.contents : [value.pack.contents]
+    ready.addBoxes(contents.flatMap(({ lineId, sku, name, perBox }) => {
+      if (perBox === null) return []
+      const line = draftLines.get(lineId)
+      const product = line && line.manualName === undefined ? productsById.get(line.catalogProductId ?? lineId) : undefined
+      const brandId = product?.brandId
+      return [{
+        key: shipmentItemKey(brandId, sku, name, lineId), brandId, sku, name, imageUrl: product?.imageUrl,
+        quantity: BigInt(perBox),
+      }]
+    }), end - start)
+  }
+
+  return { issued: issued.result(), ready: ready.result() }
+}
+
+const wholeMoney = new Intl.NumberFormat('ko-KR')
+
+export function formatShipmentDeliveryPrice(price: number, quantity = 1n) {
+  const [mantissa, exponent = '0'] = Math.abs(price).toString().split('e')
+  const [whole, fraction = ''] = mantissa.split('.')
+  const amount = BigInt(whole + fraction) * quantity
+  const decimalShift = Number(exponent) - fraction.length + 2
+  const scale = 10n ** BigInt(Math.abs(decimalShift))
+  const cents = decimalShift < 0 ? (amount + scale / 2n) / scale : amount * scale
+  const sign = price < 0 && cents > 0n ? '-' : ''
+  return `${sign}${wholeMoney.format(cents / 100n)}.${String(cents % 100n).padStart(2, '0')}`
+}

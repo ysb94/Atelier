@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ImageOff, Save } from 'lucide-react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
@@ -9,64 +9,28 @@ import { usePagePreview } from '@/lib/company/page-preview-context'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { useAuth } from '@/lib/supabase/auth'
-import { listChinaShipmentUnitPrices } from '@/lib/supabase/china-shipment-unit-prices'
+import { chinaShipmentPriceKey, listChinaShipmentUnitPrices, type ChinaShipmentPriceItem } from '@/lib/supabase/china-shipment-unit-prices'
 import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
+import { formatShipmentDeliveryPrice, type ShipmentDeliverySummary } from './china-shipment-delivery-summary'
+import { validLabelImageUrl } from './china-shipment-documents'
 import { useChinaPurchaseBrandLogos } from './use-china-purchase-brand-logos'
 import { purchaseShortDate, type ChinaPurchaseBrand } from './china-purchase-model'
 import './china-purchase-orders.css'
 import './china-shipment-delivery-note.css'
 
-type DeliveryOrder = { orderedOn: string; outstanding: number; delivered: number }
-type DeliveryProduct = {
-  sku: string
-  name: string
-  quantity: number
-  boxCount: number
-  perBox: number
-  lastBox: number
-  orders: readonly DeliveryOrder[]
-}
-
-const products: readonly DeliveryProduct[] = [
-  {
-    sku: 'M0211', name: '데일리 포켓 백팩 / 블랙',
-    quantity: 6400, boxCount: 48, perBox: 135, lastBox: 55,
-    orders: [
-      { orderedOn: '2026-07-31', outstanding: 0, delivered: 3000 },
-      { orderedOn: '2026-08-31', outstanding: 200, delivered: 2200 },
-      { orderedOn: '2026-09-30', outstanding: 350, delivered: 1200 },
-    ],
-  },
-  {
-    sku: 'M0248', name: '라운드 미니 크로스백 / 아이보리',
-    quantity: 6000, boxCount: 42, perBox: 145, lastBox: 55,
-    orders: [
-      { orderedOn: '2026-08-31', outstanding: 150, delivered: 3600 },
-      { orderedOn: '2026-09-30', outstanding: 0, delivered: 2400 },
-    ],
-  },
-  {
-    sku: 'M0264', name: '나일론 지퍼 파우치 / 네이비',
-    quantity: 4000, boxCount: 30, perBox: 134, lastBox: 114,
-    orders: [{ orderedOn: '2026-09-30', outstanding: 300, delivered: 4000 }],
-  },
-]
-const productSkus = products.map(product => product.sku)
-const productBrand: ChinaPurchaseBrand = { id: 'mas', code: 'MAS', name: 'Masmarulez', tone: 'mas' }
-const waitingBrands: readonly ChinaPurchaseBrand[] = [
-  { id: 'voy', code: 'VOY', name: 'Voyatton', tone: 'voy' },
-  { id: 'nee', code: 'NEE', name: 'Neeoru', tone: 'nee' },
-]
 const orderSlots = [1, 2, 3] as const
 const productHeadings = ['No.', 'BRAND', 'Photo', '상품명', '단가', '총수량', 'BOX', '/BOX', 'Last box', 'Total price', '납품수량 확인']
 const productWidths = [30, 52, 77, 145, 56, 65, 40, 48, 58, 78, 89]
 const orderWidths = [76, 78, 86]
 const quantityText = new Intl.NumberFormat('ko-KR')
-const moneyText = new Intl.NumberFormat('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const columnCount = productHeadings.length + orderSlots.length * orderWidths.length
+const phases = [['issued', '발행 완료'], ['ready', '포장 완료 · 발행 전']] as const
 
-export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }: {
+export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, summary, brands, onBack }: {
   shipmentRegion: string
   shippedOn: string
+  summary: ShipmentDeliverySummary
+  brands: readonly ChinaPurchaseBrand[]
   onBack: () => void
 }) {
   useRenderWatch('ChinaShipmentDeliveryNote')
@@ -76,22 +40,26 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
   const { profile, session } = useAuth()
   const companyId = profile?.companyId ?? ''
   const accountId = profile?.status === 'active' && session?.user.id === profile.id ? profile.id : undefined
-  const canLoadPrices = active && !preview?.active && Boolean(companyId && accountId)
+  const priceItems = useMemo(() => {
+    const requests = new Map<string, ChinaShipmentPriceItem>()
+    for (const group of Object.values(summary)) {
+      for (const { brandId, sku } of group.rows) {
+        if (brandId && sku) requests.set(chinaShipmentPriceKey(brandId, sku), { brandId, sku })
+      }
+    }
+    return [...requests].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([, item]) => item)
+  }, [summary])
+  const canLoadPrices = active && !preview?.active && Boolean(companyId && accountId && priceItems.length)
   const unitPrices = useQuery({
     ...sharedReadPolicy,
-    queryKey: ['china-shipment-unit-prices', companyId, accountId, productSkus],
-    queryFn: ({ signal }) => listChinaShipmentUnitPrices(companyId, productSkus, signal),
+    queryKey: ['china-shipment-unit-prices', companyId, accountId, priceItems],
+    queryFn: ({ signal }) => listChinaShipmentUnitPrices(companyId, priceItems, signal),
     enabled: canLoadPrices,
   })
   const pricePending = canLoadPrices && (unitPrices.isPending || unitPrices.isFetching)
   const priceError = canLoadPrices && !pricePending && unitPrices.isError
-  const prices = canLoadPrices && !pricePending && unitPrices.isSuccess ? unitPrices.data : undefined
-  const pricedProducts = products.map(product => {
-    const price = prices?.get(product.sku)
-    const missingPrice = Boolean(prices && price === undefined)
-    const totalPrice = price === undefined ? undefined : price * product.quantity
-    return { product, price, missingPrice, totalPrice }
-  })
+  const priceResult = canLoadPrices && !pricePending && unitPrices.isSuccess ? unitPrices.data : undefined
+  const brandById = useMemo(() => new Map(brands.map(brand => [brand.id, brand])), [brands])
   const headingRef = useRef<HTMLHeadingElement>(null)
   const headingFocused = useRef(false)
   useLayoutEffect(() => {
@@ -100,12 +68,12 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
     headingRef.current?.focus()
   }, [active])
   const noteName = <>납품서 No_ <time dateTime={shippedOn}>{purchaseShortDate(shippedOn)}</time> [{shipmentRegion}]</>
-  const totalBoxes = products.reduce((total, product) => total + product.boxCount, 0)
-  const totalQuantity = products.reduce((total, product) => total + product.quantity, 0)
+  const totalBoxes = summary.issued.boxCount + summary.ready.boxCount
+  const totalQuantity = summary.issued.quantity + summary.ready.quantity
 
   return <section className="china-po china-delivery-note" aria-label="납품서 미리보기">
     <header className="china-delivery-note__header">
-      <span className="china-delivery-note__sample">시안 · 예시 데이터</span>
+      <span className="china-delivery-note__sample">납품서 미리보기</span>
       <div className="china-delivery-note__heading">
         <h1 ref={headingRef} tabIndex={-1}>{noteName}</h1>
         <div className="china-delivery-note__buttons">
@@ -115,7 +83,7 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
       </div>
       <div className="china-delivery-note__save">
         <Button type="button" size="sm" disabled><Save aria-hidden="true" />저장</Button>
-        <span>4 style 250 box 출력완료</span>
+        <span>{quantityText.format(summary.issued.boxCount)} BOX 발행 완료</span>
       </div>
     </header>
 
@@ -144,55 +112,64 @@ export function ChinaShipmentDeliveryNote({ shipmentRegion, shippedOn, onBack }:
                   className={index === 0 ? 'bg-neutral-600 text-white china-delivery-note__section-start' : 'bg-neutral-600 text-white'}>{label}</th>))}
             </tr>
           </thead>
-          <tbody>
-            {pricedProducts.map(({ product, price, missingPrice, totalPrice }, index) => <tr key={product.sku}>
-              <td>{index + 1}</td>
-              <td className="china-delivery-note__brand">
-                <ChinaPurchaseBrandMark brand={productBrand} logoUrl={brandLogos.get(productBrand.id)} />
-              </td>
-              <td><span className="china-delivery-note__photo">
-                <span className="china-delivery-note__thumb"><ImageOff size={15} aria-hidden="true" /></span>
-                {product.sku}
-              </span></td>
-              <th scope="row" title={product.name} className="china-delivery-note__product-name">{product.name}</th>
-              <td className={missingPrice ? 'china-delivery-note__number china-delivery-note__price-missing' : 'china-delivery-note__number'}>
-                {price !== undefined ? moneyText.format(price) : missingPrice ? '미등록' : pricePending ? '조회 중' : '—'}
-              </td>
-              <td className="china-delivery-note__number font-semibold text-blue-700 dark:text-blue-300">{quantityText.format(product.quantity)}</td>
-              <td className="china-delivery-note__number">{product.boxCount}</td>
-              <td className="china-delivery-note__number">{product.perBox}</td>
-              <td className="china-delivery-note__number">{product.lastBox}</td>
-              <td className="china-delivery-note__number">{totalPrice !== undefined && Number.isFinite(totalPrice) ? moneyText.format(totalPrice) : '—'}</td>
-              <td className="china-delivery-note__quantity china-delivery-note__section-start">
-                <Input disabled size={1} className="text-blue-700 dark:text-blue-300"
-                  value={quantityText.format(product.quantity)} aria-label={product.sku + ' 납품수량 확인'} />
-              </td>
-              {orderSlots.flatMap(slot => {
-                const order = product.orders[slot - 1]
-                return [
-                  <td key={slot + '-date'} className="china-delivery-note__section-start china-delivery-note__date">
-                    {order ? <time dateTime={order.orderedOn}>{purchaseShortDate(order.orderedOn)}</time> : '—'}
-                  </td>,
-                  <td key={slot + '-outstanding'} className="china-delivery-note__number china-delivery-note__outstanding">
-                    {order ? quantityText.format(order.outstanding) : '—'}
-                  </td>,
-                  <td key={slot + '-delivered'} className="china-delivery-note__quantity">
-                    {order ? <Input disabled size={1} className="text-blue-700 dark:text-blue-300"
-                      value={quantityText.format(order.delivered)} aria-label={product.sku + ' ' + slot + '차 납품수량'} /> : '—'}
-                  </td>,
-                ]
+          {phases.map(([phase, title]) => {
+            const group = summary[phase]
+            if (!group.rows.length) return null
+            return <tbody key={phase} aria-label={title}>
+              <tr><th scope="rowgroup" colSpan={columnCount} className="china-delivery-note__phase">
+                {title} · {quantityText.format(group.boxCount)} BOX · {quantityText.format(group.quantity)}ea
+              </th></tr>
+              {group.rows.map((product, index) => {
+                const { brandId, sku, name } = product
+                const brand = brandId ? brandById.get(brandId) : undefined
+                const priceKey = brandId && sku ? chinaShipmentPriceKey(brandId, sku) : undefined
+                const price = priceKey ? priceResult?.prices.get(priceKey) : undefined
+                const unavailable = Boolean(brandId && priceResult?.unavailableBrands.has(brandId))
+                const needsPriceCheck = !priceKey || unavailable
+                const missingPrice = Boolean(priceKey && priceResult && !unavailable && price === undefined)
+                const priceText = price !== undefined ? formatShipmentDeliveryPrice(price)
+                  : needsPriceCheck ? '확인 필요' : missingPrice ? '미등록' : pricePending ? '조회 중' : '—'
+                const quantity = quantityText.format(product.quantity)
+                const packTitle = [...product.packSizes].map(([size, count]) =>
+                  `${quantityText.format(size)}개 × ${quantityText.format(count)}박스`).join(' · ')
+                return <tr key={product.key}>
+                  <td>{index + 1 + (phase === 'ready' ? summary.issued.rows.length : 0)}</td>
+                  <td className="china-delivery-note__brand">
+                    <ChinaPurchaseBrandMark brand={brand} logoUrl={brandId ? brandLogos.get(brandId) : undefined} />
+                  </td>
+                  <td><span className="china-delivery-note__photo">
+                    <span className="china-delivery-note__thumb">
+                      {validLabelImageUrl(product.imageUrl)
+                        ? <img src={product.imageUrl} alt="" loading="lazy" />
+                        : <ImageOff size={15} aria-hidden="true" />}
+                    </span>
+                    {sku ?? '—'}
+                  </span></td>
+                  <th scope="row" title={name} className="china-delivery-note__product-name">{name}</th>
+                  <td className={missingPrice || needsPriceCheck ? 'china-delivery-note__number china-delivery-note__price-missing' : 'china-delivery-note__number'}>
+                    {priceText}
+                  </td>
+                  <td className="china-delivery-note__number font-semibold text-blue-700 dark:text-blue-300">{quantity}</td>
+                  <td className="china-delivery-note__number">{quantityText.format(product.boxCount)}</td>
+                  <td className="china-delivery-note__number" title={packTitle}>
+                    {product.perBox !== undefined ? quantityText.format(product.perBox) : '혼합'}
+                  </td>
+                  <td className="china-delivery-note__number">{product.lastBox !== undefined ? quantityText.format(product.lastBox) : '—'}</td>
+                  <td className="china-delivery-note__number">{price === undefined ? '—' : formatShipmentDeliveryPrice(price, product.quantity)}</td>
+                  <td className="china-delivery-note__quantity china-delivery-note__section-start">
+                    <Input disabled size={1} className="text-blue-700 dark:text-blue-300" value={quantity}
+                      aria-label={`${sku ?? name} 납품수량 확인`} />
+                  </td>
+                  {orderSlots.flatMap(slot => [
+                    <td key={slot + '-date'} className="china-delivery-note__section-start china-delivery-note__date">—</td>,
+                    <td key={slot + '-outstanding'} className="china-delivery-note__number china-delivery-note__outstanding">—</td>,
+                    <td key={slot + '-delivered'} className="china-delivery-note__quantity">—</td>,
+                  ])}
+                </tr>
               })}
-            </tr>)}
-          </tbody>
-          {waitingBrands.map(brand => <tbody key={brand.id}><tr>
-            <td>—</td>
-            <th scope="row" className="china-delivery-note__brand">
-              <ChinaPurchaseBrandMark brand={brand} logoUrl={brandLogos.get(brand.id)} />
-            </th>
-            <td colSpan={8} className="china-delivery-note__empty">—</td>
-            <td className="china-delivery-note__empty china-delivery-note__section-start">—</td>
-            {orderSlots.map(slot => <td key={slot} colSpan={3} className="china-delivery-note__empty china-delivery-note__section-start">—</td>)}
-          </tr></tbody>)}
+            </tbody>
+          })}
+          {!totalBoxes && <tbody><tr><td colSpan={columnCount} className="china-delivery-note__empty">포장 완료되거나 발행된 상품이 없습니다.</td></tr></tbody>}
         </table>
       </div>
     </Card>
