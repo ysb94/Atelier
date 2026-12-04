@@ -187,12 +187,12 @@ export function ChinaShipmentDeliveryNote({
             const group = summary[phase]
             if (!group.rows.length) return null
             return <tbody key={phase} aria-label={title}>
-              <tr>
+              {phase === 'ready' && <tr>
                 <th scope="rowgroup" colSpan={productHeadings.length} {...panelEdges(0, 1, 'product')} className="china-delivery-note__phase">
                   {title} · {quantityText.format(group.boxCount)} BOX · {quantityText.format(group.quantity)}ea
                 </th>
                 <PanelPlaceholders orderSlots={orderSlots} className="china-delivery-note__phase" />
-              </tr>
+              </tr>}
               {group.rows.map((product, index) => {
                 const { brandId, sku, name, manualPriceKey } = product
                 const brand = brandId ? brandById.get(brandId) : undefined
