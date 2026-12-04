@@ -1,5 +1,5 @@
 import { purchaseReceived, purchaseRemaining, type ChinaPurchaseData, type ChinaPurchaseProduct } from './china-purchase-model'
-import { shipmentManualLabelKey, shipmentManualProductKey, type ShipmentDocument } from './china-shipment-documents'
+import { shipmentLabelImage, shipmentLabelImages, shipmentManualLabelKey, shipmentManualProductKey, type ShipmentDocument } from './china-shipment-documents'
 import { indexOutputItems, type ChinaShipmentOutputItem, type ShipmentBoxMerges, type ShipmentOutputModel } from './china-shipment-output-boxes'
 
 export type ShipmentDeliveryPhase = 'issued' | 'ready'
@@ -17,6 +17,12 @@ type ShipmentDeliveryRow = {
 type ShipmentDeliveryOrderRound = { orderedOn: string; remaining: number; received: number }
 type DeliveryGroup = { rows: ShipmentDeliveryRow[]; quantity: bigint; boxCount: bigint }
 export type ShipmentDeliverySummary = Record<ShipmentDeliveryPhase, DeliveryGroup>
+
+const shipmentSeoulDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' })
+
+export function shipmentKoreaDate(now = new Date()) {
+  return shipmentSeoulDate.format(now)
+}
 
 type Item = Pick<ShipmentDeliveryRow, 'key' | 'brandId' | 'sku' | 'name' | 'imageUrl' | 'manualPriceKey' | 'quantity'>
 type AccumulatedItem = Item & { packSizes: Map<bigint, bigint> }
@@ -134,7 +140,7 @@ function readyOutput(items: readonly ChinaShipmentOutputItem[], model: ShipmentO
 }
 
 export function summarizeShipmentDelivery({ document, data, outputItems, outputModel }: {
-  document: Pick<ShipmentDocument, 'boxes' | 'draft'>
+  document: Pick<ShipmentDocument, 'boxes' | 'draft'> & Partial<Pick<ShipmentDocument, 'history'>>
   data: ChinaPurchaseData
   outputItems: readonly ChinaShipmentOutputItem[]
   outputModel: ShipmentOutputModel
@@ -146,15 +152,19 @@ export function summarizeShipmentDelivery({ document, data, outputItems, outputM
   const productsById = new Map<string, ChinaPurchaseProduct | null>()
   for (const product of data.products) productsById.set(product.id, productsById.has(product.id) ? null : product)
   const draftLines = new Map(document.draft.lines.map(line => [line.productId, line]))
+  const images = shipmentLabelImages(document.history ?? [])
 
   for (const box of document.boxes) {
-    issued.addBoxes(box.items.map(({ sku, name, imageUrl, quantity, manualProductId }) => {
+    issued.addBoxes(box.items.map((item, index) => {
+      const { sku, name, quantity } = item
       const matches = sku ? productsBySku.get(sku) ?? [] : []
       const uniqueBrandIds = new Set(matches.map(product => product.brandId))
-      const brandId = uniqueBrandIds.size === 1 ? matches[0].brandId : undefined
-      const image = imageUrl ?? (matches.length === 1 ? matches[0].imageUrl : undefined)
-      const manualPriceKey = shipmentManualLabelKey({ sku, name, manualProductId })
-      return { key: manualPriceKey ?? shipmentItemKey(brandId, sku, name), brandId, sku, name,
+      const brandId = item.brandId ?? (uniqueBrandIds.size === 1 ? matches[0].brandId : undefined)
+      const knownProducts = brandId ? matches.filter(product => product.brandId === brandId) : []
+      const image = shipmentLabelImage(item, images) ?? (knownProducts.length === 1 ? knownProducts[0].imageUrl : undefined)
+      const manualPriceKey = shipmentManualLabelKey(item)
+      const key = !brandId && uniqueBrandIds.size > 1 ? JSON.stringify(['ambiguous', box.id, index]) : shipmentItemKey(brandId, sku, name)
+      return { key: manualPriceKey ?? key, brandId, sku, name,
         imageUrl: image, manualPriceKey, quantity: BigInt(quantity) }
     }), 1n)
   }

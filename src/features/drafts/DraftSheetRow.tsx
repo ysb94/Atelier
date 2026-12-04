@@ -1,4 +1,4 @@
-import { Fragment, cloneElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from 'react'
+import { Activity, Fragment, cloneElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Eye, FileText, GripVertical, Heart, ImageOff, Plus, Save, SquarePen, Trash2, X } from 'lucide-react'
 import { BrandAvatar } from '@/components/brand/BrandAvatar'
@@ -826,9 +826,10 @@ function DraftReleaseFolderSelect({ draft, folders, readOnly, onChange }: {
   </>
 }
 
-export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout = DEFAULT_DRAFT_SHEET_LAYOUT, brand, rowPosition, releaseFolders, onChangeReleaseFolder, price, teamWork, visualBoard, informationEditorId, informationTemporaryStore, specDocumentTemporarySource, onOpen, onNextSample, onReviseSample, onSaveColors, onSharedPhotoChange, onRenameColor, onSaveSheetValue, onSaveSpecDocument, onReopenInformation, onUploadSampleWorkOrder, onReceiveSample, onRequestNextSampleRound, onReceiveColorSample, onSetColorSampleDone, onToggleConfirm }: {
+export function DraftSheetRow({ draft, readOnly = false, mode = 'table', searchHidden = false, layout = DEFAULT_DRAFT_SHEET_LAYOUT, brand, rowPosition, releaseFolders, onChangeReleaseFolder, price, teamWork, visualBoard, informationEditorId, informationTemporaryStore, specDocumentTemporarySource, onOpen, onNextSample, onReviseSample, onSaveColors, onSharedPhotoChange, onRenameColor, onSaveSheetValue, onSaveSpecDocument, onReopenInformation, onUploadSampleWorkOrder, onReceiveSample, onRequestNextSampleRound, onReceiveColorSample, onSetColorSampleDone, onToggleConfirm }: {
   readOnly?: boolean
   mode?: DraftBoardMode
+  searchHidden?: boolean
   layout?: DraftSheetLayout
   draft: ProductDraftSummary; brand: Brand | undefined
   rowPosition?: ReactNode
@@ -1177,13 +1178,13 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
       onOpenVisualTab={(anchor, colorId, field) => setInformation(current =>
         current?.anchor === anchor && current.field === field ? null : { anchor, colorId, field, visualTrigger: field })} />,
     amd: <DraftAmdCell key={editorKey} colors={draft.colors} hidden={hidden.has('amd')} readOnly={readOnly} teamWork={teamWork} />,
-    md: <DraftMdTeamCell key={editorKey} draft={draft} hidden={hidden.has('md')} readOnly={readOnly} actorId={informationEditorId}
+    md: <DraftMdTeamCell key={editorKey} draft={draft} hidden={searchHidden || hidden.has('md')} readOnly={readOnly} actorId={informationEditorId}
       teamWork={teamWork} priceDestinationName={priceDestinationName} chinaTeamOrder={priceDestination?.value === CHINA_TEAM_DESTINATION.value}
       orderRequirements={orderRequirements} />,
     ect: <td hidden={hidden.has('ect')} />,
   }
 
-  return <><tr className="draft-sheet-row" data-draft-order-row={rowPosition ? draft.id : undefined}>
+  return <><tr className="draft-sheet-row" hidden={searchHidden} data-draft-order-row={rowPosition && !searchHidden ? draft.id : undefined}>
       {rowPosition && <td className="draft-row-position-cell">{rowPosition}</td>}
       {layout.map(({ id }) => {
         const cell = cells[id]
@@ -1192,7 +1193,7 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
       })}
     </tr>
     {information && !hidden.has(fromVisual ? 'visual' : 'information') && (
-      <DraftInformationPanel key={informationEditorId} id={informationId} anchor={information.anchor}
+      <Activity mode={searchHidden ? 'hidden' : 'visible'}><DraftInformationPanel key={informationEditorId} id={informationId} anchor={information.anchor}
         editorId={informationEditorId} temporaryStore={informationTemporaryStore} teamWork={teamWork}
         edits={informationEdits} onEditsChange={updateInformationEdits}
         draft={draft} field={information.field} colorId={information.colorId} readOnly={readOnly} fromVisual={fromVisual}
@@ -1201,7 +1202,7 @@ export function DraftSheetRow({ draft, readOnly = false, mode = 'table', layout 
         onSaveSpecDocument={onSaveSpecDocument}
         onReopenInformation={onReopenInformation}
         onFieldChange={field => setInformation(current => current && { ...current, field })}
-        onClose={closeInformation} />
+        onClose={closeInformation} /></Activity>
     )}
   </>
 }

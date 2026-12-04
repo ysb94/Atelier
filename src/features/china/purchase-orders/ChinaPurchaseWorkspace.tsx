@@ -78,8 +78,8 @@ export function ChinaPurchaseWorkspace({ tab, audience, onRequestCountChange, on
   const actorId = profile?.status === 'active' && session?.user.id === profile.id ? profile.id : undefined
   const companyId = profile?.companyId ?? undefined
   const previewScope = actorId && companyId ? JSON.stringify([companyId, actorId]) : undefined
-  const shipmentScope = useMemo(() => CHINA_PURCHASE_PREVIEW_AVAILABLE && actorId && companyId && !pagePreview?.active
-    ? { companyId, accountId: actorId } : undefined, [actorId, companyId, pagePreview?.active])
+  const shipmentScope = useMemo(() => CHINA_PURCHASE_PREVIEW_AVAILABLE && !preview && actorId && companyId && !pagePreview?.active
+    ? { companyId, accountId: actorId } : undefined, [actorId, companyId, pagePreview?.active, preview])
   const watchDocuments = Boolean(workspaceActive && tab === 'outbound' && shipmentScope)
   const shipmentDocumentsKey = useMemo(() => ['china-shipment-documents', companyId, actorId] as const, [companyId, actorId])
   const shipmentDocuments = useQuery({

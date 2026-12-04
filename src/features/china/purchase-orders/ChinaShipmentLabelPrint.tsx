@@ -1,4 +1,4 @@
-import type { ShipmentDocumentDetails, ShipmentIssuedBox, ShipmentLabelItem } from './china-shipment-documents'
+import { shipmentLabelImage, shipmentLabelImages, type ShipmentDocument, type ShipmentDocumentDetails, type ShipmentIssuedBox, type ShipmentLabelItem } from './china-shipment-documents'
 import printCss from './china-shipment-label-print.css?inline'
 
 const quantities = new Intl.NumberFormat('ko-KR')
@@ -144,7 +144,7 @@ function fitPrintContent(doc: Document) {
   }
 }
 
-export async function printShipmentLabels(details: ShipmentDocumentDetails, boxes: readonly ShipmentIssuedBox[]): Promise<void> {
+export async function printShipmentLabels(details: ShipmentDocumentDetails & Partial<Pick<ShipmentDocument, 'history'>>, boxes: readonly ShipmentIssuedBox[]): Promise<void> {
   if (!boxes.length) return
 
   const frame = window.document.createElement('iframe')
@@ -166,7 +166,11 @@ export async function printShipmentLabels(details: ShipmentDocumentDetails, boxe
     target.documentElement.lang = 'ko'
     target.title = '출고 박스 라벨'
     target.head.append(element(target, 'style', '', printCss))
-    appendSheets(target, details, boxes)
+    const images = shipmentLabelImages(details.history ?? [])
+    const printable = boxes.map(box => box.items.some(item => item.imageRef)
+      ? { ...box, items: box.items.map(item => ({ ...item, imageUrl: shipmentLabelImage(item, images) })) }
+      : box)
+    appendSheets(target, details, printable)
     await Promise.all([target.fonts?.ready, waitForPhotos(target)])
     fitPrintContent(target)
     printer.addEventListener('afterprint', cleanup, { once: true })

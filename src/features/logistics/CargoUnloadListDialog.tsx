@@ -24,6 +24,7 @@ import {
   CARGO_WAREHOUSE_PREVIEW_COLUMNS,
 } from '@/features/logistics/cargo-line-list-columns'
 import type { CargoLineListColumnKey } from '@/features/logistics/cargo-line-list-columns'
+import { printLogisticsDocument } from '@/features/logistics/logistics-print-images'
 import {
   LogisticsProductPhoto,
   type LogisticsProductPhotoMatch,
@@ -174,18 +175,6 @@ function formatTidySavedAt(value: string) {
 function listCell(row: CargoListDisplayRow, key: CargoLineListColumnKey) {
   if (key === 'photo') return ''
   return row.cells[key]
-}
-
-async function waitForCargoPrintPhotos(root: HTMLElement, maxWaitMs = 15_000) {
-  const deadline = performance.now() + maxWaitMs
-  // Give failed images time to render the next source or the placeholder.
-  let readyChecks = 0
-  while (root.isConnected && performance.now() < deadline && readyChecks < 2) {
-    const loading = root.querySelector('.photo-thumb[aria-busy="true"]') ||
-      Array.from(root.querySelectorAll<HTMLImageElement>('td.photo img')).some((image) => !image.complete)
-    readyChecks = loading ? 0 : readyChecks + 1
-    if (readyChecks < 2) await new Promise<void>((resolve) => window.setTimeout(resolve, 80))
-  }
 }
 
 function applyUnloadPrintMode(
@@ -746,13 +735,9 @@ export function CargoUnloadListDialog({
       if (!await ensureWarehouseListSaved()) return
       const printRoot = printRootRef.current
       if (!printRoot) return
-      await waitForCargoPrintPhotos(printRoot)
-      if (!printRoot.isConnected) return
-      applyUnloadPrintMode(printLayout, copy.printClass, copy.printStyleId, copy.printNodeClass)
-      await new Promise<void>((resolve) => {
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-      })
-      if (printRoot.isConnected) window.print()
+      await printLogisticsDocument(printRoot, () =>
+        applyUnloadPrintMode(printLayout, copy.printClass, copy.printStyleId, copy.printNodeClass),
+      )
     } finally {
       setPreparingPrint(false)
     }

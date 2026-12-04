@@ -14,6 +14,7 @@ export type ShipmentBoxRef = { productId: string; packIndex: number; offset: big
 export type ShipmentBoxMerges = readonly (readonly ShipmentBoxRef[])[]
 
 type IssuedProduct = {
+  brandId?: string
   sku?: string
   name: string
   boxesByQuantity: Map<bigint, number[]>
@@ -36,13 +37,14 @@ export function issuedShipmentBatches(document: Pick<ShipmentDocument, 'boxes' |
     for (const snapshot of entry.after ?? []) {
       const active = activeBoxes.get(snapshot.id)
       if (!active) continue
-      const inBox = new Map<string, { sku?: string; name: string; quantity: bigint }>()
-      for (const { sku, name, quantity } of active.items) {
-        const key = JSON.stringify([sku ?? '', name])
-        inBox.set(key, { sku, name, quantity: (inBox.get(key)?.quantity ?? 0n) + BigInt(quantity) })
+      const inBox = new Map<string, Omit<IssuedProduct, 'boxesByQuantity'> & { quantity: bigint }>()
+      for (const { brandId, sku, name, quantity } of active.items) {
+        const key = brandId && sku ? JSON.stringify(['catalog', brandId, sku])
+          : JSON.stringify([sku ?? '', name])
+        inBox.set(key, { brandId, sku, name, quantity: (inBox.get(key)?.quantity ?? 0n) + BigInt(quantity) })
       }
-      for (const [key, { sku, name, quantity }] of inBox) {
-        const product: IssuedProduct = products.get(key) ?? { sku, name, boxesByQuantity: new Map() }
+      for (const [key, { brandId, sku, name, quantity }] of inBox) {
+        const product: IssuedProduct = products.get(key) ?? { brandId, sku, name, boxesByQuantity: new Map() }
         const sds = product.boxesByQuantity.get(quantity) ?? []
         sds.push(active.sd)
         product.boxesByQuantity.set(quantity, sds)
@@ -50,11 +52,11 @@ export function issuedShipmentBatches(document: Pick<ShipmentDocument, 'boxes' |
       }
     }
     if (!products.size) return []
-    const rows = [...products].map(([key, { sku, name, boxesByQuantity }]) => {
+    const rows = [...products].map(([key, { brandId, sku, name, boxesByQuantity }]) => {
       const packs = [...boxesByQuantity].map(([perBox, sds]) => ({
         perBox, quantity: perBox * BigInt(sds.length), boxCount: sds.length, sdLabel: issuedSdLabel(sds),
       }))
-      return { key, sku, name, packs, quantity: packs.reduce((sum, pack) => sum + pack.quantity, 0n) }
+      return { key, brandId, sku, name, packs, quantity: packs.reduce((sum, pack) => sum + pack.quantity, 0n) }
     })
     return [{ id: entry.id, number: index + 1, factory: entry.factory, rows }]
   })

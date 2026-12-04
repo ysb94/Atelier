@@ -1,5 +1,6 @@
 import { diagnosticOperation } from '@/lib/diagnostics'
 import { tracedQuery } from '@/lib/diagnostics/workflow-trace'
+import { CHINA_PURCHASE_PREVIEW_AVAILABLE } from '@/lib/workspace/china-shipment-preview-navigation'
 import { getSupabase } from './client'
 
 export type DraftTeamValues = {
@@ -52,7 +53,7 @@ export async function saveDraftTeamWork<S extends DraftTeamSection>(
   styleNumbers?: DraftOrderNumbers, orderAction?: DraftOrderAction,
 ) {
   const sendToChina = orderAction === 'confirm-and-send-china'
-  if (sendToChina && (!import.meta.env.DEV || section !== 'md-quantity' || !confirmed || !styleNumbers)) {
+  if (sendToChina && (!CHINA_PURCHASE_PREVIEW_AVAILABLE || section !== 'md-quantity' || !confirmed || !styleNumbers)) {
     throw new Error('확정 및 전송에 필요한 발주 정보를 확인해 주세요.')
   }
   return diagnosticOperation('app', sendToChina ? 'confirm-and-send-china-purchase-order' : 'save-draft-team-work', trace => trace.run('save', async context => {

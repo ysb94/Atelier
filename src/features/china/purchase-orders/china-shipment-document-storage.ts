@@ -1,13 +1,14 @@
 import { diagnosticOperation, tracedQuery, type DiagnosticContext } from '@/lib/diagnostics/workflow-trace'
 import { getSupabase } from '@/lib/supabase/client'
 import {
-  applyShipmentDocumentAction, createShipmentDocument,
+  applyShipmentDocumentAction, compactLegacyShipmentLabelImages, createShipmentDocument, isLegacyExampleShipmentDocument,
   type ShipmentDocument, type ShipmentDocumentAction, type ShipmentStorageScope,
 } from './china-shipment-documents'
 
 const DATABASE = 'atelier-china-shipment-documents'
 const STORE = 'documents'
 const SCOPE_INDEX = 'scope'
+const MAX_SHIPMENT_DOCUMENT_BYTES = 32 * 1024 * 1024
 
 type StoredShipment = ShipmentStorageScope & { fileId: string; document: ShipmentDocument }
 type ShipmentListFields = Pick<ShipmentDocument,
@@ -83,6 +84,22 @@ function serializeDocument(document: ShipmentDocument): string {
   })
 }
 
+function exceedsDocumentLimit(json: string) {
+  const bytes = new TextEncoder().encode(json).byteLength
+  if (bytes > MAX_SHIPMENT_DOCUMENT_BYTES) return true
+  if (bytes * 2 <= MAX_SHIPMENT_DOCUMENT_BYTES) return false
+  // PostgreSQL jsonb::text adds a space after each structural colon and comma.
+  let size = bytes
+  let quoted = false
+  for (let index = 0; index < json.length; index += 1) {
+    const char = json[index]
+    if (quoted && char === '\\') index += 1
+    else if (char === '"') quoted = !quoted
+    else if (!quoted && (char === ':' || char === ',') && ++size > MAX_SHIPMENT_DOCUMENT_BYTES) return true
+  }
+  return false
+}
+
 function invalidResponse(): Error {
   return new Error('서버에서 납품서 응답을 확인하지 못했습니다. 다시 조회해 주세요.')
 }
@@ -136,8 +153,12 @@ async function getRemote(scope: ShipmentStorageScope, fileId: string, context: D
 }
 
 async function saveRemote(scope: ShipmentStorageScope, document: ShipmentDocument, expectedRevision: number, context: DiagnosticContext) {
+  const payload = serializeDocument(document)
+  if (exceedsDocumentLimit(payload)) {
+    throw new Error('납품서 저장 크기가 32 MiB를 넘었습니다. 이번 발행은 상품 사진 용량을 줄이거나 새 출고 파일에서 나눠 진행해 주세요.')
+  }
   const data = await shipmentRpc(scope, 'save_china_shipment_document', {
-    p_file_id: document.fileId, p_expected_revision: expectedRevision, p_document: JSON.parse(serializeDocument(document)),
+    p_file_id: document.fileId, p_expected_revision: expectedRevision, p_document: JSON.parse(payload),
   }, context)
   const saved = decodeDocument(data, document.fileId)
   if (saved.revision !== document.revision) throw invalidResponse()
@@ -168,9 +189,12 @@ async function removeImportedLegacy(key: ReturnType<typeof shipmentKey>, confirm
 }
 
 async function importLegacy(scope: ShipmentStorageScope, legacy: StoredShipment, server: ShipmentDocument | undefined, context: DiagnosticContext) {
+  if (await isLegacyExampleShipmentDocument(legacy.document)) return server ?? legacy.document
+  const original = serializeDocument(legacy.document)
+  const candidate = exceedsDocumentLimit(original) ? compactLegacyShipmentLabelImages(legacy.document) : legacy.document
   if (!server) {
     try {
-      server = await saveRemote(scope, legacy.document, 0, context)
+      server = await saveRemote(scope, candidate, 0, context)
     } catch (error) {
       if (!(error instanceof ShipmentRevisionConflictError)) throw error
       server = await getRemote(scope, legacy.fileId, context)
@@ -178,8 +202,8 @@ async function importLegacy(scope: ShipmentStorageScope, legacy: StoredShipment,
     }
   }
   const confirmed = serializeDocument(server)
-  if (confirmed === serializeDocument(legacy.document)) {
-    await removeImportedLegacy(shipmentKey(scope, legacy.fileId), confirmed).catch(() => undefined)
+  if (confirmed === (candidate === legacy.document ? original : serializeDocument(candidate))) {
+    await removeImportedLegacy(shipmentKey(scope, legacy.fileId), original).catch(() => undefined)
   }
   return server
 }
@@ -237,6 +261,7 @@ export async function commitShipmentDocument(
     const next = applyShipmentDocumentAction(persisted ?? createShipmentDocument(document), document.draft, action, {
       at: new Date().toISOString(), newId: () => crypto.randomUUID(),
     })
+    if (await isLegacyExampleShipmentDocument(next)) throw new Error('브라우저에 남은 예시 납품서는 읽기와 라벨 재출력만 할 수 있습니다.')
     return trace.run('save_server', context => saveRemote(scope, next, document.revision, context))
   })
   notifyShipmentChange(scope)

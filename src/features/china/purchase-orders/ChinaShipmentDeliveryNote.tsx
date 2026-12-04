@@ -13,12 +13,11 @@ import { chinaShipmentPriceKey, listChinaShipmentUnitPrices, type ChinaShipmentP
 import { ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
 import {
   formatShipmentDeliveryPrice, orderShipmentDeliveryRows, shipmentDeliveryOrderRoundNumbers,
-  shipmentDeliveryQuantityKey, shipmentDeliveryUnallocatedQuantities, type ShipmentDeliverySummary,
+  shipmentDeliveryQuantityKey, shipmentDeliveryUnallocatedQuantities, shipmentKoreaDate, type ShipmentDeliverySummary,
 } from './china-shipment-delivery-summary'
-import { parseShipmentManualUnitPrice, validLabelImageUrl, type ShipmentManualUnitPrices } from './china-shipment-documents'
+import { parseShipmentManualUnitPrice, validLabelImageUrl, type ShipmentDeliveryQuantities, type ShipmentManualUnitPrices } from './china-shipment-documents'
 import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
 import { PURCHASE_OVERDUE_DAYS, purchaseElapsedDays, purchaseShortDate, validPurchaseShippingDate, type ChinaPurchaseBrand } from './china-purchase-model'
-import { purchasePreviewDate } from './china-purchase-preview-state'
 import './china-purchase-orders.css'
 import './china-shipment-delivery-note.css'
 
@@ -78,13 +77,13 @@ export function ChinaShipmentDeliveryNote({
   shippedOn: string
   summary: ShipmentDeliverySummary
   brands: readonly ChinaPurchaseBrand[]
-  initialDeliveryQuantities: Readonly<Record<string, string>>
+  initialDeliveryQuantities: ShipmentDeliveryQuantities
   initialManualUnitPrices: ShipmentManualUnitPrices
   canEditManualPrices: boolean
   saving: boolean
   saveFeedback?: { message: string; error?: boolean }
-  onSaveManualPrices: (prices: ShipmentManualUnitPrices) => void
-  onBack: (quantities: Readonly<Record<string, string>>, manualPrices: ShipmentManualUnitPrices) => void
+  onSaveManualPrices: (prices: ShipmentManualUnitPrices, quantities: ShipmentDeliveryQuantities) => void
+  onBack: (quantities: ShipmentDeliveryQuantities, manualPrices: ShipmentManualUnitPrices) => void
 }) {
   useRenderWatch('ChinaShipmentDeliveryNote')
   const [deliveryQuantities, setDeliveryQuantities] = useState(initialDeliveryQuantities)
@@ -97,6 +96,7 @@ export function ChinaShipmentDeliveryNote({
     return price === undefined ? [] : [[key, price] as const]
   })), [manualPriceText])
   const hasManualPrices = Object.values(summary).some(group => group.rows.some(row => row.manualPriceKey !== undefined))
+  const hasOrderRounds = Object.values(summary).some(group => group.rows.some(row => row.orderRounds.size > 0))
   const active = useWorkspaceTabActivity()
   const companyBrands = useChinaPurchaseBrands()
   const preview = usePagePreview()
@@ -134,6 +134,7 @@ export function ChinaShipmentDeliveryNote({
   const totalBoxes = summary.issued.boxCount + summary.ready.boxCount
   const totalQuantity = summary.issued.quantity + summary.ready.quantity
   const orderSlots = useMemo(() => shipmentDeliveryOrderRoundNumbers(summary), [summary])
+  const today = shipmentKoreaDate()
   const orderedRows = useMemo(() => ({
     issued: orderShipmentDeliveryRows(summary.issued.rows, companyBrands),
     ready: orderShipmentDeliveryRows(summary.ready.rows, companyBrands),
@@ -152,10 +153,10 @@ export function ChinaShipmentDeliveryNote({
         </div>
       </div>
       <div className="china-delivery-note__save">
-        <Button type="button" size="sm" disabled={!canEditManualPrices || !hasManualPrices || saving}
+        <Button type="button" size="sm" disabled={!canEditManualPrices || (!hasManualPrices && !hasOrderRounds) || saving}
           onClick={() => {
             setSaveAttempted(true)
-            onSaveManualPrices(manualPrices)
+            onSaveManualPrices(manualPrices, deliveryQuantities)
           }}><Save aria-hidden="true" />{saving ? '저장 중' : '저장'}</Button>
         <span>{quantityText.format(summary.issued.boxCount)} BOX 발행 완료</span>
       </div>
@@ -270,7 +271,7 @@ export function ChinaShipmentDeliveryNote({
                     const entered = deliveryQuantities[quantityKey] ?? ''
                     const difference = order && entered ? Number(entered) - order.remaining : undefined
                     const elapsed = order && validPurchaseShippingDate(order.orderedOn)
-                      ? purchaseElapsedDays(order.orderedOn, purchasePreviewDate) : 0
+                      ? purchaseElapsedDays(order.orderedOn, today) : 0
                     return <Fragment key={slot}>
                       <PanelGap />
                       <td {...panelEdges(0, orderWidths.length, 'order')} className="china-delivery-note__date">
@@ -287,6 +288,7 @@ export function ChinaShipmentDeliveryNote({
                         {order && <div className="china-delivery-note__order-entry">
                           <Input className="china-delivery-note__order-input"
                             type="text" inputMode="numeric" pattern="[0-9]*" autoComplete="off"
+                            disabled={!canEditManualPrices || saving}
                             aria-label={`${sku ?? name} ${slot}차 납품수량`}
                             title={`기존 누적 납품수량 ${quantityText.format(order.received)}개`}
                             value={entered}

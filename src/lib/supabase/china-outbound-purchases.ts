@@ -39,6 +39,24 @@ export type ChinaOutboundPurchaseProduct = {
 }
 
 export const chinaOutboundPurchaseProductsPrefix = ['china-outbound-purchase-products'] as const
+export const chinaShipmentPurchaseSourcesPrefix = ['china-shipment-purchase-sources'] as const
+
+export type ChinaShipmentPurchaseSources = {
+  unavailableDispatchCount: number
+  products: readonly (Pick<ChinaOutboundPurchaseProduct, 'id' | 'brandId' | 'sku' | 'brandCode' | 'brandName' | 'name'
+    | 'imageUrl' | 'boxQuantities' | 'factoryIds'> & {
+      rounds: readonly { id: string; number: number; orderedOn: string; orderedQuantity: number }[]
+    })[]
+}
+
+export async function listChinaShipmentPurchaseSources(companyId: string, actorId: string, signal: AbortSignal) {
+  const db = getSupabase()
+  const { data: { session }, error } = await db.auth.getSession()
+  if (error || session?.user.id !== actorId) throw new Error('같은 계정으로 다시 로그인해 주세요.')
+  return diagnosticQuery<ChinaShipmentPurchaseSources>('app', 'list_china_shipment_purchase_sources',
+    db.rpc('list_china_shipment_purchase_sources', { p_company_id: companyId })
+      .setHeader('Authorization', `Bearer ${session.access_token}`).abortSignal(signal))
+}
 
 export function chinaOutboundPurchaseProductsKey(companyId?: string, actorId?: string) {
   return [...chinaOutboundPurchaseProductsPrefix, companyId ?? '', actorId ?? ''] as const

@@ -8,18 +8,18 @@ import { Input, Select } from '@/components/ui/input'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { sharedReadPolicy } from '@/lib/query/shared-read-policy'
 import { chinaOutboundPurchasePhotoKey, chinaOutboundPurchaseProductsKey, getChinaOutboundPurchasePhoto } from '@/lib/supabase/china-outbound-purchases'
-import { formatPurchaseQuantity, purchaseIsOverdue, purchaseOpenQuantity, purchaseShortDate, type ChinaPurchaseBrand, type ChinaPurchaseData } from './china-purchase-model'
+import { productRepresentativeImageMarker, resolveProductRepresentativeUrl } from '@/lib/supabase/product-representative-images'
+import { formatPurchaseQuantity, purchaseIsOverdue, purchaseOpenQuantity, purchaseShortDate, type ChinaPurchaseBrand, type ChinaPurchaseData, type ChinaPurchaseProduct } from './china-purchase-model'
 import { ChinaPurchaseBrandFace, ChinaPurchaseBrandMark } from './ChinaPurchaseBrandMark'
 import { useChinaPurchaseBrands } from './use-china-purchase-brand-logos'
-import { purchasePreviewDate } from './china-purchase-preview-state'
 import { purchaseCatalogMatches } from './china-purchase-factory-filter'
 import { useChinaOutboundCatalog, useChinaOutboundFactories } from './use-china-outbound-catalog'
 import { ChinaShipmentOutputPreviewDialog, type ShipmentOutputMode } from './ChinaShipmentOutputPreviewDialog'
 import { ChinaShipmentIssuedBoxes } from './ChinaShipmentIssuedBoxes'
 import { ChinaShipmentDeliveryNote } from './ChinaShipmentDeliveryNote'
-import { shipmentLineLinks, summarizeShipmentDelivery } from './china-shipment-delivery-summary'
+import { shipmentKoreaDate, shipmentLineLinks, summarizeShipmentDelivery } from './china-shipment-delivery-summary'
 import { commitShipmentDocument } from './china-shipment-document-storage'
-import { SHIPMENT_LABEL_BATCH_LIMIT, getShipmentManualUnitPrices, validLabelImageUrl, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentManualUnitPrices, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
+import { SHIPMENT_LABEL_BATCH_LIMIT, getShipmentDeliveryQuantities, getShipmentManualUnitPrices, validLabelImageUrl, type ShipmentDeliveryQuantities, type ShipmentDocument, type ShipmentDocumentAction, type ShipmentDraftLine, type ShipmentFactory, type ShipmentLabelItem, type ShipmentManualUnitPrices, type ShipmentPack, type ShipmentStorageScope } from './china-shipment-documents'
 import { printShipmentLabels } from './ChinaShipmentLabelPrint'
 import { indexOutputItems, issuedShipmentBatches, outputPage, packingPage, shipmentBoxKey, shipmentPackKey, SHIPMENT_OUTPUT_PAGE_SIZE, SHIPMENT_PACKING_PAGE_SIZE, type ShipmentBoxRef, type ShipmentOutputModel, type ShipmentSdRange } from './china-shipment-output-boxes'
 import './china-purchase-orders.css'
@@ -32,8 +32,22 @@ const maxSafeQuantity = BigInt(Number.MAX_SAFE_INTEGER)
 const labelPhotoWaitMs = 3_000
 type Pack = ShipmentPack
 type Line = ShipmentDraftLine
-type IssueLabelDetails = { factory?: ShipmentFactory; imageUrl?: string; shipmentQuantity: string }
+type IssueLabelDetails = { factory?: ShipmentFactory; brandId?: string; imageUrl?: string; shipmentQuantity: string }
+type IssuePhotoSource = { productId: string; representative?: string; legacyPhoto: boolean }
 const packFields = [['perBox', '박스당 수량'], ['boxCount', '박스수']] as const
+
+async function snapshotRepresentativePhoto(source: string, accountId: string, signal: AbortSignal) {
+  const url = await resolveProductRepresentativeUrl(source, accountId)
+  if (!url || signal.aborted) return undefined
+  const response = await fetch(url, { signal })
+  if (!response.ok) return undefined
+  const image = await response.blob()
+  return new Promise<string | undefined>(resolve => {
+    const reader = new FileReader()
+    reader.onloadend = () => resolve(validLabelImageUrl(reader.result) ? reader.result : undefined)
+    reader.readAsDataURL(image)
+  })
+}
 
 function positiveSafeInteger(value: string) {
   const number = Number(value)
@@ -242,7 +256,7 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const queryClient = useQueryClient()
   const active = useWorkspaceTabActivity()
   const [deliveryNoteOpen, setDeliveryNoteOpen] = useState(false)
-  const [deliveryQuantities, setDeliveryQuantities] = useState<Readonly<Record<string, string>>>({})
+  const [deliveryQuantities, setDeliveryQuantities] = useState(() => getShipmentDeliveryQuantities(document))
   const [manualUnitPrices, setManualUnitPrices] = useState(() => getShipmentManualUnitPrices(document))
   const deliveryNoteButtonId = useId()
   const restoreDeliveryFocus = useRef(false)
@@ -279,20 +293,31 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const brands = useMemo(() => new Map(data.brands.map(brand => [brand.id, brand])), [data.brands])
   const companyBrands = useChinaPurchaseBrands()
   const products = useMemo(() => new Map(data.products.map(product => [product.id, product])), [data.products])
-  const productsByNameAndSku = useMemo(() => new Map(data.products.map(product => [JSON.stringify([product.sku, product.name]), product])), [data.products])
+  const issuedProducts = useMemo(() => {
+    const byBrand = new Map<string, ChinaPurchaseProduct | null>()
+    const byName = new Map<string, ChinaPurchaseProduct | null>()
+    for (const product of data.products) {
+      const brandKey = JSON.stringify([product.brandId, product.sku])
+      const nameKey = JSON.stringify([product.sku, product.name])
+      byBrand.set(brandKey, byBrand.has(brandKey) ? null : product)
+      byName.set(nameKey, byName.has(nameKey) ? null : product)
+    }
+    return { byBrand, byName }
+  }, [data.products])
   const issuedBatches = useMemo(() => issuedShipmentBatches(currentDocument), [currentDocument])
   const locked = busy || printing || Boolean(currentDocument.finalizedAt)
+  const today = shipmentKoreaDate()
   const orders = useMemo(() => data.products.flatMap(product => {
     let remaining = 0
     let overdue = 0
     for (const round of product.rounds) {
       const quantity = purchaseOpenQuantity(round)
       remaining += quantity
-      if (purchaseIsOverdue(round, purchasePreviewDate)) overdue += quantity
+      if (purchaseIsOverdue(round, today)) overdue += quantity
     }
     if (!remaining) return []
     return [{ product, remaining, overdue, isNew: product.rounds.some(round => round.number === 1 && round.source === 'planning') }]
-  }), [data.products])
+  }), [data.products, today])
   const query = search.trim().toLocaleLowerCase()
   const visible = orders.filter(({ product }) => (brand === 'all' || product.brandId === brand)
     && (!factoryFilter || product.factoryIds?.includes(factoryFilter))
@@ -338,12 +363,16 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
   const issueDetails = new Map<string, IssueLabelDetails>()
   const issueFactoryOptions = new Map<string, ShipmentFactory[]>()
   const issueFactoryMessages = new Map<string, string>()
-  const issuePhotoIds = new Map<string, string>()
+  const issuePhotos = new Map<string, IssuePhotoSource>()
   let factoryRequired = false
   let factoryDirectoryMismatch = false
   for (const { line, product } of readyItems) {
     if (!issueLines.has(line.productId)) continue
     const details: IssueLabelDetails = { shipmentQuantity: BigInt(line.quantity).toString() }
+    if (product) {
+      details.brandId = product.brandId
+      if (validLabelImageUrl(product.imageUrl)) details.imageUrl = product.imageUrl
+    }
     if (product && usesCatalog && !factoryQueryError && !factoryQueryPending) {
       const matches = catalogMatches.get(product.id)
       const factoryIds = new Set(matches?.flatMap(match => match.factoryIds ?? []))
@@ -355,7 +384,10 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
       const match = matches?.length === 1 ? matches[0] : undefined
       const imageUrl = [match?.imageUrl, product.imageUrl].find(validLabelImageUrl)
       if (imageUrl) details.imageUrl = imageUrl
-      else if (match?.photoAvailable) issuePhotoIds.set(line.productId, match.id)
+      const representative = productRepresentativeImageMarker(match?.representativeImagePath) ?? undefined
+      if (match && (representative || (!imageUrl && match.photoAvailable))) {
+        issuePhotos.set(line.productId, { productId: match.id, representative, legacyPhoto: Boolean(match.photoAvailable && !imageUrl) })
+      }
       if (!matches) issueFactoryMessages.set(line.productId, 'ALL PRODUCT에서 일치하는 상품을 찾지 못했습니다. 예시 품목은 생산공장 없이 발행됩니다.')
       else if (factoryIds.size !== options.length) {
         issueFactoryMessages.set(line.productId, '등록된 생산공장을 확인하지 못했습니다. 다시 조회해 주세요.')
@@ -428,16 +460,19 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     void outboundFactories.refetch()
   }
 
-  async function persist(action: ShipmentDocumentAction, unitPrices: ShipmentManualUnitPrices = manualUnitPrices): Promise<ShipmentDocument | null> {
+  async function persist(action: ShipmentDocumentAction, unitPrices: ShipmentManualUnitPrices = manualUnitPrices,
+    quantities?: ShipmentDeliveryQuantities): Promise<ShipmentDocument | null> {
     if (commitLock.current) return null
     commitLock.current = true
     setBusy(true)
     setFeedback(undefined)
     try {
       const saved = await commitShipmentDocument(storageScope, {
-        ...currentDocument, draft: { lines, merges: outputModel.validMerges, manualUnitPrices: unitPrices },
+        ...currentDocument, draft: { lines, merges: outputModel.validMerges, manualUnitPrices: unitPrices,
+          deliveryQuantities: quantities ?? currentDocument.draft.deliveryQuantities },
       }, action)
       setCurrentDocument(saved)
+      if (quantities || action.type === 'finalize') setDeliveryQuantities(getShipmentDeliveryQuantities(saved))
       setManualUnitPrices(getShipmentManualUnitPrices(saved))
       setLines(saved.draft.lines)
       setMerges(saved.draft.merges)
@@ -459,20 +494,24 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     const existingIds = new Set(currentDocument.boxes.map(box => box.id))
     setPrinting(true)
     try {
-      if (issuePhotoIds.size) {
+      if (issuePhotos.size) {
         const available = new Map<string, string>()
-        const photos = Promise.allSettled([...issuePhotoIds].map(async ([lineId, productId]) => {
-          const imageUrl = await queryClient.fetchQuery({
-            ...sharedReadPolicy,
-            queryKey: chinaOutboundPurchasePhotoKey(companyId, accountId, productId),
+        const controller = new AbortController()
+        const photos = Promise.allSettled([...issuePhotos].map(async ([lineId, { productId, representative, legacyPhoto }]) => {
+          const preferred = representative ? await snapshotRepresentativePhoto(representative, accountId, controller.signal).catch(() => undefined) : undefined
+          if (controller.signal.aborted) return
+          const imageUrl = preferred ?? (legacyPhoto ? await queryClient.fetchQuery({
+            ...sharedReadPolicy, queryKey: chinaOutboundPurchasePhotoKey(companyId, accountId, productId),
             queryFn: ({ signal }) => getChinaOutboundPurchasePhoto(productId, signal),
-          })
+          }) : undefined)
+          if (controller.signal.aborted) return
           if (validLabelImageUrl(imageUrl)) available.set(lineId, imageUrl)
         }))
         let timer: ReturnType<typeof setTimeout> | undefined
         const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, labelPhotoWaitMs) })
         await Promise.race([photos, deadline])
         clearTimeout(timer)
+        controller.abort()
         for (const [lineId, imageUrl] of available) {
           const details = issueDetails.get(lineId)
           if (details) issueDetails.set(lineId, { ...details, imageUrl })
@@ -652,13 +691,15 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
                 {batch.number}차 출력{batch.factory && ` · ${batch.factory.name}`}
               </th></tr>
               {batch.rows.map(row => {
-                const product = productsByNameAndSku.get(row.key)
+                const product = row.brandId ? issuedProducts.byBrand.get(JSON.stringify([row.brandId, row.sku]))
+                  : issuedProducts.byName.get(JSON.stringify([row.sku, row.name]))
+                const issuedBrandId = row.brandId ?? product?.brandId
                 const rowSpan = row.packs.length
                 return <Fragment key={row.key}>
                   {row.packs.map((pack, index) => <tr key={pack.perBox.toString()} className="shipment-file-issued-row">
                     {index === 0 && <>
                       <td rowSpan={rowSpan}><Lock className="shipment-file-issued-lock" aria-hidden="true" /></td>
-                      <td rowSpan={rowSpan}>{product && <ChinaPurchaseBrandMark brand={brands.get(product.brandId)} companyBrand={companyBrands.get(product.brandId)} />}</td>
+                      <td rowSpan={rowSpan}>{issuedBrandId && <ChinaPurchaseBrandMark brand={brands.get(issuedBrandId)} companyBrand={companyBrands.get(issuedBrandId)} />}</td>
                       <td rowSpan={rowSpan}>{row.sku && <ProductPhoto sku={row.sku} imageUrl={product?.imageUrl} />}</td>
                       <th scope="row" rowSpan={rowSpan} className="shipment-file-name">{row.name}</th>
                       <td rowSpan={rowSpan} className="shipment-file-divider">{row.quantity.toLocaleString('ko-KR')}</td>
@@ -792,10 +833,10 @@ export function ChinaShipmentFilePreview({ shipmentRegion, shippedOn, createdOn,
     </WorkspaceTabOverlay>}
     </section>
     {deliveryNoteOpen && <ChinaShipmentDeliveryNote shipmentRegion={shipmentRegion} shippedOn={shippedOn} brands={data.brands}
-      summary={summarizeShipmentDelivery({ document: { boxes: currentDocument.boxes, draft: { lines, merges } }, data, outputItems, outputModel })}
+      summary={summarizeShipmentDelivery({ document: { boxes: currentDocument.boxes, history: currentDocument.history, draft: { lines, merges } }, data, outputItems, outputModel })}
       initialDeliveryQuantities={deliveryQuantities}
       initialManualUnitPrices={manualUnitPrices} canEditManualPrices={!currentDocument.finalizedAt} saving={busy || printing}
-      saveFeedback={feedback} onSaveManualPrices={prices => { void persist({ type: 'save' }, prices) }}
+      saveFeedback={feedback} onSaveManualPrices={(prices, quantities) => { void persist({ type: 'save' }, prices, quantities) }}
       onBack={(quantities, prices) => {
         setDeliveryQuantities(quantities)
         setManualUnitPrices(prices)

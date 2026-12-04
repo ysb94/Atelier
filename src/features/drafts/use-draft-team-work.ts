@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
-import { chinaOutboundPurchaseProductsPrefix } from '@/lib/supabase/china-outbound-purchases'
+import { chinaOutboundPurchaseProductsPrefix, chinaShipmentPurchaseSourcesPrefix } from '@/lib/supabase/china-outbound-purchases'
 import {
   listDraftTeamWork, saveDraftTeamWork, type DraftOrderAction, type DraftOrderNumbers, type DraftTeamRecord, type DraftTeamSection, type DraftTeamValues,
 } from '@/lib/supabase/draft-team-work'
@@ -13,7 +13,7 @@ export type DraftTeamWork = {
   save: <S extends DraftTeamSection>(section: S, value: DraftTeamValues[S], confirmed: boolean, revision: string | null, styleNumbers?: DraftOrderNumbers, orderAction?: DraftOrderAction) => Promise<string>
 }
 
-export function useDraftTeamWork(actorId: string | undefined, drafts: readonly { id: string; brandId?: string | null }[], enabled = true) {
+export function useDraftTeamWork(actorId: string | undefined, drafts: readonly { id: string; companyId?: string; brandId?: string | null }[], enabled = true) {
   const active = useWorkspaceTabActivity()
   const client = useQueryClient()
   const ids = useMemo(() => drafts.map(draft => draft.id).sort(), [drafts])
@@ -49,8 +49,9 @@ export function useDraftTeamWork(actorId: string | undefined, drafts: readonly {
             ...(current ?? []).filter(item => item.draft_id !== draftId || item.section !== section), row,
           ])
           void client.invalidateQueries({ queryKey: ['draft-team-work', actorId], refetchType: 'none' })
+          const draft = styleNumbers || sendToChina ? drafts.find(item => item.id === draftId) : undefined
           if (styleNumbers) {
-            const brandId = drafts.find(draft => draft.id === draftId)?.brandId
+            const brandId = draft?.brandId
             if (brandId) void client.invalidateQueries({ predicate: ({ queryKey: [kind, scope, brands] }) =>
               (kind === 'styles' || kind === 'styles-page' || kind === 'styles-sorted') &&
               (scope === brandId || (scope === 'company' && Array.isArray(brands) && brands.includes(brandId))),
@@ -61,6 +62,9 @@ export function useDraftTeamWork(actorId: string | undefined, drafts: readonly {
             void client.invalidateQueries({
               queryKey: chinaOutboundPurchaseProductsPrefix,
               predicate: ({ queryKey }) => queryKey[2] === actorId,
+            })
+            if (draft?.companyId && actorId) void client.invalidateQueries({
+              queryKey: [...chinaShipmentPurchaseSourcesPrefix, draft.companyId, actorId], exact: true,
             })
           }
           return row.revision

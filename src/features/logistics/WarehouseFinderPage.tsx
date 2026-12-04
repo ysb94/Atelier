@@ -229,11 +229,20 @@ export function WarehouseFinderPage() {
 
   const items = searchQuery.data?.items ?? emptyList<WarehouseFinderCard>()
   const inboundItems = inboundQuery.data ?? emptyList<WarehouseFinderCard>()
-  const photoIds = useMemo(() => [
-    ...items.map(item => item.styleId), ...inboundItems.map(item => item.styleId), imageItem?.styleId ?? null,
-  ], [items, inboundItems, imageItem])
-  const photos = useLogisticsProductPhotos(brand.id, 'id', photoIds, brand.companyId)
-  const photoFor = (item: WarehouseFinderCard) => item.styleId ? photos.matches?.get(item.styleId) : undefined
+  const searchPhotoIds = useMemo(() => new Set(items.map(item => item.styleId)), [items])
+  const searchPhotoKeys = useMemo(() => [...searchPhotoIds], [searchPhotoIds])
+  const extraInboundPhotoKeys = useMemo(
+    () => inboundItems.map(item => item.styleId).filter(id => !searchPhotoIds.has(id)),
+    [inboundItems, searchPhotoIds],
+  )
+  const searchPhotos = useLogisticsProductPhotos(brand.id, 'id', searchPhotoKeys, brand.companyId)
+  const inboundPhotos = useLogisticsProductPhotos(brand.id, 'id', extraInboundPhotoKeys, brand.companyId)
+  function photoProps(item: WarehouseFinderCard) {
+    const id = item.styleId
+    if (!id) return { productPending: false }
+    const photos = searchPhotoIds.has(id) ? searchPhotos : inboundPhotos
+    return { product: photos.matches?.get(id), productPending: photos.pending }
+  }
   const modeHistory = useMemo(
     () => warehouseFinderHistoryForMode(history, mode),
     [history, mode],
@@ -448,8 +457,7 @@ export function WarehouseFinderPage() {
           <FinderCard
             key={item.positionId}
             item={item}
-            product={photoFor(item)}
-            productPending={Boolean(item.styleId) && photos.pending}
+            {...photoProps(item)}
             onLocationClick={setLocationBase}
             onImageClick={setImageItem}
           />
@@ -482,8 +490,7 @@ export function WarehouseFinderPage() {
                   <FinderCard
                     key={item.positionId}
                     item={item}
-                    product={photoFor(item)}
-                    productPending={Boolean(item.styleId) && photos.pending}
+                    {...photoProps(item)}
                     onLocationClick={() => undefined}
                     onImageClick={setImageItem}
                   />
@@ -510,8 +517,7 @@ export function WarehouseFinderPage() {
                 </Button>
               </div>
               <div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30">
-                <LogisticsProductPhoto styleNo={imageItem.styleNo} product={photoFor(imageItem)}
-                  productPending={Boolean(imageItem.styleId) && photos.pending} alt="" fit="contain" />
+                <LogisticsProductPhoto styleNo={imageItem.styleNo} {...photoProps(imageItem)} alt="" fit="contain" />
               </div>
             </div>
           </div>

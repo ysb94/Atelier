@@ -2,6 +2,80 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { build } from 'vite'
 import { fileURLToPath } from 'node:url'
+import { tsImport } from 'tsx/esm/api'
+
+const tsOptions = { parentURL: import.meta.url, tsconfig: fileURLToPath(new URL('../tsconfig.app.json', import.meta.url)) }
+const model = await tsImport('../src/features/china/purchase-orders/china-shipment-documents.ts', tsOptions)
+const { summarizeShipmentDelivery, shipmentDeliveryQuantityKey, shipmentKoreaDate } = await tsImport('../src/features/china/purchase-orders/china-shipment-delivery-summary.ts', tsOptions)
+const { indexOutputItems, issuedShipmentBatches } = await tsImport('../src/features/china/purchase-orders/china-shipment-output-boxes.ts', tsOptions)
+const { purchaseElapsedDays, purchaseIsOverdue } = await tsImport('../src/features/china/purchase-orders/china-purchase-model.ts', tsOptions)
+
+const roundAtBoundary = { orderedOn: '2026-10-04', orderedQuantity: 10, receipts: [] }
+const beforeMidnight = shipmentKoreaDate(new Date('2026-12-03T14:59:59Z'))
+const afterMidnight = shipmentKoreaDate(new Date('2026-12-03T15:00:00Z'))
+assert.deepEqual([beforeMidnight, afterMidnight], ['2026-12-03', '2026-12-04'])
+assert.deepEqual([beforeMidnight, afterMidnight].map(today => purchaseElapsedDays(roundAtBoundary.orderedOn, today)), [60, 61])
+assert.deepEqual([beforeMidnight, afterMidnight].map(today => purchaseIsOverdue(roundAtBoundary, today)), [false, true])
+
+{
+  const { createShipmentDocument, applyShipmentDocumentAction, getShipmentDeliveryQuantities, shipmentLabelImage, shipmentLabelImages,
+    compactLegacyShipmentLabelImages } = model
+  const start = createShipmentDocument({ fileId: crypto.randomUUID(), shipmentRegion: '광저우', shippedOn: '2026-12-04', createdOn: '2026-12-04' })
+  const action = (doc, edit, draft = doc.draft) => applyShipmentDocumentAction(doc, draft, edit,
+    { at: '2026-12-04T06:20:00.000Z', newId: () => crypto.randomUUID() })
+  const products = [{ id: 'a', brandId: 'first', sku: 'M1234', name: 'Sample', rounds: [] },
+    { id: 'b', brandId: 'second', sku: 'M1234', name: 'Sample', rounds: [] }]
+  const key = shipmentDeliveryQuantityKey(JSON.stringify(['first', 'M1234']), 1)
+  const inline = 'data:image/png;base64,' + 'A'.repeat(20_480)
+  const lines = products.map(({ id }) => ({ productId: id, quantity: '500', perBox: '1', boxCount: '500' }))
+  const saved = action(start, { type: 'save' }, { lines, merges: [], deliveryQuantities: { [key]: '0012' } })
+  assert.deepEqual(getShipmentDeliveryQuantities(saved), { [key]: '12' })
+  assert.throws(() => action(saved, { type: 'save' }, { ...saved.draft, deliveryQuantities: { [key]: '-5' } }), /차수별 납품수량/)
+  assert.deepEqual(getShipmentDeliveryQuantities(action(saved, { type: 'save' }, { ...saved.draft, deliveryQuantities: { [key]: '' } })), {})
+  const boxes = products.flatMap(({ id, brandId, sku, name }) => Array.from({ length: 500 }, () => [{
+    lineId: id, brandId, sku, name, quantity: 1, imageUrl: inline,
+  }]))
+  const issued = action(saved, { type: 'issue', consumeLineIds: ['a', 'b'], boxes })
+  const json = JSON.stringify(issued)
+  assert.ok(Buffer.byteLength(json) < 640_000)
+  assert.equal(json.split(inline).length - 1, 1)
+  assert.equal(issued.boxes[999].sd, 1000)
+  assert.equal(shipmentLabelImage(issued.boxes[999].items[0], shipmentLabelImages(issued.history)), inline)
+  const corrected = action(issued, { type: 'correct', sd: 501, items: [{ ...issued.boxes[500].items[0], quantity: 2 }], sourceItemIndexes: [0] })
+  const item = corrected.boxes[500].items[0]
+  assert.equal(item.brandId, 'second')
+  assert.equal(shipmentLabelImage(item, shipmentLabelImages(corrected.history)), inline)
+  const confirmed = action(corrected, { type: 'confirm' })
+  const finalized = action(confirmed, { type: 'finalize' })
+  assert.deepEqual(finalized.draft, { lines: [], merges: [] })
+  assert.deepEqual(getShipmentDeliveryQuantities(finalized), { [key]: '12' })
+  assert.deepEqual(getShipmentDeliveryQuantities(action(finalized, { type: 'reprint', sds: [501] })), { [key]: '12' })
+  const summarize = document => summarizeShipmentDelivery({ document, data: { products }, outputItems: [], outputModel: indexOutputItems([], []) })
+  assert.deepEqual(summarize(confirmed).issued.rows.map(({ brandId, quantity, imageUrl }) => [brandId, quantity, imageUrl]), [
+    ['first', 500n, inline], ['second', 501n, inline],
+  ])
+  assert.deepEqual(issuedShipmentBatches(confirmed)[0].rows.map(({ brandId, quantity }) => [brandId, quantity]), [
+    ['first', 500n], ['second', 501n],
+  ])
+  const oldBoxes = issued.boxes.map(box => ({ ...box, items: box.items.map(({ imageRef, brandId, ...product }) => ({ ...product, imageUrl: inline })) }))
+  const { labelImages, ...oldIssue } = issued.history[0]
+  const legacy = { ...issued, boxes: oldBoxes, history: [{ ...oldIssue, after: oldBoxes }] }
+  assert.ok(Buffer.byteLength(JSON.stringify(legacy)) > 32 * 1024 * 1024)
+  const compacted = compactLegacyShipmentLabelImages(legacy)
+  assert.ok(Buffer.byteLength(JSON.stringify(compacted)) < 640_000)
+  assert.equal(shipmentLabelImage(compacted.boxes[999].items[0], shipmentLabelImages(compacted.history)), inline)
+  assert.equal(summarize(compacted).issued.rows.length, 1_000)
+  const sampleItem = { sku: 'M0522', name: '미니 리본포켓백팩 [포그그린]', quantity: 1 }
+  const sampleBox = { id: 'sample-box', sd: 1, items: [sampleItem], issuedAt: '2026-12-04T06:20:00.000Z' }
+  assert.equal(await model.isLegacyExampleShipmentDocument({ ...start, boxes: [sampleBox] }), true)
+  assert.equal(await model.isLegacyExampleShipmentDocument({ ...start,
+    boxes: [{ ...sampleBox, items: [{ ...sampleItem, brandId: crypto.randomUUID() }] }],
+  }), false)
+  assert.equal(await model.isLegacyExampleShipmentDocument({ ...start,
+    boxes: [{ ...sampleBox, items: [{ ...sampleItem, name: '실제 다른 상품' }] }],
+  }), false)
+  console.log(`shipment documents: 1,000 labels at ${Buffer.byteLength(json)} bytes, exact image/brand and SD, ambiguous legacy rows isolated, saved quantities through finalization`)
+}
 
 const statePath = fileURLToPath(new URL('../src/features/china/purchase-orders/china-shipment-documents.ts', import.meta.url)).replaceAll('\\', '/')
 const storagePath = fileURLToPath(new URL('../src/features/china/purchase-orders/china-shipment-document-storage.ts', import.meta.url)).replaceAll('\\', '/')
@@ -70,7 +144,9 @@ const output = await build({
   }],
   build: { write: false, lib: { entry: 'shipment-document-fixture', formats: ['es'], fileName: 'fixture' } },
 })
-const bundle = (Array.isArray(output) ? output[0] : output).output.find(entry => entry.type === 'chunk').code
+const chunks = (Array.isArray(output) ? output[0] : output).output.filter(entry => entry.type === 'chunk')
+const bundle = chunks.find(entry => entry.isEntry).code
+const chunksByUrl = new Map(chunks.map(entry => ['/' + entry.fileName, entry.code]))
 assert.ok(bundle.includes('/rpc/'), 'The fixture must mock Supabase before starting the browser')
 const origin = 'https://shipment-document.test'
 const browser = await chromium.launch({
@@ -99,7 +175,8 @@ try {
       const request = route.request()
       const url = request.url()
       if (url === origin + '/') return route.fulfill({ contentType: 'text/html', body: `<script>window.accountId = ${JSON.stringify(scope.accountId)}</script><script type="module" src="/fixture.js"></script>` })
-      if (url === origin + '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle })
+      const code = url.startsWith(origin + '/') ? chunksByUrl.get(new URL(url).pathname) : undefined
+      if (code) return route.fulfill({ contentType: 'text/javascript', body: code })
       const rpc = url.slice((origin + '/rpc/').length)
       if (url.startsWith(origin + '/rpc/') && [getRpc, listRpc, saveRpc].includes(rpc)) {
         const accountId = request.headers().authorization?.replace('Bearer ', '')
@@ -470,6 +547,24 @@ try {
   assert.equal(recovered.revision, latest.revision + 1)
   assert.equal(recovered.history.length, latest.history.length + 1)
   assert.deepEqual(recovered.boxes, latest.boxes)
+  const exampleDraft = { ...legacy, fileId: crypto.randomUUID(), draft: { merges: [], lines: [
+    { productId: 'draft-line', catalogProductId: 'mas-0522', quantity: '1', perBox: '1', boxCount: '1' },
+  ] } }
+  const exampleLabels = { ...legacy, fileId: crypto.randomUUID(), draft: { merges: [], lines: [] }, boxes: [
+    { id: 'example-sd', sd: 1, items: [{ sku: 'M0522', name: '미니 리본포켓백팩 [포그그린]', quantity: 1 }], issuedAt: legacy.updatedAt },
+  ] }
+  await putLegacy(exampleDraft)
+  await putLegacy(exampleLabels)
+  for (const example of [exampleDraft, exampleLabels]) {
+    assert.deepEqual(await get(first, example.fileId), example)
+    assert.equal(await get(remote, example.fileId), undefined)
+    assert.ok((await list(first)).some(row => row.fileId === example.fileId && row.boxCount === example.boxes.length))
+    assert.equal(documents.has(ownedKey(scope, example.fileId)), false)
+    assert.deepEqual(await first.evaluate(({ scope, fileId }) => window.legacyShipment(scope, fileId).then(row => row.document),
+      { scope, fileId: example.fileId }), example)
+  }
+  await assert.rejects(first.evaluate(({ scope, exampleDraft }) =>
+    fixture.commitShipmentDocument(scope, { ...exampleDraft, revision: 0 }, { type: 'save' }), { scope, exampleDraft }), /예시 납품서/)
   await remote.evaluate(() => { Object.defineProperty(window, 'indexedDB', { value: undefined }) })
   assert.deepEqual(await get(remote, details.fileId), recovered)
   assert.ok((await list(remote)).some(row => row.fileId === recovered.fileId && row.boxCount === 2))
@@ -477,7 +572,7 @@ try {
   assert.deepEqual(await list(remote), (await list(remote)))
   assert.deepEqual(calls.slice(savesBeforeCleanRead).map(call => call.rpc), [listRpc, listRpc])
   assert.deepEqual(requests, [])
-  console.log('shipment documents: lifecycle, label totals, cross-device reads and atomic revisions, scoped notifications, legacy import, BigInt, fail-closed writes and reload passed')
+  console.log('shipment documents: lifecycle, cross-device and atomic revisions, scoped notifications, example documents stay local, normal legacy import, BigInt, and reload passed')
 } finally {
   await browser.close()
 }

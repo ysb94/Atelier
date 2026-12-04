@@ -3,6 +3,7 @@ import { useDraftLoading } from './DraftLoading'
 import { useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
+import { CHINA_PURCHASE_PREVIEW_AVAILABLE } from '@/lib/workspace/china-shipment-preview-navigation'
 import { Button } from '@/components/ui/button'
 import { Input, Select } from '@/components/ui/input'
 import { RELEASE_MD_ID } from '@/lib/company/release-access'
@@ -202,7 +203,7 @@ export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, pr
   const savedOptions = teamWork.records?.get('md-options')?.payload
   const hasSavedStyleCode = savedOptions && 'styleCode' in savedOptions && Boolean(savedOptions.styleCode)
   const { arrival } = quantity.value
-  const sendToChina = import.meta.env.DEV && chinaTeamOrder
+  const sendToChina = CHINA_PURCHASE_PREVIEW_AVAILABLE && chinaTeamOrder
   const canSendToChina = Boolean(actorId && profile?.status === 'active' && actorId === profile.id
     && actorId === session?.user.id && !isPreviewProfile(profile) && !readOnly)
 
@@ -440,7 +441,7 @@ export function DraftMdTeamCell({ draft, readOnly, hidden, actorId, teamWork, pr
           || (sendToChina && (!canSendToChina || !tabActive))}
         onReload={sendToChina ? teamWork.reload : undefined}
         onBack={() => setConfirmingQuantity(false)} onConfirm={styleNumbers => void acceptOrderConfirmation(styleNumbers)} />}
-      {managingOptions && (
+      {managingOptions && !hidden && (
         <DraftMdOptionDialog label={DRAFT_MD_OPTION_LABELS[managingOptions]} options={catalog.lists[managingOptions]}
           onChange={items => updateOptionCatalog(managingOptions, items)} onClose={() => setManagingOptions(null)} />
       )}

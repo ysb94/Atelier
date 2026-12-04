@@ -1,4 +1,4 @@
-import { Activity, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Plus } from 'lucide-react'
@@ -469,18 +469,21 @@ function CompanyDraftsContent() {
     [showingCompleted, visible, workAccess.access])
   const specDocumentTemporarySources = useDraftSpecDocumentTemporary(profileId, editableVisible)
   const searchIndex = useMemo(() => {
-    const byDraft = new Map(visible.map(draft => [draft.id, [draft.nameKo, draft.nameEn, draft.draftNo,
-      draft.draftNo.replaceAll('-', ''),
-    ].map(normalizeDraftSearch)]))
+    const issuedByDraft = new Map<string, Record<string, { number: string }>>()
     for (const record of teamWork.query.data ?? []) {
-      if (record.section !== 'md-quantity') continue
-      const fields = byDraft.get(record.draft_id)
-      if (!fields) continue
-      for (const issued of Object.values(record.issued_style_numbers ?? {})) {
-        if (typeof issued?.number === 'string') fields.push(normalizeDraftSearch(issued.number))
+      if (record.section === 'md-quantity' && record.issued_style_numbers) {
+        issuedByDraft.set(record.draft_id, record.issued_style_numbers)
       }
     }
-    return byDraft
+    return new Map(visible.map(draft => {
+      const issued = issuedByDraft.get(draft.id)
+      const fields = [draft.nameKo, draft.nameEn, draft.draftNo, draft.draftNo.replaceAll('-', '')]
+      for (const color of draft.colors) {
+        const number = issued?.[color.id]?.number
+        if (typeof number === 'string') fields.push(number)
+      }
+      return [draft.id, fields.map(normalizeDraftSearch)]
+    }))
   }, [visible, teamWork.query.data])
   const searchTerm = normalizeDraftSearch(search)
   const searchResults = useMemo(() => {
@@ -744,7 +747,9 @@ function CompanyDraftsContent() {
                 const position = rowRanks.get(draft.id)
                 const searchPosition = searchPositions.get(draft.id)
                 return (
-                  <Activity key={draft.id} mode={searchPosition === undefined ? 'hidden' : 'visible'}><DraftSheetRow
+                  <DraftSheetRow
+                    key={draft.id}
+                    searchHidden={searchPosition === undefined}
                     mode={mode}
                     layout={sheetLayout}
                     draft={draft}
@@ -952,7 +957,7 @@ function CompanyDraftsContent() {
                         }
                       })
                     }}
-                  /></Activity>
+                  />
                 )
         })}
       />

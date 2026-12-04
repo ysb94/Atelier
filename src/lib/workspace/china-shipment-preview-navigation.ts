@@ -1,3 +1,6 @@
+export const CHINA_PURCHASE_PREVIEW_AVAILABLE = import.meta.env?.DEV === true
+  || import.meta.env?.VITE_CHINA_PURCHASE_TEST_PREVIEW === true
+
 export const CHINA_WORK_ORDERS_PATH = '/china/work-orders'
 export const CHINA_SHIPMENT_PREVIEW_PATH = CHINA_WORK_ORDERS_PATH + '/shipment-preview'
 

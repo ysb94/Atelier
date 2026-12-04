@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -11,6 +12,12 @@ const otherAccount = 'e0000000-0000-4000-8000-000000000003'
 const origin = 'http://localhost:5173'
 const workspaceUrl = origin + '/china/work-orders'
 const documents = new Map()
+const brandId = 'e0000000-0000-4000-8000-000000000010'
+const labelPhoto = 'data:image/png;base64,' + (await readFile(new URL('../public/ej-icon-192.png', import.meta.url))).toString('base64')
+const factoryId = 'e0000000-0000-4000-8000-000000000011'
+const purchaseProduct = { id: 'purchase-probe', brandId, brandCode: 'MAS', brandName: 'Masmarulez',
+  sku: 'M9910', name: '품번 검수 상품', imageUrl: labelPhoto, factoryIds: [factoryId],
+  rounds: [{ id: 'round-1', number: 1, orderedOn: '2026-12-01', orderedQuantity: 10 }] }
 const fixture = {
   name: 'china-shipment-device-fixture',
   enforce: 'pre',
@@ -18,10 +25,14 @@ const fixture = {
     const normalized = source.replaceAll('\\', '/')
     const caller = importer?.replaceAll('\\', '/') ?? ''
     if (source === 'shipment-device-entry') return '\0shipment-device-entry'
+    if (normalized.endsWith('/china-shipment-unit-prices')) return '\0shipment-device-unit-prices'
     if (/\/supabase\/auth(?:\.tsx?)?$/.test(normalized) || (source === './auth' && caller.includes('/lib/supabase/'))) return '\0shipment-device-auth'
     if (/\/supabase\/client(?:\.ts)?$/.test(normalized) || (source === './client' && caller.includes('/lib/supabase/'))) return '\0shipment-device-client'
   },
   load(id) {
+    if (id === '\0shipment-device-unit-prices') return `
+      export const chinaShipmentPriceKey = (brandId, sku) => JSON.stringify([brandId, sku]);
+      export const listChinaShipmentUnitPrices = async () => ({ prices:new Map(), unavailableBrands:new Set() });`
     if (id === '\0shipment-device-auth') return `
       const id = window.shipmentTestAccount;
       export const useAuth = () => ({ profile: { id, status:'active', companyId:'${company}', capabilities:[], roles:[] }, session:{ user:{ id } } });`
@@ -66,8 +77,10 @@ const ok = data => ({ data, error: null })
 
 function rpc(actor, name, args) {
   if (name === 'get_my_china_work_orders') return ok({ role: 'worker', orders: [] })
-  if (name === 'list_china_outbound_factories' || name === 'list_china_outbound_purchase_products') return ok([])
+  if (name === 'list_china_outbound_factories') return ok([{ id: factoryId, name: '검수 공장', inUse: true, revision: factoryId }])
+  if (name === 'list_china_outbound_purchase_products') return ok([purchaseProduct])
   assert.equal(args.p_company_id, company)
+  if (name === 'list_china_shipment_purchase_sources') return ok({ unavailableDispatchCount: 0, products: [purchaseProduct] })
   const key = actor + ':' + args.p_file_id
   if (name === 'list_china_shipment_documents') return ok([...documents].filter(([id]) => id.startsWith(actor + ':'))
     .map(([, { fileId, shipmentRegion, shippedOn, createdOn, updatedAt, finalizedAt, pendingLabelChange, boxes }]) =>
@@ -89,8 +102,12 @@ try {
     await context.addInitScript(id => {
       window.shipmentTestAccount = id
       window.printedShipments = []
+      window.printedPhotos = []
       function intercept(frame) {
-        if (frame.contentWindow) frame.contentWindow.print = () => window.printedShipments.push(frame.contentDocument.body.innerText)
+        if (frame.contentWindow) frame.contentWindow.print = () => {
+          window.printedShipments.push(frame.contentDocument.body.innerText)
+          window.printedPhotos.push([...frame.contentDocument.querySelectorAll('.shipment-label-photo')].map(photo => photo.src))
+        }
       }
       document.addEventListener('load', event => {
         if (event.target instanceof HTMLIFrameElement) intercept(event.target)
@@ -195,8 +212,58 @@ try {
   await output(first).getByRole('alert').filter({ hasText: /다른.*(?:기기|컴퓨터|탭)/ }).waitFor()
   assert.equal(await first.evaluate(() => window.printedShipments.length), 1)
   assert.deepEqual(documents.get(documentKey).boxes.map(box => box.sd), [1, 2, 3])
+
+  const entryDevice = await device()
+  const entryFile = crypto.randomUUID()
+  const shipmentUrl = workspaceUrl + '/shipment-preview/' + entryFile + '?region=' + encodeURIComponent('이우') + '&shippedOn=2026-12-04&createdOn=2026-12-04'
+  await entryDevice.goto(shipmentUrl)
+  await entryDevice.getByRole('checkbox', { name: 'M9910 담기' }).check()
+  await setPacking(entryDevice, 'M9910', '10', '5', '2')
+  await newManual(entryDevice, '추가 견본')
+  await setPacking(entryDevice, '추가 견본', '1', '1', '1')
+  const openNote = async page => {
+    await button(folder(page), '납품서 바로가기').click()
+    return page.getByRole('region', { name: '납품서 미리보기', exact: true })
+  }
+  const note = await openNote(entryDevice)
+  await note.getByRole('textbox', { name: 'M9910 1차 납품수량' }).fill('8')
+  await note.getByRole('textbox', { name: '추가 견본 단가' }).fill('0')
+  await button(note, '저장').click()
+  await note.getByText('납품서를 저장했습니다.', { exact: true }).waitFor()
+  const purchaseKey = JSON.stringify([JSON.stringify([brandId, 'M9910']), 1])
+  const document = documents.get(account + ':' + entryFile)
+  assert.deepEqual(document.draft.deliveryQuantities, { [purchaseKey]: '8' })
+  assert.deepEqual(Object.values(document.draft.manualUnitPrices), [0])
+  const reopened = await device()
+  await reopened.goto(shipmentUrl)
+  const reopenedNote = await openNote(reopened)
+  assert.equal(await reopenedNote.getByRole('textbox', { name: 'M9910 1차 납품수량' }).inputValue(), '8')
+  assert.equal(await reopenedNote.getByRole('textbox', { name: 'M9910 납품수량 확인' }).inputValue(), '2')
+  assert.equal(await reopenedNote.getByRole('textbox', { name: '추가 견본 단가' }).inputValue(), '0')
+  await reopenedNote.getByRole('textbox', { name: 'M9910 1차 납품수량' }).fill('')
+  await button(reopenedNote, '저장').click()
+  await reopenedNote.getByText('납품서를 저장했습니다.', { exact: true }).waitFor()
+  assert.equal(documents.get(account + ':' + entryFile).draft.deliveryQuantities, undefined)
+  assert.deepEqual(Object.values(documents.get(account + ':' + entryFile).draft.manualUnitPrices), [0])
+  await button(reopenedNote, '출고작업').click()
+  await openIssue(reopened, 'M9910')
+  await button(output(reopened), '라벨 발행 및 인쇄').click()
+  await printed(reopened, [1, 2])
+  const photoDocument = documents.get(account + ':' + entryFile)
+  const photoItem = photoDocument.boxes[0].items[0]
+  assert.equal(photoItem.brandId, brandId)
+  assert.equal(photoItem.imageUrl, undefined)
+  assert.equal(photoDocument.history.at(-1).labelImages[photoItem.imageRef], labelPhoto)
+  assert.deepEqual(await reopened.evaluate(() => window.printedPhotos[0]), Array(4).fill(labelPhoto))
+  const printDevice = await device()
+  await printDevice.goto(shipmentUrl)
+  await button(folder(printDevice), '출력파일 생성').click()
+  await output(printDevice).getByRole('tab', { name: '발행 관리' }).click()
+  await output(printDevice).getByRole('button', { name: '라벨 재출력' }).first().click()
+  await printed(printDevice, [1])
+  assert.deepEqual(await printDevice.evaluate(() => window.printedPhotos[0]), Array(2).fill(labelPhoto))
   assert.deepEqual(openErrors, [])
-  console.log('PASS separate browser contexts share incomplete drafts, preserve issued labels, continue at SD 3, and block stale printing and other-account lists')
+  console.log('PASS separate browser contexts share incomplete drafts, preserve identical photos and SDs on reprint, block stale printing and other-account lists, and persist per-round quantity and manual price')
 } catch (error) {
   for (const context of browser.contexts()) {
     for (const page of context.pages()) {

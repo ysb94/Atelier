@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Image, ImageOff } from 'lucide-react'
 import { useWorkspaceTabActivity } from '@/components/layout/workspace-tab-activity'
@@ -112,6 +112,23 @@ type LogisticsProductPhotoProps = {
   className?: string
 }
 
+const photoVisibility = new WeakMap<Element, () => void>()
+let photoObserver: IntersectionObserver | undefined
+
+function observeLogisticsPhoto(element: Element, onNearViewport: () => void) {
+  const observer = photoObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) photoVisibility.get(entry.target)?.()
+    }
+  }, { rootMargin: '96px' })
+  photoVisibility.set(element, onNearViewport)
+  observer.observe(element)
+  return () => {
+    observer.unobserve(element)
+    photoVisibility.delete(element)
+  }
+}
+
 export function LogisticsProductPhoto(props: LogisticsProductPhotoProps) {
   return <PhotoSequence key={JSON.stringify([props.styleNo, props.logisticsPhoto])} {...props} />
 }
@@ -121,9 +138,17 @@ function PhotoSequence({
 }: LogisticsProductPhotoProps) {
   const active = useWorkspaceTabActivity()
   const [failed, setFailed] = useState<string[]>([])
+  const [nearViewport, setNearViewport] = useState(false)
+  const placeholderRef = useRef<HTMLDivElement>(null)
   // An empty SKU keeps this lookup limited to the URL attached to the row.
   const attached = pickImageSources(logisticsPhoto, '', LOGISTICS_IMAGE_KEY).find(source => !failed.includes(source))
-  const representative = useProductRepresentativeImage(active && !attached ? product?.path : null)
+  const deferSigning = loading === 'lazy' && !nearViewport && typeof IntersectionObserver !== 'undefined'
+  const observe = active && deferSigning && !attached && Boolean(product?.path)
+  useEffect(() => {
+    const element = placeholderRef.current
+    if (observe && element) return observeLogisticsPhoto(element, () => setNearViewport(true))
+  }, [observe])
+  const representative = useProductRepresentativeImage(active && !attached && !deferSigning ? product?.path : null)
   const signed = representative.url && !failed.includes(representative.url) ? representative.url : null
   const pending = active && !attached && Boolean(productPending || representative.pending)
   const original = pending || product?.path !== undefined ? null : [
@@ -140,7 +165,7 @@ function PhotoSequence({
       className={cn(shell, fit === 'contain' ? 'object-contain' : 'object-cover')}
       style={style} onError={() => setFailed(previous => [...previous, src])} />
   ) : (
-    <div className={cn(shell, 'flex items-center justify-center text-muted-foreground')} style={style} aria-busy={pending || undefined}>
+    <div ref={placeholderRef} className={cn(shell, 'flex items-center justify-center text-muted-foreground')} style={style} aria-busy={pending || undefined}>
       {!pending && <Placeholder className={size ? 'size-3 opacity-60' : 'size-8'} aria-hidden />}
     </div>
   )

@@ -13,7 +13,7 @@ import { useAuth } from '@/lib/supabase/auth'
 import { isMissingRpc } from '@/lib/supabase/map-error'
 import type { ChinaPurchaseBrand, ChinaPurchaseData } from './china-purchase-model'
 
-function outboundBrandTone(code: string): ChinaPurchaseBrand['tone'] {
+export function outboundBrandTone(code: string): ChinaPurchaseBrand['tone'] {
   switch (code.trim().toUpperCase()) {
     case 'M': case 'MAS': case 'ATELIER': case 'MASMARULEZ': return 'mas'
     case 'N': case 'NEE': case 'NEEORU': return 'nee'

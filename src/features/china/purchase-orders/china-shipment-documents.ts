@@ -12,19 +12,23 @@ export type ShipmentDraftLine = ShipmentPack & {
   secondPack?: ShipmentPack
 }
 export type ShipmentManualUnitPrices = Readonly<Record<string, number>>
+export type ShipmentDeliveryQuantities = Readonly<Record<string, string>>
 export type ShipmentDraft = {
   lines: readonly ShipmentDraftLine[]
   merges: ShipmentBoxMerges
   manualUnitPrices?: ShipmentManualUnitPrices
+  deliveryQuantities?: ShipmentDeliveryQuantities
 }
 export type ShipmentDocumentDetails = { fileId: string; shipmentRegion: string; shippedOn: string; createdOn: string }
 export type ShipmentStorageScope = { companyId: string; accountId: string }
 export type ShipmentLabelItem = {
   sku?: string
+  brandId?: string
   name: string
   quantity: number
   factory?: ShipmentFactory
   imageUrl?: string
+  imageRef?: string
   shipmentQuantity?: string
   manualProductId?: string
 }
@@ -41,6 +45,8 @@ export type ShipmentHistoryEntry = {
   before?: readonly ShipmentIssuedBox[]
   after?: readonly ShipmentIssuedBox[]
   manualUnitPrices?: ShipmentManualUnitPrices
+  deliveryQuantities?: ShipmentDeliveryQuantities
+  labelImages?: Readonly<Record<string, string>>
 }
 export type ShipmentDocument = ShipmentDocumentDetails & {
   revision: number
@@ -62,6 +68,102 @@ export type ShipmentDocumentAction =
   | { type: 'finalize' }
 
 export const SHIPMENT_LABEL_BATCH_LIMIT = 1000
+const LABEL_IMAGE_REFERENCE_THRESHOLD = 4_096
+const shipmentUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+export async function isLegacyExampleShipmentDocument(document: Pick<ShipmentDocument, 'draft' | 'boxes' | 'history'>) {
+  const catalogIds = document.draft.lines.flatMap(line => {
+    const id = line.catalogProductId ?? (line.manualName === undefined ? line.productId : undefined)
+    return id && !shipmentUuid.test(id) ? [id] : []
+  })
+  const snapshotBoxes = [document.boxes, ...document.history.flatMap(event => [event.before ?? [], event.after ?? []])]
+  const isUnverifiedLabel = (item: ShipmentLabelItem) => Boolean(item.sku && !shipmentUuid.test(item.brandId ?? ''))
+  if (!catalogIds.length && !snapshotBoxes.some(boxes => boxes.some(box => box.items.some(isUnverifiedLabel)))) return false
+
+  const { purchasePreviewData } = await import('./china-purchase-preview')
+  const fixtureIds = new Set(purchasePreviewData.products.map(product => product.id))
+  if (catalogIds.some(id => fixtureIds.has(id))) return true
+  const exampleKey = (sku: string, name: string) => JSON.stringify([sku.trim().toUpperCase(), name.trim()])
+  const labels = new Set(purchasePreviewData.products.map(product => exampleKey(product.sku, product.name)))
+  return snapshotBoxes.some(boxes => boxes.some(box => box.items.some(item =>
+    item.sku && !shipmentUuid.test(item.brandId ?? '') && labels.has(exampleKey(item.sku, item.name)))))
+}
+
+export function shipmentLabelImages(history: ShipmentDocument['history']) {
+  const images = new Map<string, string>()
+  for (const { labelImages } of history) {
+    for (const [key, url] of Object.entries(labelImages ?? {})) {
+      if (!images.has(key) && validLabelImageUrl(url)) images.set(key, url)
+    }
+  }
+  return images
+}
+
+export function shipmentLabelImage(item: ShipmentLabelItem, images: ReadonlyMap<string, string>) {
+  return validLabelImageUrl(item.imageUrl) ? item.imageUrl : item.imageRef ? images.get(item.imageRef) : undefined
+}
+
+function indexNewLabelImages(history: ShipmentDocument['history'], eventId: string) {
+  const byImage = new Map([...shipmentLabelImages(history)].map(([key, url]) => [url, key]))
+  const added = new Map<string, string>()
+  return {
+    added,
+    compact(item: ShipmentLabelItem): ShipmentLabelItem {
+      if (!item.imageUrl || item.imageUrl.length < LABEL_IMAGE_REFERENCE_THRESHOLD || !/^data:/i.test(item.imageUrl)
+        || !validLabelImageUrl(item.imageUrl)) return item
+      const { imageUrl, ...rest } = item
+      let imageRef = byImage.get(imageUrl)
+      if (!imageRef) {
+        imageRef = `${eventId}:${added.size + 1}`
+        byImage.set(imageUrl, imageRef)
+        added.set(imageRef, imageUrl)
+      }
+      return { ...rest, imageRef }
+    },
+  }
+}
+
+export function compactLegacyShipmentLabelImages(document: ShipmentDocument): ShipmentDocument {
+  const firstIssue = document.history.find(event => event.kind === 'issue')
+  if (!firstIssue) return document
+  const images = indexNewLabelImages(document.history, `legacy:${firstIssue.id}`)
+  const compactBoxes = (boxes: readonly ShipmentIssuedBox[]) => boxes.map(box => ({ ...box, items: box.items.map(images.compact) }))
+  const history = document.history.map(event => ({ ...event,
+    ...(event.before && { before: compactBoxes(event.before) }), ...(event.after && { after: compactBoxes(event.after) }),
+  }))
+  const boxes = compactBoxes(document.boxes)
+  const catalogEvent = history.find(event => event.id === firstIssue.id)
+  if (!catalogEvent) return document
+  catalogEvent.labelImages = { ...catalogEvent.labelImages, ...Object.fromEntries(images.added) }
+  return { ...document, boxes, history }
+}
+
+function validDeliveryQuantityKey(key: string) {
+  try {
+    const pair: unknown = JSON.parse(key)
+    return Array.isArray(pair) && pair.length === 2 && validText(pair[0]) && isPositiveInteger(pair[1])
+      && JSON.stringify(pair) === key
+  } catch {
+    return false
+  }
+}
+
+function deliveryQuantitiesFor(value: ShipmentDeliveryQuantities | undefined, strict = false): ShipmentDeliveryQuantities {
+  return Object.fromEntries(Object.entries(value ?? {}).flatMap(([key, quantity]) => {
+    if (quantity === '') return []
+    if (typeof quantity === 'string' && /^\d+$/.test(quantity) && Number.isSafeInteger(Number(quantity)) && validDeliveryQuantityKey(key)) {
+      return [[key, String(Number(quantity))]]
+    }
+    if (strict) throw new Error('차수별 납품수량을 확인해 주세요.')
+    return []
+  }))
+}
+
+export function getShipmentDeliveryQuantities(document: Pick<ShipmentDocument, 'draft' | 'history' | 'finalizedAt'>) {
+  return deliveryQuantitiesFor(document.finalizedAt
+    ? document.history.find(entry => entry.kind === 'finalize')?.deliveryQuantities
+    : document.draft.deliveryQuantities)
+}
 
 export function createShipmentDocument({ fileId, shipmentRegion, shippedOn, createdOn }: ShipmentDocumentDetails): ShipmentDocument {
   if (!validText(fileId) || !validText(shipmentRegion) || !validDate(shippedOn) || !validDate(createdOn)) {
@@ -182,7 +284,7 @@ function copyItems(items: readonly ShipmentLabelItem[]): ShipmentLabelItem[] {
   return Array.from(items, item => {
     if (!item || !validText(item.name) || !isPositiveInteger(item.quantity)
       || (item.sku !== undefined && !validText(item.sku))) throw new Error('라벨의 상품명과 수량을 확인해 주세요.')
-    const { sku, name, quantity, factory, imageUrl, shipmentQuantity } = item
+    const { sku, brandId, name, quantity, factory, imageUrl, shipmentQuantity } = item
     if (factory !== undefined && !validFactory(factory)) throw new Error('라벨의 생산공장을 확인해 주세요.')
     if (imageUrl !== undefined && !validLabelImageUrl(imageUrl)) throw new Error('라벨의 상품 사진 형식을 확인해 주세요.')
     if (shipmentQuantity !== undefined && parseQuantity(shipmentQuantity) === null) {
@@ -191,7 +293,7 @@ function copyItems(items: readonly ShipmentLabelItem[]): ShipmentLabelItem[] {
     return {
       ...(sku === undefined ? {} : { sku }), name, quantity,
       ...(factory && { factory: { id: factory.id, name: factory.name } }),
-      ...(imageUrl && { imageUrl }), ...(shipmentQuantity && { shipmentQuantity }),
+      ...(sku && validText(brandId) && { brandId }), ...(imageUrl && { imageUrl }), ...(shipmentQuantity && { shipmentQuantity }),
     }
   })
 }
@@ -235,8 +337,10 @@ function correctBoxItems(box: ShipmentIssuedBox, action: Extract<ShipmentDocumen
     return {
       ...item,
       ...identity,
+      ...(source.brandId && { brandId: source.brandId }),
       ...(factory && { factory }),
       ...(source.imageUrl && { imageUrl: source.imageUrl }),
+      ...(source.imageRef && { imageRef: source.imageRef }),
       ...(source.shipmentQuantity && { shipmentQuantity: source.shipmentQuantity }),
     }
   })
@@ -343,10 +447,12 @@ export function applyShipmentDocumentAction(
   }
   const savedDraft = current.finalizedAt ? current.draft : draft
   const priceEdits = savedDraft.manualUnitPrices ?? current.draft.manualUnitPrices
+  const quantityEdits = deliveryQuantitiesFor(savedDraft.deliveryQuantities ?? current.draft.deliveryQuantities, true)
+  const hasQuantityEdits = Object.keys(quantityEdits).length > 0
   const lines = validateDraft(savedDraft)
   const next = { ...current, revision: current.revision + 1, updatedAt: at, draft: structuredClone(savedDraft) }
-  const addHistory = (entry: Omit<ShipmentHistoryEntry, 'id' | 'at'>) => {
-    next.history = [...current.history, { ...structuredClone(entry), id: newId(), at }]
+  const addHistory = (entry: Omit<ShipmentHistoryEntry, 'id' | 'at'>, id = newId()) => {
+    next.history = [...current.history, { ...structuredClone(entry), id, at }]
   }
 
   switch (action.type) {
@@ -354,12 +460,16 @@ export function applyShipmentDocumentAction(
       break
     case 'issue': {
       const { labels, remainingDraft } = issueBoxes(savedDraft, lines, action)
+      const eventId = newId()
+      const images = indexNewLabelImages(current.history, eventId)
       const added = labels.map((items, index) => ({
-        id: newId(), sd: current.boxes.length + index + 1, items, issuedAt: at,
+        id: newId(), sd: current.boxes.length + index + 1, items: items.map(images.compact), issuedAt: at,
       }))
       next.boxes = [...current.boxes, ...added]
       next.draft = structuredClone(remainingDraft)
-      addHistory({ kind: 'issue', sds: added.map(box => box.sd), after: added })
+      addHistory({ kind: 'issue', sds: added.map(box => box.sd), after: added,
+        ...(images.added.size > 0 && { labelImages: Object.fromEntries(images.added) }),
+      }, eventId)
       break
     }
     case 'reprint': {
@@ -411,6 +521,7 @@ export function applyShipmentDocumentAction(
       addHistory({
         kind: 'finalize', sds: current.boxes.map(box => box.sd),
         ...(Object.keys(manualUnitPrices).length > 0 && { manualUnitPrices }),
+        ...(hasQuantityEdits && { deliveryQuantities: quantityEdits }),
       })
       break
     }
@@ -420,7 +531,9 @@ export function applyShipmentDocumentAction(
   if (!next.finalizedAt) {
     const manualUnitPrices = manualUnitPricesFor(next, priceEdits, true)
     const { lines, merges } = next.draft
-    next.draft = { lines, merges, ...(Object.keys(manualUnitPrices).length > 0 && { manualUnitPrices }) }
+    next.draft = { lines, merges, ...(Object.keys(manualUnitPrices).length > 0 && { manualUnitPrices }),
+      ...(hasQuantityEdits && { deliveryQuantities: quantityEdits }),
+    }
   }
   return next
 }

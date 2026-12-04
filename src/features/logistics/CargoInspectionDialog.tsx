@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ClipboardCheck, Printer, X } from 'lucide-react'
+import { ClipboardCheck, Loader2, Printer, X } from 'lucide-react'
 import { WorkspaceTabOverlay } from '@/components/layout/workspace-tab-overlay'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -8,6 +8,7 @@ import type { CargoInboundLineDraft } from '@/lib/cargo/inbound'
 import { cargoLineHasContent } from '@/lib/cargo/inbound'
 import { useRenderWatch } from '@/lib/diagnostics'
 import { formatNumber } from '@/lib/utils'
+import { printLogisticsDocument } from './logistics-print-images'
 import { LogisticsProductPhoto, useLogisticsProductPhotos, type LogisticsProductPhotoMatch } from './logistics-product-photo'
 
 type CargoInspectionDialogProps = {
@@ -193,6 +194,8 @@ export function CargoInspectionDialog({
   useRenderWatch('CargoInspectionDialog')
   const [printOrientation, setPrintOrientation] =
     useState<PrintOrientation>('auto')
+  const [preparingPrint, setPreparingPrint] = useState(false)
+  const printRootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const afterPrint = () => clearInspectionPrintMode()
@@ -233,12 +236,15 @@ export function CargoInspectionDialog({
     ? PRINT_PHOTO_LANDSCAPE
     : PRINT_PHOTO_PORTRAIT
 
-  function handlePrint() {
-    if (rows.length === 0) return
-    applyInspectionPrintMode(printLandscape)
-    window.requestAnimationFrame(() =>
-      window.requestAnimationFrame(() => window.print()),
-    )
+  async function handlePrint() {
+    const printRoot = printRootRef.current
+    if (!printRoot || rows.length === 0 || preparingPrint) return
+    setPreparingPrint(true)
+    try {
+      await printLogisticsDocument(printRoot, () => applyInspectionPrintMode(printLandscape))
+    } finally {
+      setPreparingPrint(false)
+    }
   }
 
   return createPortal(
@@ -309,11 +315,11 @@ export function CargoInspectionDialog({
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={rows.length === 0}
-                  onClick={handlePrint}
+                  disabled={rows.length === 0 || preparingPrint}
+                  onClick={() => void handlePrint()}
                 >
-                  <Printer className="size-3.5" />
-                  인쇄
+                  {preparingPrint ? <Loader2 className="size-3.5 animate-spin" /> : <Printer className="size-3.5" />}
+                  {preparingPrint ? '인쇄 준비 중...' : '인쇄'}
                 </Button>
               </div>
             </div>
@@ -408,7 +414,7 @@ export function CargoInspectionDialog({
             </div>
           </div>
         </div>
-        <div className={`${PRINT_NODE_CLASS} hidden`} aria-hidden>
+        <div ref={printRootRef} className={`${PRINT_NODE_CLASS} hidden`} aria-hidden>
           <h1>{title} 검수용</h1>
           <p>
             {brandName} · {formatNumber(rows.length)}종 · {printOrientationLabel}
@@ -432,7 +438,7 @@ export function CargoInspectionDialog({
                   <td className="fit">{row.no}</td>
                   <td className="fit name">{row.name}</td>
                   <td className="fit photo">
-                    {row.styleNo ? (
+                    {row.photo || row.styleNo ? (
                       <InspectionPhoto
                         photo={row.photo}
                         styleNo={row.styleNo}
@@ -440,7 +446,7 @@ export function CargoInspectionDialog({
                         product={photos.matches?.get(row.styleNo)}
                         productPending={photos.pending}
                         size={printPhotoSize}
-                        eager
+                        eager={preparingPrint}
                       />
                     ) : (
                       '—'

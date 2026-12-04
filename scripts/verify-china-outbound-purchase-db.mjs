@@ -308,6 +308,45 @@ try {
   [company, brand, loadDraft, loadRevision])
   await actor(ids.china)
   assert.equal((await list()).length, 2504)
+
+  // Shipment sources use the exact saved confirmation, never an unlinked catalog row or a later quantity.
+  await admin()
+  for (const name of [
+    '20261202160500_china_outbound_purchase_settings',
+    '20261204063500_china_shipment_documents',
+    '20261204100100_china_shipment_purchase_sources',
+  ]) await db.exec(await migration(name))
+  const shipmentSources = (companyId = company) => scalar('select public.list_china_shipment_purchase_sources($1)', [companyId])
+  await actor('', 'anon')
+  await assert.rejects(shipmentSources(), { code: '42501' })
+  for (const unauthorized of [ids.planner, ids.outsider, disabled]) {
+    await actor(unauthorized)
+    await assert.rejects(shipmentSources(), { code: '42501' })
+  }
+  await actor(ids.china)
+  await assert.rejects(shipmentSources(foreignCompany), { code: '42501' })
+  await assert.rejects(db.query('select shipment_lines from app.china_purchase_dispatches'), { code: '42501' })
+  const historical = await shipmentSources()
+  assert.equal(historical.unavailableDispatchCount, 1)
+  assert.deepEqual(historical.products.map(item => item.id).sort(), [nextItem.id, issuedItem.id].sort())
+  assert.ok(historical.products.every(({ rounds }) => rounds.length === 1
+    && rounds[0].id === first.revision && rounds[0].orderedQuantity === 8))
+
+  await actor(ids.planner)
+  const laterOrder = await confirm(d, first.revision, (await preview(d.id)).numbers, {
+    ...d.payload, quantities: { [d.colorIds[0]]: '25', [d.colorIds[1]]: '' },
+  })
+  await actor(chinaManager)
+  const current = await shipmentSources()
+  const firstColor = current.products.find(item => item.id === issuedItem.id)
+  const secondColor = current.products.find(item => item.id === nextItem.id)
+  assert.deepEqual(firstColor.rounds.map(({ number, id, orderedQuantity }) => [number, id, orderedQuantity]), [
+    [1, first.revision, 8], [2, laterOrder.revision, 25],
+  ])
+  assert.deepEqual(secondColor.rounds, historical.products.find(item => item.id === nextItem.id).rounds)
+  assert.ok(firstColor.rounds.every(({ orderedOn }) => /^\d{4}-\d{2}-\d{2}$/.test(orderedOn)))
+  assert.equal(current.unavailableDispatchCount, 1)
+  console.log('China shipment sources DB: read boundaries, exact-revision backfill, missing histories, imported SKU exclusion and current dispatch snapshots passed')
   console.log('China outbound purchase DB: shared import, atomic confirm/send, replay, roles, brand isolation, pending/recovered metadata, lazy photo and 2500+ items passed')
 } finally {
   await db.close()

@@ -116,7 +116,7 @@
     "label": "상품 대표 이미지, 물류 이미지, Supabase Storage와 기존 CDN",
     "origin": "기존 원본의 기준은 회사·브랜드·정확한 품번과 일치하는 R2 CDN 파일이다. 신규 파일은 비주얼팀이 같은 회사 기획안의 정확한 컬러 UUID에 최종 저장한 이미지다. 상품 대표 파일은 비공개 product-representative-images 버킷에 저장한다.",
     "write": "기존 이미지 이관은 같은 브랜드·품번으로 대조한 공개 원본을 최대 640px WebP로 변환해 업로드한 뒤 기존 운영자 또는 서비스 역할이 set_migrated_product_representative_image로 해당 상품에 연결한다. 비주얼 최종 저장은 내용 해시가 포함된 불변 경로와 저장 버전을 확인한다. 이미 발급된 SKU와 나중에 발급되는 SKU 모두 기획안 컬러 UUID와 정확한 상품 ID로 경로를 전달한다.",
-    "propagation": "전체 상품·상품 데이터·상품 상세와 박스 라벨에서 저장된 styles.values.productImagePath를 기존 브랜드 조회 권한으로 서명해 표시한다. 상품 화면은 기존 물류 이미지 항목을 숨기고 대표사진과 품번을 각각 표시한다. 저장 경로가 있는 경우 목록은 기존 URL을 숨기고 상세의 크게 보기도 같은 WebP를 사용한다. 서명 또는 파일 로딩 실패 시 빈 사진 표시를 사용한다. 출고작업 ALL PRODUCT는 회사와 브랜드가 일치하는 상품의 경로를 representativeImagePath로 받아 화면에 들어온 사진부터 서명한다. 물류 입고·검수·하차·창고 화면과 인쇄의 상품 사진은 브랜드와 일치하는 상품 ID 또는 품번으로 대표 경로를 묶어서 조회한다. 입고 행에 별도로 첨부한 사진을 받을 때는 우선 표시한다. 품번을 붙인 물류 이미지를 자동 생성하거나 조회하던 경로는 제거했다. 이 화면들은 저장 경로가 없는 상품의 대표 사진에 기존 주소와 품번 기반 CDN 규칙을 적용한다. 기존 imageUrl, 상세 사진 조회와 출고 라벨의 기존 저장 사진은 유지한다. 기획안과 단가 사진은 해당 업무의 열람 권한으로 조회한다. 디자인 파일 관리와 GLB는 기존 파일 위치를 사용한다.",
+    "propagation": "전체 상품·상품 데이터·상품 상세와 박스 라벨에서 저장된 styles.values.productImagePath를 기존 브랜드 조회 권한으로 서명해 표시한다. 상품 화면은 기존 물류 이미지 항목을 숨기고 대표사진과 품번을 각각 표시한다. 저장 경로가 있는 경우 목록은 기존 URL을 숨기고 상세의 크게 보기도 같은 WebP를 사용한다. 서명 또는 파일 로딩 실패 시 빈 사진 표시를 사용한다. 출고작업 ALL PRODUCT는 회사와 브랜드가 일치하는 상품의 경로를 representativeImagePath로 받아 화면에 들어온 사진부터 서명한다. 물류 입고·검수·하차·창고 화면과 인쇄의 상품 사진은 브랜드와 일치하는 상품 ID 또는 품번으로 대표 경로를 묶어서 조회한다. 입고 행에 별도로 첨부한 사진을 받을 때는 우선 표시한다. 목록은 화면에 가까운 사진부터 서명한다. 창고 파인더는 상세를 열면 검색 결과에 없는 품번만 추가 조회한다. 입고검품과 화물 리스트 인쇄는 공통 처리에서 출력 대상 사진이 준비되기를 기다린다. 품번을 붙인 물류 이미지를 자동 생성하거나 조회하던 경로는 제거했다. 이 화면들은 저장 경로가 없는 상품의 대표 사진에 기존 주소와 품번 기반 CDN 규칙을 적용한다. 기존 imageUrl, 상세 사진 조회와 출고 라벨의 기존 저장 사진은 유지한다. 기획안과 단가 사진은 해당 업무의 열람 권한으로 조회한다. 디자인 파일 관리와 GLB는 기존 파일 위치를 사용한다.",
     "copies": "상품에는 원본 주소와 표시용 WebP 경로를 보관한다. 새 최종 사진의 기획안, SKU, 단가 요청은 해당 파일을 참조한다. 같은 내용의 같은 경로는 다시 올리지 않는다.",
     "reason": "기존 원본과 상품을 보존하면서 목록과 상세에서 작은 사진을 빠르게 읽고, 컬러별 최종 사진을 정확한 품번과 공유한다.",
     "resources": [
@@ -154,6 +154,7 @@
       "src/features/logistics/CargoInboundDetailPanel.tsx",
       "src/features/logistics/CargoInboundRequestDialog.tsx",
       "src/features/logistics/CargoInspectionDialog.tsx",
+      "src/features/logistics/logistics-print-images.ts",
       "src/features/logistics/CargoUnloadListDialog.tsx",
       "src/features/logistics/CargoWarehouseSlotDialog.tsx",
       "src/features/logistics/WarehouseFinderPage.tsx",
@@ -790,7 +791,7 @@
     "id": "draft-issued-style-prices",
     "label": "기획안 수량 확정과 신규 SKU 생산 단가",
     "origin": "기획안 PRICE에서 현재 확정한 컬러별 생산 단가와 통화의 기준은 최신 유효 수동 단가 또는 확인한 중국팀 회신이다. 기획안 컬러 UUID와 발급된 브랜드·품번을 사용한다.",
-    "write": "기획안 수량 확정에서 SKU를 처음 발급하는 같은 트랜잭션에 생산 단가를 저장한다. CNY는 중국 단가에, KRW와 USD는 생산 단가와 단가 통화에 저장한다. 브랜드에 상품 열이 없으면 기본 상품 열을 먼저 초기화한다. 이미 발급된 SKU의 단가와 수동 수정값은 재확정에서 유지한다.",
+    "write": "MD 발주수량 임시 입력은 기획안별 기존 저장 경로로 반영하며, 표 검색으로 해당 행을 숨긴 뒤에도 예약된 저장을 완료한다. 기획안 수량 확정에서 SKU를 처음 발급하는 같은 트랜잭션에 생산 단가를 저장한다. CNY는 중국 단가에, KRW와 USD는 생산 단가와 단가 통화에 저장한다. 브랜드에 상품 열이 없으면 기본 상품 열을 먼저 초기화한다. 이미 발급된 SKU의 단가와 수동 수정값은 재확정에서 유지한다.",
     "propagation": "상품 데이터는 발급된 SKU의 단가 필드에서 값을 읽고, 중국 납품서는 상품 데이터의 중국 단가를 기존 경로로 읽는다.",
     "copies": "발급 당시 확정 단가를 SKU의 상품 필드 값에 저장한다.",
     "reason": "기획안에서 상품으로 넘어갈 때 컬러별 확정 원가를 유지하고, 발급 이후 상품 단가를 개별 관리한다.",
@@ -804,7 +805,10 @@
       "rpc:app.confirm_draft_order_with_style_numbers"
     ],
     "evidence": [
+      "src/features/drafts/DraftsPage.tsx",
+      "src/features/drafts/DraftSheetRow.tsx",
       "src/features/drafts/DraftMdTeamCell.tsx",
+      "src/features/drafts/use-draft-team-work.ts",
       "src/lib/import/fields.ts",
       "src/lib/supabase/draft-team-work.ts",
       "src/lib/supabase/china-shipment-unit-prices.ts",
@@ -1150,8 +1154,8 @@
     "label": "중국 신규 발주 전송과 출고 품목 목록",
     "origin": "중국팀의 최신 회신 단가가 확정된 기획안에서 MD 발주 수량을 확정할 때 현재 컬러의 발급 품번을 사용한다. 전송 식별자는 회사·기획안·확정 버전이며 출고 품목 식별자는 회사·브랜드·품번이다.",
     "write": "기획안 확인 창의 확정 및 전송은 수량 확정, 품번 발급, 중국팀 전송 이력과 출고 품목 추가를 한 DB 트랜잭션에서 처리한다. 같은 요청을 다시 보내면 처리된 버전을 반환하고, 이미 목록에 있는 품번은 기존 행을 유지한다.",
-    "propagation": "중국 업무의 출고작업 탭은 기존 중국 업무·브랜드 조회 권한으로 전송 품목과 상품 정보를 읽는다. 조회에서 브랜드·상품·사진 정보를 확인할 수 없어도 접근 가능한 품번은 목록에 남긴다. 페이지를 새로고침하면 원본 정보를 다시 불러온다. 목록 응답에 인라인 사진 원본을 싣지 않으며 화면에 가까워진 행의 사진을 품목 ID와 동일한 권한으로 따로 읽는다. 필수 공장값이 비어 있는 행은 헤더 정렬과 관계없이 상단에 표시한다. 전송 UI는 개발 빌드에서 제공하고 실제 출고 품목은 일반 화면에서도 조회한다.",
-    "copies": "발급 당시 품번과 회사·브랜드·기획안·컬러·발급 상품 ID를 출고 목록에 보관한다. 전송자, 전송 시각, 확정 버전, 동일 요청 판정값을 전송 이력으로 보관한다. 브랜드·상품명·사진은 조회 시 연결한다.",
+    "propagation": "중국 업무의 출고작업 탭은 기존 중국 업무·브랜드 조회 권한으로 전송 품목과 상품 정보를 읽는다. 조회에서 브랜드·상품·사진 정보를 확인할 수 없어도 접근 가능한 품번은 목록에 남긴다. 페이지를 새로고침하면 원본 정보를 다시 불러온다. 목록 응답에 인라인 사진 원본을 싣지 않으며 화면에 가까워진 행의 사진을 품목 ID와 동일한 권한으로 따로 읽는다. 필수 공장값이 비어 있는 행은 헤더 정렬과 관계없이 상단에 표시한다. 전송 UI는 공통 검수 화면 플래그로 개발 및 test 빌드에서 제공하고, 실제 출고 품목은 일반 화면에서도 조회한다.",
+    "copies": "발급 당시 품번과 회사·브랜드·기획안·컬러·발급 상품 ID를 출고 목록에 보관한다. 전송자, 전송 시각, 확정 버전, 동일 요청 판정값과 해당 버전의 품번별 확정 수량을 전송 이력에 보관한다. 이전 전송의 수량은 동일 확정 리비전이 남아 있는 경우에만 채운다. 브랜드·상품명·사진은 조회 시 연결한다.",
     "reason": "상품 정보를 읽을 수 없는 상황에도 전송 품번을 잃지 않고, 호출 실패나 재시도로 품목을 중복 등록하지 않도록 한다.",
     "resources": [
       "table:public.product_drafts",
@@ -1162,7 +1166,8 @@
       "table:app.china_outbound_purchase_skus",
       "rpc:public.confirm_and_send_draft_china_purchase_order",
       "rpc:public.list_china_outbound_purchase_products",
-      "rpc:public.get_china_outbound_purchase_photo"
+      "rpc:public.get_china_outbound_purchase_photo",
+      "rpc:public.list_china_shipment_purchase_sources"
     ],
     "evidence": [
       "src/features/drafts/DraftMdTeamCell.tsx",
@@ -1171,10 +1176,12 @@
       "src/lib/supabase/draft-team-work.ts",
       "src/lib/supabase/china-outbound-purchases.ts",
       "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx",
+      "src/lib/workspace/china-shipment-preview-navigation.ts",
       "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
       "src/features/china/purchase-orders/use-china-outbound-catalog.ts",
       "supabase/migrations/20261202151000_china_outbound_purchase_products.sql",
-      "supabase/migrations/20261202152000_china_outbound_purchase_send.sql"
+      "supabase/migrations/20261202152000_china_outbound_purchase_send.sql",
+      "supabase/migrations/20261204100100_china_shipment_purchase_sources.sql"
     ]
   },
   {
@@ -1313,12 +1320,12 @@
   {
     "id": "china-shipment-documents",
     "label": "중국 출고장 저장 납품서와 라벨 이력",
-    "origin": "개발·검수 출고장의 납품서 기준값은 app.china_shipment_documents에 저장한다. 문서 키는 현재 중국 업무를 볼 수 있는 활성 로그인 계정과 소속 회사, 출고장 파일 UUID다. 열기와 목록의 회사는 서버가 인증 세션에 대조한다. 발행 공장 후보는 같은 회사·계정이 ALL PRODUCT에서 조회할 수 있는 상품별 공장 연결과 회사 공장 목록을 사용한다. 납품서 품목은 출고 파일의 포장 완료 입력과 현재 유효한 발행 박스에서 가져온다. 납품서의 중국 단가는 같은 회사에서 식별한 브랜드와 정확한 SKU로 상품 데이터의 brand_fields 중국 단가 정의와 styles.values의 해당 필드 값을 읽는다. 납품서의 발주 회차는 검수용 발주서 탭과 공유하는 동일 회사·계정의 상품 목록에서 브랜드 ID와 SKU로 찾는다. 품번이 없는 직접등록 품목은 납품서에서 입력한 단가를 현재 문서의 해당 등록 행 ID에 연결한다.",
-    "write": "명시적 저장과 라벨 발급·재출력·정정·제외·확인·완료는 단일 서버 리비전을 비교해 반영한다. 최초 발행과 다음 발행에는 현재 발행된 마지막 SD 다음 번호를 쓰며, 서버가 연속 번호와 이력 변경을 검증한다. 서버가 저장을 확인하면 발행 결과를 인쇄한다. 남은 초안도 같은 저장에 반영한다. 기존 브라우저 문서는 원래 브라우저에서 같은 계정으로 조회할 때 동일 ID의 서버 기록이 없는 경우 초안과 SD 이력을 함께 옮긴다. 직접등록 단가는 같은 납품서 저장 함수와 서버 리비전으로 저장한다.",
-    "propagation": "출고작업의 저장된 납품서는 서버 문서 요약을 조회하며, 상세에서 같은 파일 ID로 초안과 SD 이력을 복원한다. 같은 계정으로 다른 컴퓨터에서 다시 열면 이어서 작성하거나 다음 SD부터 발행한다. 오래된 리비전의 저장·발행을 거절한다. SD로 발행 당시 공장을 확인하며, 재출력은 저장된 정보를 사용한다. 중간 SD를 제외하면 끝번호 박스를 비워진 SD로 옮기고 교체 라벨 확인까지 최종 확정을 잠근다. 납품서에서 발행분과 발행 전 출고 입력을 구분한다. 합포장은 전체 물리 박스 수에 한 번만 더하고 각 품목의 수량은 따로 합산한다. 단가가 있는 행의 합계는 적용 단가와 출고 수량을 곱해 계산한다. 값이 없는 가격 셀은 미등록으로, 조회 실패는 재조회 안내로 표시한다. 현재 품목에 있는 발주 회차의 합집합을 번호 순으로 펼치고 각 회차의 발주일과 미납품 잔량을 표시한다. 이번 납품수량은 회차별로 직접 입력하고 입력칸 도움말에서 기존 누적 납품량을 확인한다. 실제 발주·재고 연동은 별도다. 직접등록 품목의 입력 단가도 행 합계에 즉시 반영하고 최종 확정하면 조회 전용으로 표시한다.",
-    "copies": "서버 문서에 합포장 초안, SD별 품목·수량·발행 시점 공장 ID와 이름, 단품 라벨의 선적 총수량과 사진 참조, 정정 및 출력 이력을 보관한다. IndexedDB는 이전 브라우저 기록의 이관에만 사용하며, 서버 저장본이 같은 내용을 포함하는지 확인한 로컬 기록만 정리한다. 납품서 단가와 행 합계는 조회 시 계산한다. 발주 회차와 기존 누적 납품량은 발주서 탭의 검수 데이터에서 읽는다. 이번 납품수량 입력은 열린 출고 파일의 화면 상태로만 유지한다. 직접등록 단가는 작성 중 납품서에 보관하고, 최종 확정할 때 확정 이력에 보존한다.",
+    "origin": "개발·검수 출고장의 납품서 기준값은 app.china_shipment_documents에 저장한다. 문서 키는 현재 중국 업무를 볼 수 있는 활성 로그인 계정과 소속 회사, 출고장 파일 UUID다. 열기와 목록의 회사는 서버가 인증 세션에 대조한다. 발행 공장 후보는 같은 회사·계정이 ALL PRODUCT에서 조회할 수 있는 상품별 공장 연결과 회사 공장 목록을 사용한다. 납품서 품목은 출고 파일의 포장 완료 입력과 현재 유효한 발행 박스에서 가져온다. 납품서의 중국 단가는 같은 회사에서 식별한 브랜드와 정확한 SKU로 상품 데이터의 brand_fields 중국 단가 정의와 styles.values의 해당 필드 값을 읽는다. 납품서의 발주 회차는 회사·브랜드·정확한 SKU의 중국팀 전송 당시 확정수량에서 찾는다. 품번이 없는 직접등록 품목은 납품서에서 입력한 단가를 현재 문서의 해당 등록 행 ID에 연결한다.",
+    "write": "명시적 저장과 라벨 발급·재출력·정정·제외·확인·완료는 단일 서버 리비전을 비교해 반영한다. 최초 발행과 다음 발행에는 현재 발행된 마지막 SD 다음 번호를 쓰며, 서버가 연속 번호와 이력 변경을 검증한다. 서버가 저장을 확인하면 발행 결과를 인쇄한다. 남은 초안도 같은 저장에 반영한다. 기존 브라우저 문서는 원래 브라우저에서 같은 계정으로 조회할 때 동일 ID의 서버 기록이 없는 경우 초안과 SD 이력을 함께 옮긴다. 예시 상품이 담긴 이전 브라우저 문서는 브라우저에서 조회 및 라벨 재출력에 사용한다. 차수별 납품수량 및 직접등록 단가는 같은 납품서 저장 함수와 서버 리비전으로 저장한다.",
+    "propagation": "출고작업의 저장된 납품서는 서버 문서 요약을 조회하며, 상세에서 같은 파일 ID로 초안과 SD 이력을 복원한다. 같은 계정으로 다른 컴퓨터에서 다시 열면 이어서 작성하거나 다음 SD부터 발행한다. 실발주가 비어 있거나 조회를 기다리는 경우 빈 주문 목록을 표시하며, 직접등록 품목은 기존 흐름으로 작성·발행한다. 이전 예시 문서 및 현재 발주에서 품목을 찾을 수 없는 초안은 기존 내용과 라벨 재출력 기능을 제공한다. 오래된 리비전의 저장·발행을 거절한다. SD로 발행 당시 공장을 확인하며, 재출력은 저장된 정보를 사용한다. 중간 SD를 제외하면 끝번호 박스를 비워진 SD로 옮기고 교체 라벨 확인까지 최종 확정을 잠근다. 납품서에서 발행분과 발행 전 출고 입력을 구분한다. 합포장은 전체 물리 박스 수에 한 번만 더하고 각 품목의 수량은 따로 합산한다. 단가가 있는 행의 합계는 적용 단가와 출고 수량을 곱해 계산한다. 값이 없는 가격 셀은 미등록으로, 조회 실패는 재조회 안내로 표시한다. 현재 품목에 있는 발주 회차의 합집합을 번호 순으로 펼치고 각 회차의 발주일과 미납품 잔량을 표시한다. 이번 납품수량은 회차별로 직접 입력하고 입력칸 도움말에서 기존 누적 납품량을 확인한다. 실제 발주·재고 연동은 별도다. 직접등록 품목의 입력 단가도 행 합계에 즉시 반영하고 최종 확정하면 조회 전용으로 표시한다.",
+    "copies": "서버 문서에 합포장 초안, SD별 품목·브랜드·수량·발행 시점 공장 ID와 이름, 단품 라벨의 선적 총수량과 사진 참조, 정정 및 출력 이력을 보관한다. 큰 인라인 라벨 사진은 발행 이력에 한 번 보관하고 박스는 이를 참조한다. 이전 박스의 인라인 사진은 기존 형식으로 읽는다. IndexedDB는 이전 브라우저 기록의 이관에만 사용하며, 서버 저장본이 같은 내용을 포함하는지 확인한 로컬 기록만 정리한다. 납품서 단가와 행 합계는 조회 시 계산한다. 이번 납품수량과 직접등록 단가는 작성 중 납품서에 보관하고, 최종 확정할 때 확정 이력에 보존한다.",
     "reason": "컴퓨터와 생산공장이 바뀌어도 회사·계정 범위 안에서 동일 문서와 SD 이력을 이어서 쓰고, ALL PRODUCT의 설정이 바뀌어도 과거 라벨을 동일한 내용으로 재출력한다.",
-    "resources": ["table:app.china_shipment_documents", "rpc:public.list_china_shipment_documents", "rpc:public.get_china_shipment_document", "rpc:public.save_china_shipment_document", "browser:indexedDB", "rpc:public.list_china_outbound_purchase_products", "rpc:public.list_china_outbound_factories", "rpc:public.get_china_outbound_purchase_photo", "table:public.brands", "table:public.brand_fields", "table:public.styles"],
+    "resources": ["table:app.china_shipment_documents", "table:app.china_purchase_dispatches", "rpc:public.list_china_shipment_documents", "rpc:public.get_china_shipment_document", "rpc:public.save_china_shipment_document", "rpc:public.list_china_shipment_purchase_sources", "browser:indexedDB", "rpc:public.list_china_outbound_purchase_products", "rpc:public.list_china_outbound_factories", "rpc:public.get_china_outbound_purchase_photo", "table:public.brands", "table:public.brand_fields", "table:public.styles"],
     "evidence": [
       "src/features/china/purchase-orders/ChinaPurchaseWorkspace.tsx",
       "src/features/china/purchase-orders/ChinaPurchaseOutboundView.tsx",
@@ -1328,6 +1335,7 @@
       "src/features/china/purchase-orders/china-shipment-delivery-summary.ts",
       "src/features/china/purchase-orders/china-purchase-model.ts",
       "src/features/china/purchase-orders/china-purchase-preview-state.ts",
+      "src/features/china/purchase-orders/china-shipment-real-purchases.ts",
       "src/features/china/purchase-orders/china-shipment-output-boxes.ts",
       "src/features/china/purchase-orders/ChinaShipmentIssuedBoxes.tsx",
       "src/features/china/purchase-orders/ChinaShipmentLabelPrint.tsx",
@@ -1336,7 +1344,8 @@
       "src/features/china/purchase-orders/china-shipment-document-storage.ts",
       "src/lib/supabase/china-shipment-unit-prices.ts",
       "src/lib/workspace/china-shipment-preview-navigation.ts",
-      "supabase/migrations/20261204063500_china_shipment_documents.sql"
+      "supabase/migrations/20261204063500_china_shipment_documents.sql",
+      "supabase/migrations/20261204100100_china_shipment_purchase_sources.sql"
     ]
   },
   {
